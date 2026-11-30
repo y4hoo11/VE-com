@@ -43,12 +43,15 @@ export function Header() {
     ['/settings', '設定'],
   ];
   const hdBtn = 'flex items-center gap-1.5 rounded-md border border-slate-700 px-2.5 py-1.5 text-sm text-slate-200 hover:bg-slate-800';
-
+//VEの色を変えた
   return (
     <header className="relative z-[300] flex h-13 shrink-0 items-center gap-6 bg-slate-900 px-4 text-white">
       <div className="flex items-baseline gap-2 text-lg font-extrabold tracking-wide">
-        VE-con<span className="text-xs font-normal text-slate-400">AGV運行管理</span>
-      </div>
+  <span>
+    <span className="text-[#6fcf43]">VE</span>-con
+  </span>
+  <span className="text-xs font-normal text-[#e2e5ea]">AGV運行管理</span>
+</div>
       <nav className="flex h-full">
         {links.map(([to, label]) => {
           const active = to === '/' ? loc.pathname === '/' || loc.pathname.startsWith('/vehicles') : loc.pathname.startsWith(to);
@@ -65,13 +68,13 @@ export function Header() {
         {s.demo ? 'デモ' : !s.server ? 'サーバー切断' : s.mqtt ? '接続中' : 'MQTT切断'}
       </button>
       <button type="button" data-pop-trigger className={cx(hdBtn, 'relative')} onClick={pop('bell')} aria-label="通知">
-        🔔
+        通知 
         {unread > 0 && <span className="absolute -top-1.5 -right-1.5 rounded-full bg-red-600 px-1.5 text-[11px] font-bold">{unread}</span>}
       </button>
-      <button type="button" data-pop-trigger className={hdBtn} onClick={pop('user')}>
-        👤 {s.user.name}
+      <button type="button" data-pop-trigger className={hdBtn} onClick={pop('user')}> 
+        アカウント: {s.user.name} 
         <span className="rounded bg-slate-700 px-1.5 text-[11px]">{s.user.role}</span>
-      </button>
+      </button> 
       <button
         type="button"
         onClick={stopAll}

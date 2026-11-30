@@ -43,16 +43,22 @@ export function VChip({ v }: { v: Vehicle }) {
 }
 
 const TS_CLASS: Record<TStatus, string> = {
-  PENDING: 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-200 gray:bg-slate-400 gray:text-slate-900',
+  PENDING: 'bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-300',
   ASSIGNED: 'bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300',
   IN_PROGRESS: 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300',
   COMPLETED: 'bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-300',
-  CANCELLED: 'bg-slate-100 text-slate-500 line-through dark:bg-slate-700 dark:text-slate-400 gray:bg-slate-400 gray:text-slate-800',
+  CANCELLED: 'bg-slate-100 text-slate-500 line-through dark:bg-slate-700 dark:text-slate-400 gray:bg-slate-600 gray:text-white',
   FAILED: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300',
 };
 export function TChip({ s }: { s: TStatus }) {
   return <span className={cx('inline-block rounded-full px-2 py-0.5 text-xs font-semibold', TS_CLASS[s])}>{TS[s]}</span>;
 }
+
+const LV_LABEL: Record<Level, string> = {
+  INFO: '正常',
+  WARN: '警告',
+  ERROR: '異常',
+};
 
 export function LvChip({ l }: { l: Level }) {
   const c = {
@@ -60,15 +66,24 @@ export function LvChip({ l }: { l: Level }) {
     WARN: 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300',
     ERROR: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300',
   }[l];
+<<<<<<< HEAD
   return <span className={cx('inline-block w-16 rounded px-1.5 py-0.5 text-center text-[11px] font-bold', c)}>{LEVEL_JA[l]}</span>;
+=======
+  return <span className={cx('inline-block w-12 rounded px-1.5 py-0.5 text-center text-[11px] font-bold', c)}>{LV_LABEL[l]}</span>;
+>>>>>>> feature/UI_degsin5.1
 }
 
-export function PrioChip({ p }: { p: number }) {
-  return (
-    <span className={cx('inline-block rounded px-1.5 py-0.5 text-xs font-bold', p >= 4 ? 'bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300 gray:bg-slate-400 gray:text-slate-900')}>
-      P{p}
-    </span>
-  );
+const PRIO_CLASS = [ //優先度ごとに色を分ける
+  'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300 gray:bg-slate-600 gray:text-white', // P0
+  'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300', // P1
+  'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300', // P2
+  'bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300', // P3
+  'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300', // P4
+];
+
+export function PrioChip({ p }: { p: number }) { //優先度ごとに色を分ける
+  const c = PRIO_CLASS[Math.max(0, Math.min(PRIO_CLASS.length - 1, Math.round(p)))];
+  return <span className={cx('inline-block rounded px-1.5 py-0.5 text-xs font-bold', c)}>P{p}</span>;
 }
 
 export function Bar({ value, className }: { value: number | null; className?: string }) {
@@ -141,7 +156,7 @@ export function Field({ label, hint, children, opt }: { label: string; hint?: st
 
 export function Tag({ children, tone = 'gray' }: { children: ReactNode; tone?: 'gray' | 'red' | 'blue' | 'amber' | 'green' }) {
   const c = {
-    gray: 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300',
+    gray: 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300 gray:bg-slate-600 gray:text-white',
     red: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300',
     blue: 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300',
     amber: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
@@ -194,7 +209,7 @@ export function FormRow({ label, hint, required, children }: { label: string; hi
 
 /** 「現在の値 → 希望する値」。readOnly のときは希望する値も表示だけ */
 export function ValueInput({ item, cur, value, onChange, readOnly }: { item: SettingItem; cur: string; value: string; onChange?: (v: string) => void; readOnly?: boolean }) {
-  const box = 'rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300';
+  const box = 'rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 gray:bg-slate-50 gray:text-slate-800';
   const newBox = 'rounded-lg border-2 border-blue-500 bg-white px-3 py-1.5 text-sm font-bold dark:bg-slate-900';
   const label = 'mb-1 block text-xs text-slate-500';
   const set = (v: string) => onChange?.(v);

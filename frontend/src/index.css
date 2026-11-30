@@ -16,19 +16,32 @@ body {
   font-size: 14px;
 }
 
+/* グレイモード：背景は濃いめ、カードは明るめにして、はっきり段差をつける */
 html.gray {
   color-scheme: light;
-  --color-white: #cdd2d9;      /* カード・入力欄 */
-  --color-slate-50: #bcc2cb;   /* 表の見出し */
-  --color-slate-100: hsla(0, 1%, 21%, 0.651);  /* ページ背景・区切り線・ホバー */
-  --color-slate-200: #9ba3af;
-  --color-slate-300: #858d9a;
-  --color-slate-400: #4b5563;  /* 補助の文字 */
-  --color-slate-500: #374151;
+  --color-white: #e2e5ea;      /* カード・入力欄（いちばん明るい） */
+  --color-slate-50: #cfd4db;   /* 表の見出し・ホバー */
+  --color-slate-100: #a8afbb;  /* ページ背景・区切り線（カードより明らかに暗い） */
+  --color-slate-200: #959dab;  /* 進捗バーの下地など */
+  --color-slate-300: #7f8795;  /* 枠線 */
+  --color-slate-400: #4b5563;  /* 薄い文字（読める濃さにする） */
+  --color-slate-500: #374151;  /* 補助の文字 */
   --color-slate-600: #1f2937;
   --color-slate-800: #111827;  /* 本文 */
-  --color-blue-50: #b3c4de;    /* 選択中のメニュー */
-  --color-blue-100: #a0b6d6;
+  --color-blue-50: #bccbe3;    /* 選択中のメニュー */
+  --color-blue-100: #9fb4d6;
+  --color-violet-100: #cbbff0;
+  --color-green-100: #9fd4ae;
+  --color-red-100: #f0b4b4;
+  --color-amber-100: #f0d79a;
+  --color-orange-100: #f0c9a0;
+    --color-blue-700: #1e3a8a;
+  --color-violet-700: #4c1d95;
+  --color-green-700: #14532d;
+  --color-red-700: #7f1d1d;
+  --color-amber-800: #78350f;
+  --color-amber-700: #78350f;
+  --color-orange-700: #7c2d12;
 }
 
 /* 異常の車両のまわりに広がる赤い輪 */
