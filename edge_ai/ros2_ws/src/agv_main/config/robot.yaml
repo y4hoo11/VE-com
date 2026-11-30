@@ -87,9 +87,10 @@
 
     # ---- カメラ（camera_node）----
     camera:
-      source: "auto"               # auto / mjpeg / picamera2 / opencv（説明は camera_node.py）
+      source: "opencv"             # opencv = USB カメラ（初期値） / mjpeg = Pi カメラ（ホストの pi_camera_relay 経由）
+                                   # / picamera2 / auto（USB → mjpeg → picamera2 の順に試す）。説明は camera_node.py
       url: "http://127.0.0.1:8090/stream.mjpg"   # mjpeg のとき（pi_camera_relay.py の配信先）
-      device: 0
+      device: "auto"               # USB カメラ: "auto" = 名前で探す / 0 = /dev/video0 / "/dev/video2"
       width: 640
       height: 480
       fps: 10.0

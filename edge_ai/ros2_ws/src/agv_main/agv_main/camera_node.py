@@ -8,11 +8,15 @@
   mjpeg     … http://... の MJPEG を読む（Docker の中から Pi Camera を使うとき。ホスト側で
               edge_ai/docker/pi_camera_relay.py を動かす。JPEG をそのまま流すので CPU をほぼ使わない）
   picamera2 … Picamera2 で直接読む（Docker を使わず Raspberry Pi OS に ROS を入れた場合）
-  opencv    … USB カメラ（/dev/video番号）
-  auto      … picamera2 → mjpeg → opencv の順に試す
+  opencv    … USB カメラ（初期値）。camera.device が "auto" なら USB カメラを名前で探す
+              （/dev/v4l/by-id/usb-…。Pi カメラも挿さっていると USB カメラが /dev/video1 以降になるため）。
+              番号（0 → /dev/video0）やパス（"/dev/video2"）でも指定できる
+  auto      … opencv（USB）→ mjpeg → picamera2 の順に試す
 """
 from __future__ import annotations
 
+import glob
+import os
 import threading
 import time
 import urllib.request
@@ -27,9 +31,9 @@ from .ros_utils import SENSOR, declare_tree
 
 DEFAULTS = {
     "camera": {
-        "source": "auto",
+        "source": "opencv",
         "url": "http://127.0.0.1:8090/stream.mjpg",
-        "device": 0,
+        "device": "auto",
         "width": 640,
         "height": 480,
         "fps": 10.0,
@@ -63,6 +67,22 @@ def iter_mjpeg(url: str, timeout: float = 5.0):
                 buf = buf[e + 2:]
             if len(buf) > 4_000_000:
                 buf = b""
+
+
+def find_usb_camera() -> str | None:
+    """USB カメラの /dev/videoN を名前で探す（なければ None）。"""
+    hits = sorted(glob.glob("/dev/v4l/by-id/usb-*-video-index0"))
+    return os.path.realpath(hits[0]) if hits else None
+
+
+def resolve_device(device) -> str:
+    """camera.device → 開くデバイスのパス。"auto" / 数字 / パス のどれでもよい。"""
+    d = str(device).strip()
+    if d.lower() in ("", "auto"):
+        return find_usb_camera() or "/dev/video0"
+    if d.isdigit():
+        return f"/dev/video{d}"
+    return d
 
 
 def load_camera_info(path: str, width: int, height: int, frame_id: str) -> CameraInfo:
@@ -120,7 +140,7 @@ class CameraNode(Node):
     # ---- 取り出し方ごとのループ ----
     def _loop(self) -> None:
         src = str(self.cfg["camera"]["source"]).lower()
-        order = {"auto": ["picamera2", "mjpeg", "opencv"]}.get(src, [src])
+        order = {"auto": ["opencv", "mjpeg", "picamera2"], "usb": ["opencv"]}.get(src, [src])
         while self._running:
             for s in order:
                 try:
@@ -172,14 +192,17 @@ class CameraNode(Node):
     def _run_opencv(self) -> None:
         import cv2
         c = self.cfg["camera"]
-        cap = cv2.VideoCapture(int(c["device"]), cv2.CAP_V4L2)
+        dev = resolve_device(c["device"])
+        cap = cv2.VideoCapture(dev, cv2.CAP_V4L2)
+        # USB カメラは MJPG で受けると 640x480 でもフレームが落ちにくい（非対応のカメラはそのまま YUYV）
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.w)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.h)
         cap.set(cv2.CAP_PROP_FPS, float(c["fps"]))
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         if not cap.isOpened():
-            raise RuntimeError(f"/dev/video{c['device']} を開けません")
-        self.get_logger().info(f"カメラ: OpenCV /dev/video{c['device']}")
+            raise RuntimeError(f"{dev} を開けません（USB カメラが挿さっているか確認）")
+        self.get_logger().info(f"カメラ: USB（OpenCV）{dev}")
         q = [int(cv2.IMWRITE_JPEG_QUALITY), int(c["jpeg_quality"])]
         try:
             while self._running:
