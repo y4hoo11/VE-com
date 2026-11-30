@@ -1,6 +1,6 @@
 // 横から出てくるパネル（車両・タスク・ログ）。車両の中身は車両詳細ページでも使う
 import type { ReactNode } from 'react';
-import { ERR, PHASE, wpByName, type Vehicle } from '../store/data';
+import { ERR, PHASE, rosModeText, wpByName, type Vehicle } from '../store/data'; // rosModeText を追加 K
 import {
   askCancel,
   askClear,
@@ -23,7 +23,8 @@ import {
 } from '../store/store';
 import { Bar, Btn, Kv, LvChip, PrioChip, Section, TChip, VChip } from './ui';   // Battery を削除
 import { BatteryGauge } from './BatteryGauge';                                   // 追加
-import { cx, fmtDT, fmtPct, fmtT, TS_DOT } from './uiUtils';
+import { cx, fmtDT, fmtNum, fmtPct, fmtT, TS_DOT } from './uiUtils';               // fmtNum を追加
+import { Camera } from './Camera';                                                  // 追加
 
 export function DrawerHost() {
   const s = useStore();
@@ -81,6 +82,8 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
   useStore();
   const t = task(v.taskId);
   const off = !v.online;
+  const vbat = v.vbat == null ? '' : `（${v.vbat.toFixed(2)} V）`;
+  const rm = rosModeText(v); // PC1 がいま何をしているか
   // 運行操作を送れないとき（理由をボタンの説明に出す）
   const ng = off ? 'オフラインの車両には送れません' : v.status === 'ERROR' ? '異常中は送れません（先に緊急状態を解除してください）' : null;
   const pauseBtn = v.paused ? (
@@ -122,13 +125,40 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
       )}
       {off && <div className="rounded-lg bg-slate-100 p-3 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">車両からデータが届いていません（OFFLINE）。電源とネットワークを確認してください。操作はできません。</div>}
 
-      {/* 車両データの場所取り（カメラ画面へ移動予定。実装は別担当） */}
-      <Section title="車両データ">
-        <div className="flex min-h-48 items-center justify-center rounded-lg border border-dashed border-slate-300 text-xs text-slate-400 dark:border-slate-600">
-          カメラ画面に移動予定
-        </div>
-      </Section>
-
+     {inDrawer ? (
+  // 横から出るパネル：カメラ映像
+  <Section title="カメラ映像">
+    <div className="h-56 overflow-hidden rounded-lg">
+      <Camera v={v} />
+    </div>
+  </Section>
+) : (
+  // 車両詳細ページ：車両データ（カメラは、ページ上段の専用カードに出ている）
+  <Section title="車両データ">
+    <Kv
+      rows={[
+        ['位置', off ? '—' : `x ${v.x.toFixed(2)} / y ${v.y.toFixed(2)} m`],
+        ['向き', off ? '—' : `${Math.round((v.theta * 180) / Math.PI)}°`],
+        ['速度', off ? '—' : fmtNum(v.speed, 2, ' m/s')],
+        ['自己位置の確かさ', off || v.loc == null ? '—' : <span className={cx(v.loc < 0.6 && 'font-bold text-red-600')}>{Math.round(v.loc * 100)}%</span>],
+        ['ラズパイ温度', off ? '—' : fmtNum(v.piTemp, 1, ' ℃')],
+        ['ESP32 / LiDAR', off ? '—' : `${v.esp32 == null ? '—' : v.esp32 ? '正常' : '異常'} / ${fmtNum(v.lidarHz, 1, ' Hz')}`],
+        ['行き先', v.goal ? `${v.goal}${wpByName(v.goal) ? `（${wpByName(v.goal)!.label}）` : ''}` : '—'],
+        [
+          '動作',
+          rm ? (
+            <span className={cx(rm.tone === 'warn' && 'font-bold text-amber-700 dark:text-amber-400')}>
+              {rm.label}
+              {rm.note && <span className="font-normal text-slate-500">（{rm.note}）</span>}
+            </span>
+          ) : (
+            '—'
+          ),
+        ],
+      ]}
+    />
+  </Section>
+)}
       <Section title="実行中のタスク">
         {t ? (
           <div className="space-y-2">
