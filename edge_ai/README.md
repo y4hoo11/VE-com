@@ -112,7 +112,8 @@ sudo usermod -aG docker $USER      # 入り直す
 git clone https://github.com/y4hoo11/VE-con.git ~/VE-con && cd ~/VE-con
 cp edge_ai/docker/robot.env.example edge_ai/docker/.env
 nano edge_ai/docker/.env            # PC1_IP と AGV_ID を書く
-# Pi Camera（CSI）を使うなら: ホスト側で MJPEG 配信を動かす（コンテナの camera_node がそれを読む）
+# カメラは USB カメラが初期値（挿すだけ。robot.yaml の camera.source: "opencv"）
+# Pi Camera（CSI）を使うなら: robot.yaml の camera.source を "mjpeg" にして、ホスト側で MJPEG 配信を動かす
 sudo apt install -y python3-picamera2
 sudo cp edge_ai/docker/pi-camera-relay.service /etc/systemd/system/   # 中のパス・ユーザー名を直してから
 sudo systemctl enable --now pi-camera-relay
@@ -160,6 +161,9 @@ bash edge_ai/scripts/start_robot.sh stop
 `ros2 run` はコンテナの中で（ラズパイ: `docker exec -it agv_robot bash`、PC1: `docker exec -it ve_con_ros2 bash`）、
 先に `source /workspace/ros2_ws/install/setup.bash` してから。
 teleop で走らせるときは PC1 の Nav2 を止めておく（両方から /cmd_vel が来るとぶつかる）。安全ガードは teleop でも効く。
+
+キーボードで動かすなら、ラズパイの `agv_robot` コンテナで `ros2 run agv_main wasd_teleop`（W/S = 前進/後退、A/D = ハンドル、スペース = 停止、+/- = 速さ、Q = 終わる）。
+標準の `teleop_twist_keyboard`（u i o / j k l / m , .）でもよい。
 
 ## 5. トピック（ROS 2）
 

@@ -43,10 +43,54 @@ static void alert(const char* code, const char* text) {
   sendLine(b);
 }
 
+// I2C の線の上で返事をした機器のアドレスを "i2c:3C 38 40" の形で書く（配線チェック用）
+//   基板に最初から載っている OLED(3C)・AHT21(38)・KXTJ3(0E/0F) も見えるので、
+//   それらだけ見えて 40(PCA9685)・28/29(BNO055) が無ければ CN7 から先の配線、何も見えなければピン設定を疑う
+static void i2cScan(char* out, size_t size) {
+  size_t len = snprintf(out, size, "i2c:");
+  int found = 0;
+  for (uint8_t a = 0x08; a < 0x78 && len + 4 < size; a++) {
+    Wire.beginTransmission(a);
+    if (Wire.endTransmission() == 0) {
+      len += snprintf(out + len, size - len, "%s%02X", found ? " " : "", a);
+      found++;
+    }
+  }
+  if (!found) snprintf(out + len, size - len, "none");
+}
+
 static void sendInfo() {
-  char b[96];
-  snprintf(b, sizeof(b), "I,%s,%s,%s", FW_VERSION, imu.name(), USE_PCA9685 ? (drive.ok() ? "PCA9685" : "PCA9685_NG") : "LEDC");
+  char scan[100];
+  i2cScan(scan, sizeof(scan));
+  char b[150];
+  snprintf(b, sizeof(b), "I,%s,%s,%s,%s", FW_VERSION, imu.name(),
+           USE_PCA9685 ? (drive.ok() ? "PCA9685" : "PCA9685_NG") : "LEDC", scan);
   sendLine(b);
+}
+
+// I2C の線が「話の途中」で止まっている（どこかの機器が SDA を LOW のまま握っている）と、
+// どの機器とも話せなくなる。ESP32 だけがリセットされたとき（USB の抜き挿しやポートを開いたとき）に起きる。
+// SCL を最大 9 回動かして機器に SDA を離させ、最後に STOP を送って線を空きにする
+static void i2cBusRecover() {
+  pinMode(PIN_I2C_SDA, INPUT_PULLUP);
+  pinMode(PIN_I2C_SCL, OUTPUT_OPEN_DRAIN);
+  digitalWrite(PIN_I2C_SCL, HIGH);
+  delayMicroseconds(10);
+  for (int i = 0; i < 9 && digitalRead(PIN_I2C_SDA) == LOW; i++) {
+    digitalWrite(PIN_I2C_SCL, LOW);
+    delayMicroseconds(10);
+    digitalWrite(PIN_I2C_SCL, HIGH);
+    delayMicroseconds(10);
+  }
+  pinMode(PIN_I2C_SDA, OUTPUT_OPEN_DRAIN);  // STOP: SCL が HIGH の間に SDA を LOW → HIGH
+  digitalWrite(PIN_I2C_SDA, LOW);
+  delayMicroseconds(10);
+  digitalWrite(PIN_I2C_SCL, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(PIN_I2C_SDA, HIGH);
+  delayMicroseconds(10);
+  pinMode(PIN_I2C_SDA, INPUT);
+  pinMode(PIN_I2C_SCL, INPUT);
 }
 
 static void emitParam(const char* name, int32_t value) {
@@ -134,9 +178,13 @@ void setup() {
   Serial.setTxTimeoutMs(0);  // ラズパイが読んでいなくても止まらないように
 #endif
   paramsLoad();
+  i2cBusRecover();
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_FREQ);
   // 起動直後はニュートラル（ESC はニュートラル信号を受けて準備完了になる）
   bool pwmOk = drive.begin();
+  // BNO055 は電源が入ってから約 0.65 秒は返事をしないので待つ（PCA9685 が見つからなかったときもここで再挑戦）
+  delay(700);
+  if (!pwmOk) pwmOk = drive.begin();
   bool imuOk = imu.begin();
   sensors::begin();
   delay(200);
@@ -152,6 +200,35 @@ void loop() {
   // ---- 受信 ----
   while (Serial.available() > 0) {
     if (reader.feed((char)Serial.read())) handleCommand((char*)reader.body());
+  }
+
+  // ---- 起動時に見つからなかった I2C 機器を探し直す（1 秒ごと）----
+  //   PCA9685 が見つからないと信号が 1 本も出ず、ESC が「信号なし」で鳴り続けるため
+  static uint32_t lastRetry = 0;
+  static uint32_t lastImuRetry = 0;
+  if (now - lastRetry >= 1000) {
+    lastRetry = now;
+    // PCA9685 への書き込みの失敗が増えていたら知らせる（I2C の線のノイズ・接触不良の目安）
+    static uint32_t lastErr = 0;
+    if (drive.i2cErrors() != lastErr) {
+      char t[40];
+      snprintf(t, sizeof(t), "%lu ch%d e%d", (unsigned long)drive.i2cErrors(), drive.lastErrCh(), drive.lastErrCode());
+      alert("I2C_ERR", t);
+      lastErr = drive.i2cErrors();
+    }
+    if (!drive.ok()) {
+      if (drive.begin()) {
+        alert("PCA_OK", "PCA9685 found");
+        sendInfo();
+      }
+    } else if (!imu.ok() && cmdThr == 0 && drive.appliedThr() == 0 && now - lastImuRetry >= 5000) {
+      // ジャイロの初期化は 0.1 秒ほど止まるので、走っていないときに 5 秒ごと（見つからなければすぐ終わる）
+      lastImuRetry = now;
+      if (imu.begin()) {
+        alert("IMU_OK", imu.name());
+        sendInfo();
+      }
+    }
   }
 
   // ---- センサー ----

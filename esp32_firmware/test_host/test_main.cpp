@@ -75,6 +75,15 @@ static void run(Drive& d, int ms, int steer, int thr) {
   }
 }
 
+static void testTicks() {
+  printf("[ticks]\n");
+  // 27MHz・分周比 131 → 1 カウント = 4.889us
+  CHECK(pcaUsToTicks(1500, 27000000, 131) == 307);
+  CHECK(pcaUsToTicks(1000, 27000000, 131) == 205);
+  CHECK(pcaUsToTicks(2000, 27000000, 131) == 409);
+  CHECK(pcaUsToTicks(100000, 27000000, 131) == 4095);  // はみ出さない
+}
+
 static void testDrive() {
   printf("[drive]\n");
   P = Params();
@@ -125,11 +134,25 @@ static void testDrive() {
   run(d, 50, 0, 0);
   run(d, 500, 0, -500);
   CHECK(d.appliedThr() == 0 && g_pwm_us[PCA_CH_ESC] == 1500);
+  P.esc_mode = 0;
+
+  // チャンネル入れ替え（ch_esc=0, ch_steer=2）: 前のチャンネルは止まり、新しいチャンネルに出る
+  P.ch_esc = 0;
+  P.ch_steer = 2;
+  run(d, 20, 1000, 0);
+  CHECK(g_pwm_us[2] == 1100 && g_pwm_us[0] == 1500 && g_pwm_us[1] == 0);
+  // 同じ番号にしたら ESC の信号だけ（ハンドルの信号が ESC に行かない）
+  P.ch_steer = 0;
+  run(d, 20, 1000, 0);
+  CHECK(g_pwm_us[0] == 1500);
+  P.ch_steer = 0;
+  P.ch_esc = 1;
 }
 
 int main() {
   testProtocol();
   testParams();
+  testTicks();
   testDrive();
   if (fails) {
     printf("失敗 %d 件\n", fails);
