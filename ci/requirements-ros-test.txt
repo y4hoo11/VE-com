@@ -2,6 +2,6 @@
 # ROS 2 Humble（Python 3.10）で動く版に固定している（docs/architecture.md の 14章）
 numpy==1.26.4
 pyyaml==6.0.2
-opencv-python-headless==4.10.0.84
+opencv-python-headless==5.1.0.95
 pyserial==3.5
 pytest==8.3.5
