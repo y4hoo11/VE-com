@@ -27,8 +27,13 @@ if [ ! -f docker/.env ]; then
   exit 1
 fi
 
-# Pi Camera の配信（ホスト側）が動いていなければ知らせる
-if ! curl -s -m 2 -o /dev/null http://127.0.0.1:8090/stream.mjpg 2>/dev/null; then
+# カメラの確認（robot.yaml の camera.source を見る）
+CAM_SRC=$(grep -E '^\s*source:' ros2_ws/src/agv_main/config/robot.yaml | head -1 | sed -E 's/.*source:\s*"?([a-z0-9]+)"?.*/\1/')
+if [ "$CAM_SRC" = "opencv" ] || [ "$CAM_SRC" = "usb" ]; then
+  if ! ls /dev/v4l/by-id/usb-*-video-index0 >/dev/null 2>&1; then
+    echo "※ USB カメラが見つかりません（挿さっているか確認。カメラなしでも他は動きます）"
+  fi
+elif ! curl -s -m 2 -o /dev/null http://127.0.0.1:8090/stream.mjpg 2>/dev/null; then
   echo "※ Pi Camera の配信 (http://127.0.0.1:8090) が見つかりません。カメラを使うなら:"
   echo "    sudo systemctl start pi-camera-relay   （設定方法は edge_ai/README.md）"
 fi

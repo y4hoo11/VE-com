@@ -112,7 +112,8 @@ sudo usermod -aG docker $USER      # 入り直す
 git clone https://github.com/y4hoo11/VE-con.git ~/VE-con && cd ~/VE-con
 cp edge_ai/docker/robot.env.example edge_ai/docker/.env
 nano edge_ai/docker/.env            # PC1_IP と AGV_ID を書く
-# Pi Camera（CSI）を使うなら: ホスト側で MJPEG 配信を動かす（コンテナの camera_node がそれを読む）
+# カメラは USB カメラが初期値（挿すだけ。robot.yaml の camera.source: "opencv"）
+# Pi Camera（CSI）を使うなら: robot.yaml の camera.source を "mjpeg" にして、ホスト側で MJPEG 配信を動かす
 sudo apt install -y python3-picamera2
 sudo cp edge_ai/docker/pi-camera-relay.service /etc/systemd/system/   # 中のパス・ユーザー名を直してから
 sudo systemctl enable --now pi-camera-relay
