@@ -1,5 +1,5 @@
 // services/autoDispatchPlan.test.ts（npm test -w backend）
-import { test } from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { VehicleStatus } from '@prisma/client';
 import { planAssignments, vehicleBlocker, type PlanContext, type PlanTask, type PlanVehicle } from './autoDispatchPlan';
