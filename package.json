@@ -9,7 +9,9 @@
   "scripts": {
     "dev": "concurrently \"npm run dev -w backend\" \"npm run dev -w frontend\"",
     "build": "npm run build --workspaces",
-    "test": "npm run test --workspaces",
+    "test": "npm run test --workspaces && npm run test:scripts",
+    "test:scripts": "vitest run --root scripts",
+    "spec:check": "node scripts/spec-check.mjs",
     "prisma:generate": "npx prisma generate --schema=backend/prisma/schema.prisma",
     "db:migrate": "npm run db:migrate -w backend",
     "db:status": "npm run db:status -w backend",
@@ -17,6 +19,8 @@
     "db:baseline": "npm run db:baseline -w backend"
   },
   "devDependencies": {
+    "@cucumber/gherkin": "43.0.0",
+    "@cucumber/messages": "35.0.0",
     "concurrently": "^9.2.5",
     "vitest": "4.1.12"
   },
