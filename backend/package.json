@@ -8,6 +8,8 @@
     "user:create": "tsx prisma/createUser.ts",
     "fake-pc1": "tsx scripts/fake-pc1.ts",
     "test": "vitest run",
+    "depcruise": "depcruise src --config .dependency-cruiser.cjs --ignore-known --output-type err",
+    "depcruise:baseline": "depcruise src --config .dependency-cruiser.cjs --baseline --baseline-mode shrink-only",
     "db:migrate": "prisma migrate deploy",
     "db:status": "prisma migrate status",
     "db:seed": "prisma db seed",

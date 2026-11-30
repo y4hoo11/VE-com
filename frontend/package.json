@@ -8,6 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "test": "vitest run",
+    "depcruise": "depcruise src --config .dependency-cruiser.cjs --ignore-known --output-type err",
+    "depcruise:baseline": "depcruise src --config .dependency-cruiser.cjs --baseline --baseline-mode shrink-only",
     "preview": "vite preview"
   },
   "dependencies": {
