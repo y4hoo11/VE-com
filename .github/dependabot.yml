@@ -1,0 +1,39 @@
+# ライブラリの更新の PR を Dependabot に出させる（docs/architecture.md の 15章）。
+# 題名の頭は chore(deps) にする（PR の題名のチェックを通すため）。
+# Vitest と StrykerJS はバージョンを固定しているので、メジャー版の更新は出さない（docs/architecture.md の 14章）。
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: vitest
+        update-types: [version-update:semver-major]
+      - dependency-name: '@vitest/*'
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: pip
+    directory: /ci
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore(deps)
+    ignore:
+      # Python 3.10（ROS 2 Humble）で動く範囲に固定している
+      - dependency-name: numpy
+        update-types: [version-update:semver-major]
+      - dependency-name: hypothesis
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore(deps)

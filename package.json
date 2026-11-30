@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "concurrently \"npm run dev -w backend\" \"npm run dev -w frontend\"",
     "build": "npm run build --workspaces",
+    "test": "npm run test --workspaces",
     "prisma:generate": "npx prisma generate --schema=backend/prisma/schema.prisma",
     "db:migrate": "npm run db:migrate -w backend",
     "db:status": "npm run db:status -w backend",
@@ -16,7 +17,8 @@
     "db:baseline": "npm run db:baseline -w backend"
   },
   "devDependencies": {
-    "concurrently": "^9.2.5"
+    "concurrently": "^9.2.5",
+    "vitest": "4.1.12"
   },
   "allowScripts": {
     "@prisma/client@6.19.3": true,
