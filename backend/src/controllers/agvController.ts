@@ -11,7 +11,7 @@ export const getVehicles = async (req: Request, res: Response) => {
       orderBy: { id: 'asc' },
     });
     res.json(vehicles);
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: '車両一覧の取得に失敗しました' });
   }
 };
@@ -51,7 +51,7 @@ export const getVehicleById = async (req: Request, res: Response) => {
       });
       if (!fallbackVehicle) return res.status(404).json({ error: '車両が見つかりません' });
       return res.json(fallbackVehicle);
-    } catch (fallbackError) {
+    } catch {
       console.error('getVehicleById エラー:', error);
       return res.status(500).json({ error: '車両詳細の取得に失敗しました' });
     }

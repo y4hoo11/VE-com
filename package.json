@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "concurrently \"npm run dev -w backend\" \"npm run dev -w frontend\"",
     "build": "npm run build --workspaces",
+    "lint": "npm run lint --workspaces",
     "test": "npm run test --workspaces && npm run test:scripts",
     "test:scripts": "vitest run --root scripts",
     "spec:check": "node scripts/spec-check.mjs",

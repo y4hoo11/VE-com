@@ -33,8 +33,8 @@ jobs:
       - name: Prisma Client を作る
         run: npx prisma generate
         working-directory: backend
-      - name: lint（frontend）
-        run: npm run lint -w frontend
+      - name: lint（backend・frontend）
+        run: npm run lint
       - name: ビルドと型（backend の tsc、frontend の tsc -b と vite build）
         run: npm run build
       - name: テスト（Vitest）

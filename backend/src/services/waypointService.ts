@@ -22,10 +22,11 @@ type Cache = { file: string; mtimeMs: number; items: Waypoint[] };
 function readItems(file: string): Waypoint[] {
   const data = (parse(fs.readFileSync(file, 'utf-8')) ?? {}) as { waypoints?: unknown };
   const list = Array.isArray(data.waypoints) ? data.waypoints : [];
-  return list.flatMap((w: any) => {
+  // yaml の中身は形が決まっていないので、使う項目だけ unknown で受けて確かめる
+  return list.flatMap((w: { name?: unknown; x?: unknown; y?: unknown; charger?: unknown; aliases?: unknown } | null) => {
     const x = Number(w?.x);
     const y = Number(w?.y);
-    if (w?.name == null || !Number.isFinite(x) || !Number.isFinite(y)) return [];
+    if (w == null || w.name == null || !Number.isFinite(x) || !Number.isFinite(y)) return [];
     return [{ name: String(w.name), x, y, charger: Boolean(w.charger), aliases: Array.isArray(w.aliases) ? w.aliases.map(String) : [] }];
   });
 }

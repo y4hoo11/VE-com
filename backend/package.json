@@ -7,6 +7,7 @@
     "start": "node dist/app.js",
     "user:create": "tsx prisma/createUser.ts",
     "fake-pc1": "tsx scripts/fake-pc1.ts",
+    "lint": "eslint src scripts prisma",
     "test": "vitest run",
     "depcruise": "depcruise src --config .dependency-cruiser.cjs --ignore-known --output-type err",
     "depcruise:baseline": "depcruise src --config .dependency-cruiser.cjs --baseline --baseline-mode shrink-only",
