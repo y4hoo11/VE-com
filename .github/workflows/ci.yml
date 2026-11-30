@@ -1,0 +1,77 @@
+# PR ごとに回すチェック（docs/architecture.md の 15章）。1つでも通らなければマージしない。
+# 中身は AI が管理する。使う Action の版は固定し、Dependabot が更新の PR を出す。
+name: CI
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # 1・3・4：ビルド・型・書き方、TypeScript のテスト、仕様とテストの対応、依存の向き
+  typescript:
+    name: TypeScript（ビルド・型・lint・テスト・仕様の対応・依存）
+    runs-on: ubuntu-24.04
+    env:
+      # prisma generate が読む。DB にはつながない（テストは DB を使わない）
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Prisma Client を作る
+        run: npx prisma generate
+        working-directory: backend
+      - name: lint（frontend）
+        run: npm run lint -w frontend
+      - name: ビルドと型（backend の tsc、frontend の tsc -b と vite build）
+        run: npm run build
+      - name: テスト（Vitest）
+        run: npm test
+      - name: 仕様とテストの対応
+        run: npm run spec:check
+      - name: 依存の向き
+        run: npm run depcruise
+
+  # 2：車両側（ROS 2）のテスト。ROS 2 Humble と同じ Python 3.10 で、ROS なしで回す
+  python:
+    name: 車両側のテスト（pytest・Python 3.10）
+    runs-on: ubuntu-24.04
+    container: python:3.10-slim
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: pip install --disable-pip-version-check -r ci/requirements-ros-test.txt
+      - name: pytest
+        working-directory: edge_ai/ros2_ws/src
+        run: python -m pytest -q -p no:cacheprovider agv_main/test agv_navigation/test agv_vision/test
+
+  # 2：ESP32 のファームウェアのロジック（PC 上で g++ でビルドして回す）
+  firmware:
+    name: ESP32 のテスト（test_host）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: bash esp32_firmware/test_host/run.sh
+
+  # 5：PR の題名が Conventional Commits の形か
+  pr-title:
+    name: PR の題名
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: amannn/action-semantic-pull-request@v5.5.3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
