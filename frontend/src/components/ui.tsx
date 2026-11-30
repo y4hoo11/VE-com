@@ -1,6 +1,6 @@
 // 共通の小さな部品（コンポーネントだけ。関数・定数は uiUtils.ts）
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
-import { COL, LEVEL_JA, PAUSED_COL, RANKS, REQ_STATUS, ST, TS, type Level, type Rank, type ReqStatus, type SettingItem, type TStatus, type Vehicle } from '../store/data';
+import { COL,PAUSED_COL, RANKS, REQ_STATUS, ST, TS, type Level, type Rank, type ReqStatus, type SettingItem, type TStatus, type Vehicle } from '../store/data';
 import { S, useStore } from '../store/store';
 import { cx } from './uiUtils';
 
@@ -54,7 +54,7 @@ export function TChip({ s }: { s: TStatus }) {
   return <span className={cx('inline-block rounded-full px-2 py-0.5 text-xs font-semibold', TS_CLASS[s])}>{TS[s]}</span>;
 }
 
-const LV_LABEL: Record<Level, string> = {
+const LEVEL_JA: Record<Level, string> = {
   INFO: '正常',
   WARN: '警告',
   ERROR: '異常',
@@ -66,11 +66,7 @@ export function LvChip({ l }: { l: Level }) {
     WARN: 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300',
     ERROR: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300',
   }[l];
-<<<<<<< HEAD
   return <span className={cx('inline-block w-16 rounded px-1.5 py-0.5 text-center text-[11px] font-bold', c)}>{LEVEL_JA[l]}</span>;
-=======
-  return <span className={cx('inline-block w-12 rounded px-1.5 py-0.5 text-center text-[11px] font-bold', c)}>{LV_LABEL[l]}</span>;
->>>>>>> feature/UI_degsin5.1
 }
 
 const PRIO_CLASS = [ //優先度ごとに色を分ける
