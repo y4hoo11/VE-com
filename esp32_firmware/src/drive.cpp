@@ -17,7 +17,7 @@ static int sgn(float v) { return (v > 0) - (v < 0); }
 #if USE_PCA9685 && !defined(HOST_TEST)
 // PCA9685 のレジスタ（データシート 7.3）
 static const uint8_t PCA_MODE1 = 0x00, PCA_LED0_ON_L = 0x06, PCA_PRESCALE = 0xFE;
-static const uint8_t MODE1_SLEEP = 0x10, MODE1_AI = 0x20;
+static const uint8_t PCA_BIT_SLEEP = 0x10, PCA_BIT_AI = 0x20;
 
 static bool pcaRead8(uint8_t reg, uint8_t& v) {
   Wire.beginTransmission(PCA9685_ADDR);
@@ -60,8 +60,8 @@ bool Drive::begin() {
     // 50Hz で信号を出している。ここでリセットすると信号が途切れ、ESC が「信号なし」で鳴るので、
     // 設定が合っていればリセットせずにそのまま使う
     uint8_t pre = 0, m1 = 0;
-    running = pcaRead8(PCA_PRESCALE, pre) && pcaRead8(PCA_MODE1, m1) && pre == want && !(m1 & MODE1_SLEEP) &&
-              (m1 & MODE1_AI);
+    running = pcaRead8(PCA_PRESCALE, pre) && pcaRead8(PCA_MODE1, m1) && pre == want && !(m1 & PCA_BIT_SLEEP) &&
+              (m1 & PCA_BIT_AI);
 #endif
     if (!running) {
       pca.begin();
