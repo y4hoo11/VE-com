@@ -1,0 +1,317 @@
+# VE-con の設計（AI が管理する）
+
+> 状態: 案（2026-11-30）。
+
+この文書は、作り直しの**出発点となる設計**をまとめたもの。AI が管理し、作り直しを進めながら直す。人間が読む必要はない。
+
+- **plan** と書いたら `docs/refactoring-plan.md` のこと。章の番号は plan とそろえてあり、この文書にない章（plan 6章、18章、19章など）は plan の章を指す。用語は plan の 0.1 にある
+- **人間が決めること（仕様）は、この文書には書かない。** 仕様は `spec/` にあり、人間に確認・連絡するときの決まりは plan の 3.2 にある
+- 設計を変えた理由は、PR の説明とコミットのメッセージに書く。この文書には**今の姿だけ**を書く
+- 設計を書く文書は、この1つだけにする。ファイルや部品ごとの設計（役割と、なぜそうしたか）は、コードのコメントに書く。作り直しが進んだら、部品ごとの細かい話はコメントへ移し、この文書は複数のファイルにまたがる設計だけにする（plan 9.2）
+
+## 10. 境界づけられたコンテキスト
+
+今のコードから見えるまとまりは次のとおり。
+
+| コンテキスト | 中身 | 種類 | 今の場所 |
+|---|---|---|---|
+| **運行管理**（dispatch） | タスク、割り当て（手動・自動）、割り当ての順番 | **中核** | `controllers/taskController.ts`、`services/autoDispatch*`、`dispatchService.ts`、`taskProgressService.ts` |
+| **安全**（safety） | 緊急停止、ラッチする原因と自動で戻る原因の分類、解除の手順、再起動したあとの復元 | **中核**。安全に直結する | `services/emergencyState.ts`、`socketService.ts` の解除の手順、`frontend/src/pages/VehicleDetail.tsx` の `RECOVERABLE`、`frontend/src/store/data.ts` の `LATCHED`、ROS の `safety.py` |
+| **車両の状態監視**（fleet-monitoring） | telemetry の受信、ハートビートとオフラインの判定、車両の状態の写し、やりかけの移動 | 支援 | `mqttService.ts`、`heartbeatService.ts` |
+| **遠隔操作**（remote-operation） | 手動操縦（占有・タイムアウト・速さの上限）、一時停止・地点への移動・位置合わせなどの単発の命令 | 支援 | `manualDriveService.ts`、`vehicleCommandService.ts` |
+| **車両制御**（vehicle-control） | タスクの進め方（phase）、安全ガード、自己位置、走行 | **中核**。車両の状態遷移の本体はここにある | `edge_ai/ros2_ws/src/*`、`esp32_firmware/` |
+| **設定と承認**（settings） | 設定項目の一覧、値のチェック、変更の申請、承認の数のルール | 支援 | `changeRequestController.ts`、`settingsController.ts`、`frontend/src/store/data.ts`、`demo.ts` |
+| **地図**（map） | 地図、地点、地点名 → 座標 | 支援 | `edge_ai/ros2_ws/src/agv_navigation/maps`・`config`、`waypointService.ts`、`frontend/src/store/map.ts`（ルートの `map/` は生成スクリプトと写し） |
+| **認証**（auth） | ログイン、セッション、利用者 | 汎用。DDD を重く当てはめない | `authController.ts`、`userController.ts`、`middleware/auth.ts`、`loginSessions.ts` |
+
+**役割による許可（だれが何をしてよいか）は、認証ではなく各コンテキストのルールとして書く。** 例：「L3 の設定は管理者でも申請と2人の承認が必要」は設定と承認のルール、「閲覧者は車両を操作できない」は遠隔操作のルール。今は route・service・socket に散らばっている。
+
+### 10.1 コンテキストの関係
+
+```text
+                    設定と承認 ──（設定値）──┬──> 運行管理
+                                            ├──> 安全
+                                            └──> 車両制御（MQTT で配る）
+  車両制御 ──（telemetry・進捗・緊急停止の通知：MQTT）──> 車両の状態監視 ──（車両の状態の写し）──> 運行管理・安全・遠隔操作
+  運行管理・安全・遠隔操作 ──（命令：MQTT）──> 車両制御
+  地図 ──（配り方は plan 19章の12）──> 運行管理・画面
+```
+
+- 設定項目ごとに「どのコンテキストが使うか、どう届けるか」を決める。届け先のない項目の扱いはplan 19章の10で決める
+- コンテキストをまたぐ約束（MQTT の形、地図の配り方、緊急停止の原因コードの分類）は `spec/contracts/` に書く（10.3）
+
+### 10.2 車両の状態は「写し」として扱う
+
+backend の Vehicle は、運行管理が自由に状態を変えるエンティティではない。**車両が報告した事実の写し**に、サーバー側の印（ラッチした緊急停止、手動操縦中など）を足したもの。
+
+- 今は `Vehicle.status` を書き換える場所が7か所以上ある（telemetry の受信、緊急停止、切断、ハートビートの途切れ、割り当て、取り消し、緊急解除、画面からの直接変更）。しかも割り当ての判断に使う状態の一部は、DB ではなく複数のサービスのメモリにある
+- そこで、車両の状態の表は「命令で移る表」ではなく、**「届いた事実 → 写しをどう更新するか」の表**として書く（plan 6章の書式で、出来事の列が「届いた事実」になる）
+- 写しを更新するのは車両の状態監視だけにする。運行管理・安全・遠隔操作は、問い合わせ口から読むだけ
+- 車両の状態遷移の本体（タスクの phase など）は車両制御（`mission.py`）にあり、その表は `spec/vehicle-control/` に書く
+
+### 10.3 contracts（コンテキストの間の約束）
+
+今の状態：
+
+- `shared/src/agvProtocol.ts` は、どこからも import されていない。`shared/package.json` は空で、workspaces にも入っていない
+- backend は同じ形を `backend/src/types/index.ts` に別に書き、受け取った JSON は型を確かめずに使っている
+- ROS 側で命令を解釈しているのは、中継の `mqtt_bridge.py` ではなく `mission.py`（`handle_command`）と `mission_manager.py`
+- 命令の見分け方が `type`（TASK_ASSIGN）と `action`（それ以外）の2通りある
+
+案（plan 19章の1）：
+
+- 約束は **言語に依存しない形式（JSON Schema または AsyncAPI）** で `spec/contracts/` に書く
+- そこから、TypeScript の型と実行時のチェック、Python のチェックを生成する
+- backend と ROS の両方で、約束どおりに送受信できるかを確かめる契約テストを入れる
+- 緊急停止の原因コードと、ラッチするかどうかの分類も contracts に置く（今は backend と frontend に、表し方を変えて3か所ある）
+
+**進める順番**：plan の段階2（18章）では、**今の形をそのまま** Schema に書き起こすところまでにする。受け付ける形を厳しくすること、`type` と `action` の見分け方をそろえることは、通信の形を変えることになるので、段階4で仕様の変更として行う。
+
+## 11. 層と依存の向き（オニオン／ヘキサゴナルアーキテクチャ）
+
+外側は、**入口**（inbound）と**出口**（outbound）に分ける。技術ではなく、**どちらが処理を始めるか**で分ける。外から始まる処理を受けるのが入口、application が外を呼ぶのが出口。たとえば HTTP の応答は外へ出ていくが、処理を始めたのは外（画面）なので入口に入る。
+
+| 層 | 中身 | VE-con での例 |
+|---|---|---|
+| **入口**（inbound） | 外から始まる処理を受ける。受け取って、ユースケースを呼ぶ | HTTP（Express）、Socket.IO で受ける命令、**MQTT の受信** |
+| **出口**（outbound） | application が外を呼ぶ。application のポートを実装する | Prisma、**MQTT の送信**、Socket.IO の通知、時計 |
+
+MQTT と Socket.IO は、受信が入口、送信が出口と、両方に出てくる。一般的な呼び方では、入口はプレゼンテーション層（inbound adapter）、出口はインフラ層（outbound adapter）に近い。ただしその名前だと「MQTT はインフラ」のように技術でまとめてしまい、受信・送信・業務のルールが1か所に混ざりやすい（今の `mqttService.ts` と `socketService.ts` がその形）。そのため、この文書では向きを表す名前を使う。
+
+```text
+外側    入口  … HTTP・Socket.IO・MQTT の受信     ──（呼ぶ）──────────┐
+        出口  … Prisma・MQTT の送信・             ──（ポートを実装する）──┐
+                Socket.IO の通知・時計                              │  │
+                                                                 ▼  ▼
+内側    application … ユースケース ／ ポート（出口の口。interface）
+                          │（呼ぶ）
+                          ▼
+中心    domain      … エンティティ・値・状態遷移・ルール。何にも依存しない
+```
+
+- **依存は、いつも外から内への一方向。** application は Prisma や MQTT を直接呼ばない。application が「保存する口」「送る口」「時計の口」（ポート）を定め、出口がそれを実装する（依存性の逆転）。だから application と domain は、偽の出口に差し替えてテストできる
+- 図の矢印は、入口と出口から内側への依存だけを描いている。外側には、ほかに**起動**と**契約**（contracts）がある
+- **起動**だけは全部に依存してよい（組み立てる役なので）。ここに業務のルールは書かない
+- **contracts** は、入口と出口が MQTT の形を確かめるために使う。domain と application は contracts を知らない（入口で domain の型に直す）
+- テストは外側に置く
+
+| 層 | 置くもの | 置かないもの | テスト |
+|---|---|---|---|
+| domain | エンティティ、値、状態遷移、割り当ての決め方、承認の数のルール。理由は**コード**で返す（画面の文言は返さない） | DB・MQTT・HTTP・時計・ファイル・`console`・画面の文言 | 単体テスト＋プロパティベーステスト＋変異テスト（厳しく） |
+| application | ユースケース。domain を呼び、ポート越しに保存・送信・通知する。トランザクションの範囲を決める | SQL、MQTT のトピック名、HTTP の形 | ポートを偽物に差し替えたテスト＋変異テスト（報告だけ。しきい値は置かない） |
+| 入口 | HTTP（Express）、Socket.IO で受ける命令、MQTT の受信。形のチェック → ユースケースを呼ぶ | 業務のルール、役割による許可の判断 | API テスト、契約テスト |
+| 出口 | ポートの実装：Prisma のリポジトリ、MQTT の送信、Socket.IO の通知、時計 | 業務のルール | 必要な分だけ結合テスト |
+
+画面の文言は、domain が返したコードを入口か画面で文に直す。文言を変えても仕様のテストが壊れないようにするため。
+
+### 11.1 トランザクションと非同期の処理
+
+今のコードで、次の問題が見つかっている（plan 18章の段階2で `@バグ` の候補になる）。
+
+| 問題 | 場所 | 起きうること |
+|---|---|---|
+| 進捗の更新が、状態を確かめずに上書きする | `taskProgressService.ts`（読んで確かめたあと、id だけを条件に update） | Web で取り消した直後に進捗が届くと、CANCELLED が上書きされる |
+| ロックを取る順番が逆 | 割り当て：車両 → タスク（`dispatchService.ts`）、取り消し：タスク → 車両（`taskController.ts`） | デッドロックの可能性（未確認） |
+| 命令が「届かなくても気にしない」送り方（QoS 0） | `mqttService.ts` の命令の送信（地図だけ QoS 1） | TASK_ASSIGN や EMERGENCY_STOP が届かなくても分からない |
+| DB を更新したあとに命令を送り、送れなかったときの手当てがない | `dispatchService.ts` | タスクは ASSIGNED なのに、車両は知らない |
+| MQTT の受信処理が、同じ車両の分も並行に走る | `mqttService.ts` | 届いた順番と処理の順番がずれる |
+| 再起動したあと、緊急停止のラッチの一部をログの文字列から復元している | `emergencyState.ts` | 再起動直後に、割り当て側だけラッチを知らない時間がある |
+
+直し方は AI が決める。ただし、動きが変わる判断（緊急停止の命令が届かなかったときにどうするか など）は、plan 3.2 のとおり人間に確認する。確認することの例は plan 11.1 にある。
+
+設計の方針（細かい決定の理由は PR の説明とコミットに書く）：
+
+- application に **UnitOfWork のポート**（トランザクションとロック）を置く。「ロックしたあと、最新のデータで domain の判断をもう一度呼ぶ」という今の `dispatchService.ts` の形を、正式なやり方にする
+- 状態の更新は、すべて **「今の状態が X のときだけ」の条件付き更新**にする
+- ロックを取る順番を1つに決める（例：いつも車両 → タスク）
+- 命令の送信は、**outbox**（送る予定を DB に書き、別の処理が確実に送る）にするか、telemetry の taskId と DB を突き合わせて直す仕組みを入れる（届かなかったときの動きは、plan 11.1 のとおり人間に確認する）
+- MQTT の受信は、**車両ごとに1列で**処理する
+- 緊急停止のラッチは、ログではなく専用のテーブルに持つ
+- 通知（Socket.IO）は、ユースケースが返す**ドメインイベント**を購読して送る。今は `broadcastTasksChanged` を呼ぶ場所が散らばっていて、呼び忘れが起きやすい。`dispatchTrigger.ts` は循環依存を避けるための仮のイベントの仕組みなので、これに置き換える
+- **backend は1つだけ動かす**前提を、この文書に書く。メモリにある状態（ログインのセッション、手動操縦の占有、やりかけの移動、進捗の前回の値、自動割り当ての待ち理由）のうち、再起動で消えてよいものと、DB に移すものを一覧にする（再起動したときに手動操縦の占有ややりかけの移動がどうなるかは、動きが変わるので人間に確認する）
+
+### 11.2 依存の向きのチェックは段階的に入れる
+
+今のコードには、循環依存（`mqttService` ↔ `socketService`）と、逆向きの依存（services が controllers を import する）がある。dependency-cruiser を入れた初日に全部を止めると何も通らないので、**今ある違反を一覧として登録し、新しい違反だけを止める**。違反の一覧は、作り直しが進むたびに減らす。
+
+依存のルールは2つに分ける。
+
+| ルール | 中身 |
+|---|---|
+| **原則のルール** | 層とパスの対応（`packages/domain/**`、`*/application/**`、`inbound/`、`outbound/`、`packages/contracts`）／「domain は何にも依存しない」「依存は外から内への一方向」「domain と application は contracts に依存しない」（plan 2章の原則5） |
+| **コンテキストごとのルール** | どのコンテキストがどれを使ってよいか |
+
+違反の一覧は、dependency-cruiser の既製の機能（既知の違反の一覧）で持つ。減らすのは自由、増やすと CI が止める。どちらのルールも AI が管理する。
+
+## 12. ディレクトリ構成（TypeScript 側）
+
+```text
+packages/
+  domain/              … 純粋な TypeScript。依存なし
+    dispatch/          … task.ts, assignment.ts（今の autoDispatchPlan.ts の中身）
+    safety/            … 緊急停止のラッチと解除のルール
+    fleet/             … 車両の状態の写しの更新規則
+    settings/          … settingItems.ts, validation.ts, approvals.ts
+    map/
+  contracts/           … spec/contracts/ から生成した型と実行時のチェック（案。plan 19章の1）
+backend/src/
+  dispatch/
+    application/       … cancelTask.ts, assignTask.ts, runAutoDispatch.ts, ports.ts
+    inbound/           … 入口：HTTP・Socket.IO で受ける命令、MQTT の受信
+    outbound/          … 出口：Prisma のリポジトリ、MQTT の送信、Socket.IO の通知
+  safety/ …
+  fleet-monitoring/ …
+  remote-operation/ …
+  settings/ …
+  map/ …
+  auth/ …
+  main/                … 起動（全部を組み立てる）、設定の読み込み
+  shared/
+    application/       … UnitOfWork のポート、イベントの口
+    outbound/          … UnitOfWork の Prisma での実装
+frontend/src/
+  features/
+    tasks/
+      model/           … 表示の判断（hooks）。単体テスト＋変異テスト
+      ui/              … 画面の部品。判断は持たない
+  shared/ui/           … ボタンなどの共通部品、デザイントークン
+```
+
+### 12.1 frontend と共有するもの・しないもの
+
+今は同じルールが複数の場所にあり、しかも中身が食い違っている。
+
+- 設定項目の一覧（ラベル・ランク・範囲）が `changeRequestController.ts` と `frontend/src/store/data.ts` の両方にある
+- 値のチェックが3か所にある（backend の `checkValue`、frontend の `valueError`、デモの `checkValue`）。画面の入力チェック（`valueError`）には「割り当てない残量はバッテリー警告のしきい値より小さい」の確認がない
+- 承認の数のルールが `approvalsNeeded`（backend）と `needApprovals`（frontend）の両方にある
+- 緊急停止の原因の分類が3か所にある。backend（`emergencyState.ts`）と frontend の `VehicleDetail.tsx` の `RECOVERABLE` は「自動で戻る原因」の一覧で、frontend の `data.ts` の `LATCHED` は反対の「ラッチする原因」の一覧
+
+方針：
+
+- **frontend と共有するのは、検証と表示に使う純粋なルールだけ**（設定項目の一覧と値のチェック、承認の数、緊急停止の原因の分類、状態の名前）。値のチェックで今の設定値が必要なものは、今の値を引数で受け取る形にする
+- 割り当てのように、サーバーにしかない状態（ラッチ、手動操縦中、ハートビートなど）を使うルールは、frontend と共有しない
+- **デモ**（`frontend/src/services/demo.ts`）は、domain を共有するだけでは本物と同じにはならない。デモは application 層やルーティング、車両の動きまで書き直しているため。今後は「backend の application 層＋メモリ上の偽の出口」で動かす形にし、車両の動きのシミュレーションは共有の対象外とする（ROS 側には `sim_robot.py`・`sim_world.py` がある）
+
+### 12.2 共有パッケージを作るための準備
+
+- ルートの `package.json` の workspaces に `packages/*` を足す。空の `shared/` は消す（contracts を作るなら `packages/contracts` に置き換える）
+- backend は CommonJS（`module: Node16`、`rootDir: ./src`）、frontend は `moduleResolution: bundler` なので、domain はプロジェクト参照（`tsc -b`）で先にビルドし、`exports` で両方から読める形にする（または backend を ESM に移す。どちらかを決め、理由を PR の説明に書く）
+- 状態の名前（VehicleStatus など）は今、Prisma の schema・`agvProtocol.ts`・`frontend/src/store/data.ts`・ROS の `mission.py`（文字列）に別々に書かれている（backend の `types/index.ts` は Prisma の enum を再 export しているだけ）。TypeScript の中は domain の型を正とし、Prisma の enum と一致することを型のテストで確かめる。ROS との一致は contracts で守る
+- frontend の使われていない設定（`tsconfig.app.json` の `@prisma/client`・`@backend/*`、`package.json` の `"backend": "*"`）と、ルートに残っている古い `prisma/schema.prisma`・`prisma.config.ts` を消す
+
+## 13. 車両側（Python・C++）
+
+- **ROS 2（Python）**：「ROS に依存しない中心部」と「ROS のノード」が、ある程度分かれている。この形を正式なルールにする
+  - **中心部の条件**：ROS・ファイル・時計・カメラやセンサーに直接触らない
+  - 対象：`mission.py`、`safety.py`、`robot_core.py`、`drive_model.py`、`protocol.py`、`waypoints.py`、`aruco_core.py`、`sim_world.py`
+  - 今は中心部にも、ファイルの読み込み（`waypoints.py`、`aruco_core.py`、`sim_world.py`）や `time.time()`（`mission.py`、`sim_world.py`）がある。`mission.py` はすでに `now` を引数で受け取れる形になっているので、呼ぶ側から必ず渡すようにする。ファイルの読み込みはノード側に移す
+  - パッケージをまたぐ依存（`agv_main.ros_utils`）があり、テストは `sys.path` を書き換えて読み込んでいる。作り直しのときに整理する
+  - 変異テストは mutmut。ただし画像処理（`aruco_core.py`）は、変えても結果が変わらない変異が多く出るので、変異テストの対象から外し、決まった画像を使った例のテストで確かめる
+- **ESP32（C++）**：`test_host/` でパソコン上のテストができている。実機に依存しない部分を増やす。変異テストは準備が重いので後回しにするが、**ESP32 は安全の最後の層（緊急停止、watchdog）なので、その代わりに `@安全` のシナリオをすべてテスト（または `@実機` の記録）で確かめることを必須にする**
+- **安全の上限**（案。plan 19章の11）：手動操縦の速さの上限は、今 backend（`manualDriveService.ts`）と ROS（`mission.yaml`）の両方にあり、値は一致している（0.3 m/s、1.0 rad/s）。車両側を正とし、backend の値は使い勝手のための重ねがけと位置づける案
+- 層の分け方を無理に TypeScript とそろえる必要はない。そろえるのは **仕様の書き方（`.feature`・状態遷移表・ID）** の方
+
+## 14. 道具
+
+| 目的 | TypeScript | Python（ROS 2） | C++（ESP32） |
+|---|---|---|---|
+| テスト | Vitest（今の `node:test` から移す。frontend にもそろえる） | pytest（今のまま） | 今の `test_host`（今のまま） |
+| 変異テスト | StrykerJS（vitest-runner） | mutmut（ROS に依存しない中心部だけ。Linux で実行） | 後回し。候補は Mull（clang++ でのビルドが必要） |
+| プロパティベーステスト | fast-check（`@fast-check/vitest`） | Hypothesis（6.168.x 以下に固定） | ― |
+| 画面 | Testing Library、Playwright（スクリーンショットの比較も Playwright の機能を使う） | ― | ― |
+| 層のチェック | dependency-cruiser（ワークスペースごとに実行） | ― | ― |
+| 仕様とテストの対応 | Node のスクリプト1本（`@cucumber/gherkin` で `.feature` を読み、各言語のテスト名の ID と突き合わせる） | 同じスクリプト | 同じスクリプト（後回し） |
+
+補足（2026-11-30 に公式の情報で確認）:
+
+- **Vitest に移す理由**：StrykerJS には `node:test` 専用のランナーがない（追加の PR は未マージ）。Tap Runner で動かすことはできるが、カバレッジがテストファイル単位で遅い。Command Runner ではカバレッジ分析が効かない。Vitest ならテスト単位のカバレッジ分析が使える
+- **Vitest と StrykerJS は、バージョンを固定する。** Vitest 4・5 との組み合わせで、変異の判定を誤る問題が残っている（StrykerJS の issue #6073・#6213・#6192 など）。Windows でも問題が報告されている（#6329・#6295）。合意する時点で、`package.json` に書く具体的なバージョンを決める。Vitest のメジャー版を上げるのは、StrykerJS の対応を確かめてからにする。Vitest の `isolate` は既定（true）のまま使い、ブラウザーモードは使わない。変異テストは CI（Linux）で回す
+- **Python のバージョン**：車両側の Docker は ROS 2 Humble（Python 3.10）。手元では 3.13 で動かしている人がいるので、テストは Python 3.10 のコンテナで回す。最新の Hypothesis（6.170 以降）は Python 3.11 以上が必要なので、6.168.x 以下に固定する
+- **mutmut**：3.9.0 から Windows でも動くが、遅く、出たばかりなので、Docker か WSL（Linux）で動かす。`setup.cfg` の `[mutmut]` で、対象を中心部のファイルに絞る
+- **Mull**：Clang/LLVM のプラグインなので、今の `test_host/run.sh`（g++）のままでは使えない。Linux で clang++ に替えれば使える見込み（未検証）
+- **変異テストの範囲**：StrykerJS の incremental モード（前回の結果のファイルと比べ、変わったところだけを調べ直す）を使う。結果のファイルは CI で引き継ぎ、月に1回は全部を調べ直す
+- **CI の既製の仕組み**：PR の題名のチェックは既製の Action、ライブラリの更新は Dependabot を使う（15章）。どれも版を固定する
+- **dependency-cruiser**：`paths` を書いてある tsconfig（frontend は `tsconfig.app.json`）を指定し、ワークスペースごとに実行する
+- **開発環境**：Linux が前提の道具（mutmut、スクリーンショット、Python 3.10 の pytest）は、CI と Docker で動かす。手元の Windows で動かすことは必須にしない。手元でも動かしたい人のために、開発用のコンテナ（devcontainer）を用意する
+- **Gherkin**：英語のキーワードで中身が日本語の書き方は、Gherkin の標準の書き方で、`@cucumber/gherkin` でそのまま読める
+
+## 付記1. 用語集とデータ辞書の使い方（plan 9.1）
+
+- domain のコードでは、用語集の英語名だけを使う。DB の列名をそのまま使わない
+- データ辞書の各項目には、対応するドメインの言葉を書く。対応がない項目（作成日時など）は「なし」と書く
+- データ辞書は、できるだけ Prisma のスキーマのコメントや `spec/contracts/` から自動で作る。手で書くと実装とずれるため
+- 例：ドメインの「空いている車両」の英語名は `isAvailable`（案）。今のコードでは `autoDispatchPlan.ts` の `vehicleBlocker()` が null を返す車両にあたる。「割り当てない残量」は、コードでは `battMin`、DB の設定では `ops.batt_min`（%）
+
+## 付記2. スクリーンショットの撮り方（plan 8章）
+
+- Docker の中の決まったブラウザで撮る（Windows の手元では撮らない）
+- 日時・地図・車両のデータは固定したものを使い、アニメーションは止める
+- 撮る画面は、監視（`Monitor`）、タスク（`Tasks`）、車両の詳細（`VehicleDetail`）、地図（`MapPage`）から始める
+
+## 15. CI と GitHub の設定（plan 15章から移した）
+
+できるだけ既製の仕組みを使い（plan 0.2）、自作するのは「仕様とテストの対応を確かめるスクリプト」1本だけにする。
+
+- main は GitHub のルールセットで守る。直接の push を禁止し、PR を必須にする。マージの前に、下の「PR ごとに回すチェック」が通ることを求める。GitHub の承認やコード所有者の承認は必須にしない
+- CI が通ったら、AI は人間に一度確認し、OK が出たらマージする（plan 3.2）
+
+**PR ごとに回すチェック**（1つでも通らなければマージできない）
+
+1. ビルド・型・書き方のチェック
+2. テスト（TypeScript、Python 3.10 のコンテナでの pytest、`test_host`）
+3. 仕様とテストの対応（自作のスクリプト）
+   - `@done`・`@バグ` のシナリオの ID が、テストの名前にあるか。ただし `@実機` は確認の記録、再現が安定しない `@バグ` は Issue へのリンクで代えてよい（`@ready` は、テストがなくても落とさない）
+   - テストが、存在しない ID を使っていないか
+   - 状態遷移表のマスの ID と、シナリオのタグが一致しているか
+   - 状態のタグが1つだけ付いているか。`# 問い:` が残ったシナリオが `@ready`・`@done` になっていないか
+   - シナリオの値が、テストに出てくるか（最初は警告だけ）
+4. 依存の向き（dependency-cruiser。11.2）
+5. PR の題名が Conventional Commits の形か（既製の Action）
+6. 画面を変えた PR では、スクリーンショットの差分（Playwright の比較機能）。差分が出たら、AI が直すか、基準の画像を変える仕様の PR にする
+
+**夜間に回すチェック**（時間がかかるもの。マージは止めない）
+
+7. 変異テスト（StrykerJS と mutmut）。最初は結果を知らせるだけで、数字を見てから AI が止める下限を決める
+8. DB と MQTT を立てて回すテスト、約束（contracts）のテスト
+
+依存しているライブラリの更新は、Dependabot が PR を出す。題名の頭には `chore(deps)` を付ける設定にする（題名のチェックを通すため）。
+
+## 16. テストの書き方（plan 16章から移した）
+
+- テストは、できれば実装とは別のセッションで書く。テストが実装に引きずられるのを減らすため（強制はしない）
+- シナリオに書いた値（10m、車両B など）は、シナリオと同じ単位の名前付きの定数で書く（例：`const distanceM = 10`）
+- リファクタリングの段階2では、確定したシナリオを、作り直しても形が変わらないところ（外から呼ばれる窓口や、車両・画面とのメッセージ）を通してテストする。中の部品に直接つながったテストは書かない
+
+## 17. 生き残った変異の扱い（plan 17章から移した）
+
+変異テストが確かめるのは「テストがコードを縛っているか」であり、「テストが仕様を正しく表しているか」ではない。変異テストは見張り役ではなく、怪しい場所を知らせる道具として使う。厳しくするのは domain だけにし、application は結果を知らせるだけにする。
+
+| 生き残った変異 | 意味 | すること |
+|---|---|---|
+| 対応するシナリオがあり、テストが弱いだけ | テストの抜け | テストを足す。足すテストには、そのシナリオの ID と値を使う |
+| どのシナリオにも書かれていない動きを壊した | 仕様にないルールを書いたか、仕様に抜けがある | テストを足さずに、人間に確認する（plan 3.2。仕様の問題） |
+| 防御的なコード（入力の形の確認、空の値の確認）を壊した | ドメインのルールではない | 消さない。防御的なコードだとコメントに書く |
+| 壊しても動きが変わらない（等価な変異） | 問題なし | `docs/mutation-exclusions.md` に理由を書いて除外する |
+
+- 数値（しきい値・時間・回数）を含む分岐は、ドメインのルールとして扱う。ハートビートの5秒や、手動操縦のタイムアウトなどには、シナリオが必要である
+- 数値は domain のコードに直接書かず、設定から受け取るか、名前付きの定数を集めたファイルに置き、シナリオ ID を添える
+- 生き残った変異の中には、道具の誤判定が混ざることがある。人間に確認する前に、その変異を手で当てて、テストが本当に通るかを確かめる
+
+## 18. 段階1の中身（plan 18章から移した）
+
+**1a：2週間で入れる**
+
+- CI（ビルド・型・テスト）と、main のルールセット
+- PR の題名のチェック、PR テンプレート、Commit Commands の導入
+- `spec/` のひな形と `spec/README.md`、その先頭の要約
+- skill `spec`（Anthropic の skill-creator で作る）
+- 仕様とテストの対応を確かめるスクリプト（ID の有無だけ）
+- 依存のチェック（今あるルール違反を一覧にして、新しい違反だけを止める）
+- テストのための準備（テスト用の DB と MQTT を立てる。テストで時刻を決められるようにする）
+- Dependabot
+
+終わったとみなす条件：上のものが main に入り、CI が通っていること。
+
+**1b：必要になったときに入れる**
+
+変異テスト、シナリオの値とテストの値の突き合わせ、プロパティベーステスト、約束（contracts）のテスト、画面のテストとスクリーンショット、E2E、C++ の仕様とテストの対応。
