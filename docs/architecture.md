@@ -15,14 +15,14 @@
 
 | コンテキスト | 中身 | 種類 | 今の場所 |
 |---|---|---|---|
-| **運行管理**（dispatch） | タスク、割り当て（手動・自動）、割り当ての順番 | **中核** | `dispatch/taskController.ts`、`dispatch/autoDispatch*`、`dispatchService.ts`、`taskProgressService.ts` |
-| **安全**（safety） | 緊急停止、ラッチする原因と自動で戻る原因の分類、解除の手順、再起動したあとの復元 | **中核**。安全に直結する | `safety/emergencyState.ts`、`socketService.ts` の解除の手順、`frontend/src/features/fleet-monitoring/VehicleDetail.tsx` の `RECOVERABLE`、`frontend/src/shared/store/data.ts` の `LATCHED`、ROS の `safety.py` |
-| **車両の状態監視**（fleet-monitoring） | telemetry の受信、ハートビートとオフラインの判定、車両の状態の写し、やりかけの移動 | 支援 | `mqttService.ts`、`heartbeatService.ts`、`agvController.ts`（車両の登録）、`logController.ts`（車両の記録） |
-| **遠隔操作**（remote-operation） | 手動操縦（占有・タイムアウト・速さの上限）、一時停止・地点への移動・位置合わせなどの単発の命令 | 支援 | `manualDriveService.ts`、`vehicleCommandService.ts` |
+| **運行管理**（dispatch） | タスク、割り当て（手動・自動）、割り当ての順番 | **中核** | backend の `dispatch/`（`taskController.ts`・`autoDispatch*`・`dispatchService.ts`・`taskProgressService.ts`）、frontend の `features/dispatch/` |
+| **安全**（safety） | 緊急停止、ラッチする原因と自動で戻る原因の分類、解除の手順、再起動したあとの復元 | **中核**。安全に直結する | backend の `safety/emergencyState.ts`、`shared/socketService.ts` の解除の手順、`frontend/src/features/fleet-monitoring/VehicleDetail.tsx` の `RECOVERABLE`、`frontend/src/shared/store/data.ts` の `LATCHED`、ROS の `safety.py` |
+| **車両の状態監視**（fleet-monitoring） | telemetry の受信、ハートビートとオフラインの判定、車両の状態の写し、やりかけの移動 | 支援 | backend の `fleet-monitoring/`（`heartbeatService.ts`・`agvController.ts`（車両の登録）・`logController.ts`（車両の記録））、`shared/mqttService.ts` の telemetry の受信、frontend の `features/fleet-monitoring/` |
+| **遠隔操作**（remote-operation） | 手動操縦（占有・タイムアウト・速さの上限）、一時停止・地点への移動・位置合わせなどの単発の命令 | 支援 | backend の `remote-operation/`（`manualDriveService.ts`・`vehicleCommandService.ts`） |
 | **車両制御**（vehicle-control） | タスクの進め方（phase）、安全ガード、自己位置、走行 | **中核**。車両の状態遷移の本体はここにある | `edge_ai/ros2_ws/src/*`、`esp32_firmware/` |
-| **設定と承認**（settings） | 設定項目の一覧、値のチェック、変更の申請、承認の数のルール | 支援 | `changeRequestController.ts`、`settingsController.ts`、`frontend/src/shared/store/data.ts`、`demo.ts` |
-| **地図**（map） | 地図、地点、地点名 → 座標 | 支援 | `edge_ai/ros2_ws/src/agv_navigation/maps`・`config`、`waypointService.ts`、`frontend/src/shared/store/map.ts`（ルートの `map/` は生成スクリプトと写し） |
-| **認証**（auth） | ログイン、セッション、利用者 | 汎用。DDD を重く当てはめない | `authController.ts`、`userController.ts`、`auth/middleware/auth.ts`、`loginSessions.ts` |
+| **設定と承認**（settings） | 設定項目の一覧、値のチェック、変更の申請、承認の数のルール | 支援 | backend の `settings/`（`changeRequestController.ts`・`settingsController.ts`）、frontend の `features/settings/`・`shared/store/data.ts`・`shared/api/demo.ts` |
+| **地図**（map） | 地図、地点、地点名 → 座標 | 支援 | `edge_ai/ros2_ws/src/agv_navigation/maps`・`config`、backend の `map/waypointService.ts`、frontend の `features/map/`・`shared/store/map.ts`（ルートの `map/` は生成スクリプトと写し） |
+| **認証**（auth） | ログイン、セッション、利用者 | 汎用。DDD を重く当てはめない | backend の `auth/`（`authController.ts`・`userController.ts`・`middleware/auth.ts`・`loginSessions.ts`・`config/auth.ts`）、frontend の `features/auth/` |
 
 **役割による許可（だれが何をしてよいか）は、認証ではなく各コンテキストのルールとして書く。** 例：「L3 の設定は管理者でも申請と2人の承認が必要」は設定と承認のルール、「閲覧者は車両を操作できない」は遠隔操作のルール。今は route・service・socket に散らばっている。
 
@@ -145,6 +145,9 @@ MQTT と Socket.IO は、受信が入口、送信が出口と、両方に出て�
   | 自動割り当ての待ちの理由 | `dispatch/autoDispatchService.ts` | 消える。次の見回りで作り直す |
   | 緊急停止のラッチ | `safety/emergencyState.ts` | ログの文字列から一部を戻す（上の表の問題） |
   | 地点の一覧 | `map/waypointService.ts` | ファイルから読み直す |
+  | 【仮】テスト用に手動でオンラインにした車両 | `fleet-monitoring/heartbeatService.ts` の `testOnline` | 消える。その車両は telemetry が無ければオフラインになる |
+
+  メモリの状態のほかにも、2つ動かすと困ることがある：見回り（オフライン検知・自動割り当て・手動操縦のタイムアウト）のタイマーが両方で走る。自動割り当ての「今走っている」の排他がプロセスごと。画面への通知（Socket.IO）が、同じプロセスにつながった画面にしか届かない。MQTT の受信を両方が処理する
 
   このうち、消えてよいものと DB に移すものを決める（手動操縦の占有・やりかけの移動・緊急停止のラッチは動きが変わるので、人間に確認する。README の 9章）
 
@@ -235,7 +238,7 @@ frontend/src/
 
 **今の姿：ファイルをコンテキストのフォルダへ移したところ。** ロジックとファイル名は変えていない。層のフォルダ（application・inbound・outbound・domain、frontend の model・ui）はまだ無い。
 
-- 全コンテキストにまたがるものは `shared/` に仮置きしている：backend の `mqttService.ts`・`socketService.ts`、frontend の `shared/store/`（`store.ts`・`data.ts`・`map.ts`）・`shared/api/demo.ts`・`shared/ui/ui.tsx`。依存のチェックの `shared-not-to-contexts` の既知の違反に入っている
+- 全コンテキストにまたがるものは `shared/` に仮置きしている：backend の `mqttService.ts`・`socketService.ts`、frontend の `shared/store/`（`store.ts`・`data.ts`・`map.ts`）・`shared/api/demo.ts`・`shared/ui/ui.tsx`。backend の2つは各コンテキストの中を使っているので、依存のチェックの `shared-not-to-contexts` の既知の違反（7件）に入っている（frontend の shared はコンテキストを使っていない）
 - frontend の `Drawer.tsx`（車両・タスク・記録のパネル）は、車両の詳細のページが使うので `features/fleet-monitoring/` に置いた
 - `packages/domain`（`@ve-con/domain`）は枠だけ作ってある（12.2）。中身は層に分けるときに移す
 
@@ -266,6 +269,10 @@ frontend/src/
 - **済み**：ルートの workspaces に `packages/*` を足し、`packages/domain`（`@ve-con/domain`）を作った。backend と frontend の `dependencies` に入れてある
 - **済み**：backend は CommonJS（`module: Node16`、`rootDir: ./src`）、frontend は `moduleResolution: bundler` なので、domain は tsc で **ESM（`dist/esm`）と CommonJS（`dist/cjs`）の2通り**に出力し、`exports` の `import`・`require` で振り分ける。型の宣言は `dist/cjs` に出す。`npm install`・`npm ci` のときに `prepare` でビルドされる。backend を ESM に移す案は、起動・テスト・Prisma の設定まで変わるので採らなかった
 - **済み**：domain の依存のチェックは `packages/domain/.dependency-cruiser.cjs`。ルートのルールに加えて、`src` の外（ライブラリ・Node の組み込みも含む）への依存を止める（`domain-package-depends-on-nothing`）
+- domain の中の相対 import には `.js` を付ける（`import { x } from './task.js'`）。ESM の出力は拡張子をそのまま残すので、付けないと Node が直接読んだときに見つからない（Vite と Vitest は付けなくても読める）
+- domain を直したら出力し直す。`npm run dev`（ルート）は domain の出力を見張って作り直す（`npm run dev -w @ve-con/domain`）。`npm run build` は `dist` を消してから作る
+- domain は時計と乱数に触らない。`Date.now()`・引数なしの `new Date()`・`Math.random()` を ESLint で止める（テストの中は使ってよい）。`process`・`setTimeout` などは型（`types: []`）で止まる
+- 二重に読まれることに注意：backend の本番（node・tsx）は `require` で CommonJS の出力を読むが、Vitest は `import` で ESM の出力を読むことがある。domain は状態を持たない純粋な関数・値だけにするので、二重に読まれても困らない
 - ルートの `shared/`（`agvProtocol.ts`）は、contracts を作るときに `packages/contracts` へ移すか、spec/contracts から作り直す（10.3。車両側の担当との合意が要る）
 - 状態の名前（VehicleStatus など）は今、Prisma の schema・`agvProtocol.ts`・`frontend/src/shared/store/data.ts`・ROS の `mission.py`（文字列）に別々に書かれている（backend の `shared/types/index.ts` は Prisma の enum を再 export しているだけ）。TypeScript の中は domain の型を正とし、Prisma の enum と一致することを型のテストで確かめる。ROS との一致は contracts で守る
 - **済み**：frontend の使われていない設定（`tsconfig.app.json` の paths、`package.json` の `"backend": "*"`）と、ルートに残っていた古い `prisma/schema.prisma`・`prisma.config.ts` を消した

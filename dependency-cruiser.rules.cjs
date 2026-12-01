@@ -1,8 +1,8 @@
-// 依存の向きのルール（docs/architecture.md の 11章・11.2）。backend と frontend の .dependency-cruiser.cjs が読む。
+// 依存の向きのルール（docs/architecture.md の 11章・11.2）。backend・frontend・packages/domain の .dependency-cruiser.cjs が読む。
 // 今ある違反は、各ワークスペースの .dependency-cruiser-known-violations.json に登録してあり、新しい違反だけを止める。
 // 違反の一覧は作り直しが進むたびに減らす（npm run depcruise:baseline で作り直す。増やしてはいけない）。
 //
-// 層のフォルダ（domain / application / inbound / outbound）は、リファクタリングの第2段階で作る（第1段階ではコンテキストのフォルダと main/・shared/ だけ）。
+// 層のフォルダ（domain / application / inbound / outbound）は、層に分けるときに作る（docs/architecture.md の 12.0。今はコンテキストのフォルダと main/・shared/ だけ）。
 // それまでは、原則のルールは対象のファイルが無いので何も止めない。
 module.exports = [
   // ---- 原則のルール（architecture 11章・11.2）----
@@ -40,15 +40,16 @@ module.exports = [
     name: 'shared-not-to-contexts',
     comment: 'shared（全コンテキストの共通の土台）は、どのコンテキストの中にも依存しない。今の mqttService・socketService は仮置きなので既知の違反に入っている',
     severity: 'error',
-    from: { path: '(^|/)shared/' },
-    to: { path: '(^|/)(dispatch|safety|fleet-monitoring|remote-operation|vehicle-control|settings|map|auth)/' },
+    // パスは各ワークスペースの src からの位置で見る（shared の中に map/ などを作っても当たらないように）。frontend のコンテキストは features/ の下
+    from: { path: '^src/shared/' },
+    to: { path: '^src/(features/)?(dispatch|safety|fleet-monitoring|remote-operation|vehicle-control|settings|map|auth)/' },
   },
   {
     name: 'features-not-to-app',
     comment: 'frontend の features は、組み立て役の app/ に依存しない',
     severity: 'error',
-    from: { path: '(^|/)features/' },
-    to: { path: '(^|/)app/' },
+    from: { path: '^src/features/' },
+    to: { path: '^src/app/' },
   },
   // ---- 今のコードで見つかっている問題（architecture 11.2）----
   {
@@ -60,7 +61,7 @@ module.exports = [
   },
   {
     name: 'services-not-to-controllers',
-    comment: 'controller（HTTP の入口）でないファイルが controller を import する逆向きの依存。コンテキストのフォルダへ移したので、ファイル名で見る（第2段階で inbound/ に入れたら application-not-to-outer が同じ役をするので消す）',
+    comment: 'controller（HTTP の入口）でないファイルが controller を import する逆向きの依存。コンテキストのフォルダへ移したので、ファイル名で見る（層に分けて inbound/ に入れたら application-not-to-outer が同じ役をするので消す）',
     severity: 'error',
     from: { pathNot: ['Controller\\.ts$', '(^|/)main/'] },
     to: { path: 'Controller\\.ts$' },

@@ -10,9 +10,12 @@
       "require": "./dist/cjs/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/mark-module-type.mjs",
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/mark-module-type.mjs",
+    "dev": "concurrently -k -n esm,cjs \"tsc -p tsconfig.esm.json --watch --preserveWatchOutput\" \"tsc -p tsconfig.cjs.json --watch --preserveWatchOutput\"",
     "prepare": "npm run build",
     "lint": "eslint src && tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests",

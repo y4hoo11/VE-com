@@ -1,5 +1,5 @@
 // shared/socketService.ts
-// 【仮置き】全コンテキストの入口と出口が混ざっているので、リファクタリングの第1段階では shared に置いた。第2段階でコンテキストごとに分ける（docs/architecture.md の 12章）
+// 【仮置き】全コンテキストの入口と出口が混ざっているので shared に置いている。層に分けるときにコンテキストごとに分ける（docs/architecture.md の 12章・12.0）
 import { Server as HttpServer } from 'http';
 import { Server, Socket } from 'socket.io';
 import { VehicleUpdatePayload, LogPayload, SystemStatusPayload, TaskProgressPayload, VehicleClearancePayload, VehiclePathPayload } from './types';
