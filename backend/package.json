@@ -2,9 +2,9 @@
   "name": "backend",
   "version": "1.0.0",
   "scripts": {
-    "dev": "tsx watch src/app.ts",
+    "dev": "tsx watch src/main/app.ts",
     "build": "tsc",
-    "start": "node dist/app.js",
+    "start": "node dist/main/app.js",
     "user:create": "tsx prisma/createUser.ts",
     "fake-pc1": "tsx scripts/fake-pc1.ts",
     "lint": "eslint src scripts prisma",

@@ -2,7 +2,7 @@
 // 今ある違反は、各ワークスペースの .dependency-cruiser-known-violations.json に登録してあり、新しい違反だけを止める。
 // 違反の一覧は作り直しが進むたびに減らす（npm run depcruise:baseline で作り直す。増やしてはいけない）。
 //
-// 層のフォルダ（domain / application / inbound / outbound / main）は、段階3で作る。
+// 層のフォルダ（domain / application / inbound / outbound）は、リファクタリングの第2段階で作る（第1段階ではコンテキストのフォルダと main/・shared/ だけ）。
 // それまでは、原則のルールは対象のファイルが無いので何も止めない。
 module.exports = [
   // ---- 原則のルール（plan 2章の原則5、architecture 11章）----
@@ -44,9 +44,9 @@ module.exports = [
   },
   {
     name: 'services-not-to-controllers',
-    comment: 'services が controllers を import する逆向きの依存',
+    comment: 'controller（HTTP の入口）でないファイルが controller を import する逆向きの依存。コンテキストのフォルダへ移したので、ファイル名で見る（第2段階で inbound/ に入れたら application-not-to-outer が同じ役をするので消す）',
     severity: 'error',
-    from: { path: '^src/services/' },
-    to: { path: '^src/controllers/' },
+    from: { pathNot: ['Controller\\.ts$', '(^|/)main/'] },
+    to: { path: 'Controller\\.ts$' },
   },
 ];
