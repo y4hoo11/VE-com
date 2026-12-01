@@ -247,6 +247,57 @@ export const deleteTask = async (req: Request, res: Response) => {
 };
 
 /**
+ * POST /api/tasks/:id/reissue
+ * 失敗・取り消し済みのタスクと同じ中身の新しいタスクを、割り当て待ちで作る。元のタスクは変えない
+ * （spec/dispatch/reissue-task.feature の DISPATCH-120〜123）
+ */
+const REISSUABLE: TaskStatus[] = [TaskStatus.FAILED, TaskStatus.CANCELLED];
+
+export const reissueTask = async (req: Request, res: Response) => {
+  try {
+    const taskId = getStringParam(req.params.id);
+    if (!taskId) return res.status(400).json({ error: 'タスクIDは必須です' });
+    const actor = req.user;
+
+    const source = await prisma.task.findUnique({ where: { id: taskId } });
+    if (!source) return res.status(404).json({ error: 'タスクが見つかりません' });
+    if (!REISSUABLE.includes(source.status)) {
+      return res.status(409).json({ error: '失敗・取り消し済みのタスクだけ再発行できます' });
+    }
+
+    const created = await prisma.$transaction(async (tx) => {
+      const task = await tx.task.create({
+        data: {
+          title: source.title,
+          startLocation: source.startLocation,
+          targetLocation: source.targetLocation,
+          priority: source.priority,
+          scheduledAt: source.scheduledAt,
+          autoAssign: source.autoAssign,
+          createdByUserId: actor?.id ?? null,
+          status: TaskStatus.PENDING,
+        },
+      });
+      await tx.taskHistory.create({
+        data: {
+          taskId: task.id,
+          status: TaskStatus.PENDING,
+          note: `タスク「${source.title}」から再発行しました（操作: ${actor?.username ?? '不明'}）`,
+        },
+      });
+      return task;
+    });
+
+    socketService.broadcastTasksChanged();
+    res.status(201).json(created);
+    requestDispatch('タスクの再発行');
+  } catch (error) {
+    console.error('タスク再発行エラー:', error);
+    res.status(500).json({ error: 'タスクの再発行に失敗しました' });
+  }
+};
+
+/**
  * GET /api/tasks/:id
  * タスク1件と、その状態の変化の履歴（古い順）を返す
  */

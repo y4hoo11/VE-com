@@ -1057,6 +1057,18 @@ export async function cancelTask(tid: string) {
   }
 }
 
+// 再発行：失敗・取り消し済みのタスクと同じ中身の新しいタスクを、割り当て待ちで作る（DISPATCH-120）
+export async function reissueTask(tid: string) {
+  const t = task(tid);
+  if (!t) return;
+  try {
+    await api.post(`/tasks/${tid}/reissue`);
+    toast(`${t.no}「${t.title}」を再発行しました`, 'ok');
+  } catch (e) {
+    toast(errMsg(e, '再発行に失敗しました'), 'error');
+  }
+}
+
 // 割り当て候補（モーダルで使う）。選べない車両には理由を付ける
 export function candidates(tid: string) {
   const t = task(tid);

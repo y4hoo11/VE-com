@@ -1,8 +1,9 @@
-// controllers/taskController.cancel.db.test.ts（npm run test:db -w backend。本物の PostgreSQL を使う）
+// controllers/taskController.db.test.ts（npm run test:db -w backend。本物の PostgreSQL を使う）
 // 偽物の DB では確かめられないことを確かめる（spec/dispatch/cancel-task.feature）
 //   - DISPATCH-036 閲覧者の取り消しを、実際のルート（ログインの確認と権限の確認）を通して断る
 //   - DISPATCH-037・038 取り消しと割り当てが本当に同時に起きても、どちらかの順番の結果になる
 //   - DISPATCH-039 取り消しと車両からの進捗が本当に同時に起きても、取り消しを上書きしない
+//   - DISPATCH-123 閲覧者の再発行を、実際のルートを通して断る（spec/dispatch/reissue-task.feature）
 // 車両への命令と画面への通知だけを偽物にする
 import type { AddressInfo } from 'net';
 import express from 'express';
@@ -147,5 +148,33 @@ test('DISPATCH-039 取り消しと車両からの完了の知らせが同時に�
     }
     // タスクは片方の結果だけを持つ
     expect(statuses).toHaveLength(1);
+  }
+});
+
+test('DISPATCH-123 閲覧者は再発行できない（実際のルートを通す）', async () => {
+  const viewer = await prisma.user.create({ data: { username: 'みる子', email: 'viewer@example.test', passwordHash: 'x', role: Role.VIEWER } });
+  const operator = await prisma.user.create({ data: { username: 'オペ太郎', email: 'op@example.test', passwordHash: 'x', role: Role.OPERATOR } });
+  await prisma.task.create({ data: { id: 'X', title: '部品運搬', status: TaskStatus.FAILED } });
+  const token = (u: { id: string; username: string; role: Role }) => jwt.sign({ sub: u.id, username: u.username, role: u.role }, process.env.JWT_SECRET!);
+
+  const app = express();
+  app.use(express.json());
+  app.use('/api', routes);
+  const server = app.listen(0);
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/tasks/X/reissue`;
+  try {
+    const denied = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${token(viewer)}` } });
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toEqual({ error: 'この操作を行う権限がありません' });
+    expect(await prisma.task.count()).toBe(1);
+
+    // 同じルートで、オペレーターなら再発行できる（ルートがつながっていることの確かめ）
+    const ok = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${token(operator)}` } });
+    expect(ok.status).toBe(201);
+    const created = await prisma.task.findFirstOrThrow({ where: { id: { not: 'X' } } });
+    expect(created).toMatchObject({ title: '部品運搬', status: TaskStatus.PENDING, createdByUserId: operator.id });
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: 'X' } })).status).toBe(TaskStatus.FAILED);
+  } finally {
+    await new Promise((r) => server.close(r));
   }
 });

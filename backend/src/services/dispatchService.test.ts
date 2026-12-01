@@ -1,6 +1,6 @@
 // services/dispatchService.test.ts（npm test -w backend）
 // 割り当てを書き込むとき（車両をロックしたあと）の確かめ直しと、書き込んだあとに起きることを確かめる。
-// DB は偽物。行ロック（FOR UPDATE）そのものが効くかは、本物の DB が要るのでここでは確かめない（本当に同時に起きたときは taskController.cancel.db.test.ts）
+// DB は偽物。行ロック（FOR UPDATE）そのものが効くかは、本物の DB が要るのでここでは確かめない（本当に同時に起きたときは taskController.db.test.ts）
 import { beforeEach, expect, test, vi } from 'vitest';
 import { TaskStatus, VehicleStatus } from '@prisma/client';
 

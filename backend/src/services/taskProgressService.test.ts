@@ -1,6 +1,6 @@
 // services/taskProgressService.test.ts（npm test -w backend）
 // 車両から届くタスクの進捗を、DB・通信を偽物に差し替えて確かめる（spec/dispatch/cancel-task.feature の DISPATCH-075）。
-// 取り消しとほぼ同時に届いたとき（DISPATCH-039）は、書き込みの条件（終わっていないときだけ書く）で確かめる。本当に同時に起きたときは taskController.cancel.db.test.ts
+// 取り消しとほぼ同時に届いたとき（DISPATCH-039）は、書き込みの条件（終わっていないときだけ書く）で確かめる。本当に同時に起きたときは taskController.db.test.ts
 import { beforeEach, expect, test, vi } from 'vitest';
 import { TaskStatus } from '@prisma/client';
 

@@ -21,7 +21,7 @@
 | 手動で状態を変える | オペレーターが状態を書き換える（`PATCH /api/tasks/:id` の `status`） | `taskController.ts` の `updateTask` |
 | 内容の編集 | タイトル・地点・優先度・予定日時・自動割り当ての対象を変える（同じ API） | 同上 |
 | 担当車両が通信断になる | 担当の車両の telemetry が5秒届かない、または `online: false` | `heartbeatService.ts`・`mqttService.ts`（タスクには触らない） |
-| 再発行 | オペレーターが、同じ中身の新しいタスクを割り当て待ちで作る。元のタスクは変わらない | まだない（reissue-task.feature） |
+| 再発行 | オペレーターが、同じ中身の新しいタスクを割り当て待ちで作る。元のタスクは変わらない（`POST /api/tasks/:id/reissue`） | `taskController.ts` の `reissueTask` |
 
 ## 表
 
