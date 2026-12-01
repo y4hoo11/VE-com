@@ -74,7 +74,7 @@ class SocketService {
           if (!mqttService.isConnected()) {
             return ack?.({
               ok: false,
-              error: 'MQTTブローカーに接続されていないため、停止命令がまだ車両に届いていません',
+              error: '車両との通信網につながっていないため、停止の命令がまだ車両に届いていません',
             });
           }
           ack?.({ ok: true });
@@ -127,7 +127,7 @@ class SocketService {
           if (!mqttService.isConnected()) {
             return ack?.({
               ok: false,
-              error: 'MQTTブローカーに接続されていないため、解除命令がまだ車両に届いていません',
+              error: '車両との通信網につながっていないため、解除の命令がまだ車両に届いていません',
             });
           }
           ack?.(held ? { ok: true, note: '移動は一時停止のままです。周りを確認してから「▶ 再開」を押すと、続きを走ります' } : { ok: true });

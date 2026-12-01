@@ -186,7 +186,7 @@ export const setVehicleTestOnline = async (req: Request, res: Response) => {
     const v = await prisma.vehicle.findUnique({ where: { id } });
     if (!v) return res.status(404).json({ error: '車両が見つかりません' });
     if (v.status === VehicleStatus.ERROR) {
-      return res.status(409).json({ error: '異常中の車両は切り替えられません。先に緊急状態を解除してください' });
+      return res.status(409).json({ error: '異常停止中の車両は切り替えられません。先に緊急状態を解除してください' });
     }
 
     heartbeatService.setTestOnline(id, online);

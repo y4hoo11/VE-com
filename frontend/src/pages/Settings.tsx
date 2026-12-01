@@ -75,7 +75,7 @@ function Row({ label, hint, children }: { label: string; hint?: ReactNode; child
 // 説明は「！」を押している間だけ出す（説明のない種類には「！」を出さない）
 const NOTIFY_KINDS = [
   ['INFO', 'お知らせ', ''],
-  ['WARN', '警告', 'オフライン時、接続が不安定、切断された時など'],
+  ['WARN', '警告', '通信断になった時、接続が不安定、切断された時など'],
   ['ERROR', '異常', '緊急停止、異常終了など'],
 ] as const;
 
@@ -212,7 +212,7 @@ function Demo() {
           <li>地図の車両の移動と、進行方向を示す矢印の向き</li>
           <li>ホームへ戻る、地点へ移動、現在地を設定（車両をクリックして詳細から）</li>
           <li>一時停止・再開、積み降ろし完了</li>
-          <li>タスクの作成・割り当て・進捗・完了・中止（電池不足やオフラインの車両は断られます）</li>
+          <li>タスクの作成・割り当て・進捗・完了・中止（電池不足や通信断の車両は断られます）</li>
           <li>緊急停止と解除、異常の音、記録の絞り込み</li>
         </ul>
       </Row>
@@ -327,7 +327,7 @@ function Vehicles() {
                 <Btn
                   size="sm"
                   disabled={v.status === 'ERROR'}
-                  title={v.status === 'ERROR' ? '異常中は切り替えられません' : 'データが届いていなくてもオンライン扱いにします（サーバー再起動で戻ります）'}
+                  title={v.status === 'ERROR' ? '異常停止中は切り替えられません' : 'データが届いていなくてもオンライン扱いにします（サーバー再起動で戻ります）'}
                   onClick={() => setTestOnline(v.id, !v.online)}
                 >
                   {v.online ? 'オフラインにする' : 'オンラインにする'}
@@ -447,7 +447,7 @@ function System() {
     <div className="space-y-3">
       <Card title="接続" bodyClass="px-5">
         <Row label="ブラウザ ⇔ サーバー">{ok(s.server, '接続中')}</Row>
-        <Row label="サーバー ⇔ MQTTブローカー">{ok(s.mqtt, '接続中')}</Row>
+        <Row label="サーバー ⇔ 車両との通信網">{ok(s.mqtt, '接続中')}</Row>
         <Row label="データベース">{ok(s.loaded, '正常', '取得できません')}</Row>
       </Card>
       <Card title="車両との通信">
@@ -458,7 +458,7 @@ function System() {
                 <td className="px-5 py-2 font-medium">
                   {v.name} <span className="text-xs text-slate-500">{v.id}</span>
                 </td>
-                <td className="py-2">{ok(v.online && s.mqtt, 'オンライン', 'データなし')}</td>
+                <td className="py-2">{ok(v.online && s.mqtt, '通信中', 'データなし')}</td>
                 <td className="py-2 text-slate-500">{ST[v.status]}</td>
                 <td className="py-2 pr-5 text-right text-xs text-slate-500">最終受信 {v.lastHb ? fmtT(v.lastHb) : '—'}</td>
               </tr>
@@ -479,7 +479,7 @@ const L4_ITEMS: { key: string; label: string; reason: string }[] = [
   { key: 'l4-estop', label: '緊急停止機能の有効・無効', reason: '安全の根幹。無効にはできない' },
   { key: 'l4-obstacle', label: '障害物検知そのものの無効化', reason: '安全の根幹。無効にはできない' },
   { key: 'l4-limit', label: '安全上限（ハードリミット）の値', reason: '承認があっても超えられない線を決める値' },
-  { key: 'l4-comm', label: '通信設定（MQTT ブローカー URL、認証キーなど）', reason: '間違うと全車両が止まる。セキュリティにも関わる' },
+  { key: 'l4-comm', label: '通信設定（車両との通信網の URL、認証キーなど）', reason: '間違うと全車両が止まる。セキュリティにも関わる' },
   { key: 'l4-vehicle', label: '車両の登録・削除、実機との紐づけ', reason: '現地で実機を確認してから行う' },
   { key: 'l4-mapping', label: '地図作成（マッピング走行）と地図の新規登録', reason: '現地作業で、検収と合わせて行う' },
 ];

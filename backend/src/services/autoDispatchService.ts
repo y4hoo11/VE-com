@@ -121,7 +121,7 @@ class AutoDispatchService {
     }
     // ブローカーにつながっていないと TASK_ASSIGN が車両に届かないので、割り当てない
     if (!mqttService.isConnected()) {
-      this.setWaiting(new Map(tasks.map((t) => [t.id, 'MQTTブローカーにつながっていないため待っています'])));
+      this.setWaiting(new Map(tasks.map((t) => [t.id, '車両との通信網につながっていないため待っています'])));
       return 0;
     }
 

@@ -52,7 +52,7 @@ export function SonarView({ v }: { v: Vehicle }) {
   const nearestDir = cms && nearest != null ? (us === nearest ? '前（超音波）' : NAMES[cms.indexOf(nearest)]) : null;
 
   const status = !v.online
-    ? 'データなし（オフライン）'
+    ? 'データなし（通信断）'
     : !fresh
       ? 'データなし（センサーの値が届いていません）'
       : nearest == null

@@ -84,7 +84,7 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
   const off = !v.online;
   const rm = rosModeText(v); // PC1 がいま何をしているか
   // 運行操作を送れないとき（理由をボタンの説明に出す）
-  const ng = off ? 'オフラインの車両には送れません' : v.status === 'ERROR' ? '異常中は送れません（先に緊急状態を解除してください）' : null;
+  const ng = off ? '通信断の車両には送れません' : v.status === 'ERROR' ? '異常停止中は送れません（先に緊急状態を解除してください）' : null;
   const pauseBtn = v.paused ? (
     <Btn size="sm" variant="pri" op disabled={!!ng} title={ng ?? undefined} onClick={() => resume(v.id)}>
       再開

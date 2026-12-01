@@ -9,6 +9,7 @@ import { emergencyState } from '../services/emergencyState';
 import { autoDispatchService } from '../services/autoDispatchService';
 import { vehicleBlocker } from '../services/autoDispatchPlan';
 import { requestDispatch } from '../services/dispatchTrigger';
+import { TASK_STATUS_JA } from '../services/statusLabels';
 import { TaskStatus, VehicleStatus, LogLevel } from '@prisma/client';
 import { loadOpsSettings } from './settingsController';
  
@@ -185,7 +186,7 @@ export const deleteTask = async (req: Request, res: Response) => {
           taskId: task.id,
           status: TaskStatus.CANCELLED,
           note: running
-            ? `タスク「${task.title}」を中止しました（CANCEL_TASK, 操作: ${actorName}）`
+            ? `タスク「${task.title}」を中止しました（操作: ${actorName}）`
             : `タスク「${task.title}」がキャンセルされました（操作: ${actorName}）`,
         },
       });
@@ -223,13 +224,13 @@ export const deleteTask = async (req: Request, res: Response) => {
       await socketService.recordLog(
         outcome.vehicleId,
         LogLevel.WARN,
-        `タスク [${outcome.task.title}] を中止しました（CANCEL_TASK, 操作: ${actorName}）`,
+        `タスク [${outcome.task.title}] を中止しました（操作: ${actorName}）`,
       );
       if (outcome.releasedVehicle) {
         socketService.broadcastVehicleUpdate({ id: outcome.vehicleId, status: VehicleStatus.IDLE });
       }
       if (!mqttService.isConnected()) {
-        warning = 'MQTTブローカーに接続されていないため、中止の命令がまだ車両に届いていません';
+        warning = '車両との通信網につながっていないため、中止の命令がまだ車両に届いていません';
       }
     }
 
@@ -428,7 +429,7 @@ export const updateTask = async (req: Request, res: Response) => {
           data: {
             taskId: task.id,
             status: nextStatus!,
-            note: `ステータスを ${task.status} → ${nextStatus} に変更しました (実行ユーザーID: ${actor})`,
+            note: `状態を ${TASK_STATUS_JA[task.status]} → ${TASK_STATUS_JA[nextStatus!]} に変更しました (実行ユーザーID: ${actor})`,
           },
         });
 
@@ -471,7 +472,7 @@ export const updateTask = async (req: Request, res: Response) => {
     if (outcome.kind === 'bad_transition') {
       return res
         .status(409)
-        .json({ error: `ステータスを ${outcome.from} から ${outcome.to} には変更できません` });
+        .json({ error: `状態を ${TASK_STATUS_JA[outcome.from]} から ${TASK_STATUS_JA[outcome.to]} には変更できません` });
     }
 
     socketService.broadcastTasksChanged();

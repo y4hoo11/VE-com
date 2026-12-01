@@ -172,7 +172,7 @@ class MqttService {
           });
 
           if (backOnline) {
-            await socketService.recordLog(agvId, LogLevel.INFO, '通信が戻ったため、オンラインに戻しました');
+            await socketService.recordLog(agvId, LogLevel.INFO, '通信が戻ったため、通信断を解きました');
           }
           // 待機・充電中になった（空いた）車両があれば、割り当て待ちのタスクを渡す
           if (prev?.status !== updatedVehicle.status) requestDispatch('車両の状態の変化');
@@ -258,7 +258,7 @@ class MqttService {
           });
           if (r.count > 0) {
             socketService.broadcastVehicleUpdate({ id: agvId, status: VehicleStatus.OFFLINE });
-            await socketService.recordLog(agvId, LogLevel.WARN, 'PC1 との接続が切れたため、オフラインにしました');
+            await socketService.recordLog(agvId, LogLevel.WARN, '車両との接続が切れたため、通信断にしました');
           }
         }
       } catch (e) {

@@ -169,7 +169,7 @@ export function resetDemo() {
   tasks = [pending2, pending1, running, done];
 
   addLog('AGV-93', 'INFO', `${done.id} が完了しました`, null, t - 3300_000, true);
-  addLog('AGV-94', 'WARN', '通信が5秒以上届かないため、オフラインにしました', null, t - 600_000, true);
+  addLog('AGV-94', 'WARN', '通信が5秒以上届かないため、通信断にしました', null, t - 600_000, true);
   addLog('AGV-93', 'WARN', 'バッテリーの残量が少なくなっています', null, t - 120_000, true);
   addLog(null, 'INFO', 'デモモードを開始しました', null, t, true);
 
@@ -467,8 +467,8 @@ function autoDispatch() {
 const need = (id: string) => vehicles.find((x) => x.id === id);
 function whyNotMove(v: DemoVehicle | undefined) {
   if (!v) return '車両が見つかりません';
-  if (v.status === 'OFFLINE') return 'オフラインの車両は操作できません';
-  if (v.status === 'ERROR') return '異常中の車両は操作できません。先に緊急状態を解除してください';
+  if (v.status === 'OFFLINE') return '通信断の車両は操作できません';
+  if (v.status === 'ERROR') return '異常停止中の車両は操作できません。先に緊急状態を解除してください';
   if (v.taskId) return 'タスクを実行中です。先にタスクを中止してください';
   return null;
 }
@@ -599,7 +599,7 @@ export function demoAck(event: string, data: unknown): { ok: boolean; error?: st
     return { ok: true };
   }
   if (event === 'manual_emergency_stop') {
-    if (v.status === 'OFFLINE') return { ok: false, error: 'オフラインの車両には送れません' };
+    if (v.status === 'OFFLINE') return { ok: false, error: '通信断の車両には送れません' };
     endManual(v, '緊急停止');
     if (v.status !== 'ERROR') v.prevStatus = v.status;
     v.status = 'ERROR';
@@ -610,7 +610,7 @@ export function demoAck(event: string, data: unknown): { ok: boolean; error?: st
     return { ok: true };
   }
   if (event === 'acknowledge_emergency') {
-    if (v.status !== 'ERROR') return { ok: false, error: 'この車両は異常中ではありません' };
+    if (v.status !== 'ERROR') return { ok: false, error: 'この車両は異常停止中ではありません' };
     v.status = v.prevStatus === 'ERROR' ? 'IDLE' : v.prevStatus;
     // 移動の途中だったら、解除してもすぐには動かさない（一時停止のまま。「再開」で続きを走る）
     const held = v.route.length > 1 || v.wait > 0;
@@ -669,8 +669,8 @@ function assignTask(body: Record<string, unknown>, note?: string): Result {
   if (!t) return fail(404, 'タスクが見つかりません');
   if (!v) return fail(404, '車両が見つかりません');
   if (t.status !== 'PENDING') return fail(409, 'このタスクは割り当て待ちではありません');
-  if (v.status === 'OFFLINE') return fail(409, 'この車両はオフラインのため割り当てられません');
-  if (v.status === 'ERROR') return fail(409, 'この車両は異常中のため割り当てられません');
+  if (v.status === 'OFFLINE') return fail(409, 'この車両は通信断のため割り当てられません');
+  if (v.status === 'ERROR') return fail(409, 'この車両は異常停止中のため割り当てられません');
   if (v.taskId || v.mode === 'GOTO') return fail(409, 'この車両は別のタスクを実行中です');
   if (v.manual) return fail(409, 'この車両は手動操縦中のため割り当てられません');
   if (v.battery < ops.battMin) return fail(409, `電池残量が ${ops.battMin}% 未満のため割り当てられません`);
@@ -957,7 +957,7 @@ function route(method: string, path: string, params: Record<string, unknown>, bo
     case 'POST /vehicles/:id/test-online': {
       const v = need(id);
       if (!v) return fail(404, '車両が見つかりません');
-      if (v.status === 'ERROR') return fail(409, '異常中の車両は切り替えられません。先に緊急状態を解除してください');
+      if (v.status === 'ERROR') return fail(409, '異常停止中の車両は切り替えられません。先に緊急状態を解除してください');
       if (body.online) {
         if (v.status === 'OFFLINE') v.status = 'IDLE';
       } else {

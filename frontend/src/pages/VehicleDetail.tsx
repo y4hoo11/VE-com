@@ -124,9 +124,9 @@ const SEND_MS = 200;
 const RECOVERABLE = new Set(['LOCALIZATION_LOST', 'BLOCKED', 'US_STOP', 'COMM_LOST']);
 
 function whyCannotDrive(v: Vehicle) {
-  if (!v.online) return 'オフラインの車両は操縦できません';
+  if (!v.online) return '通信断の車両は操縦できません';
   if (v.status === 'ERROR' && !(v.err && !v.err.latched && RECOVERABLE.has(v.err.code))) {
-    return '異常中は操縦できません（先に緊急状態を解除してください）';
+    return '異常停止中は操縦できません（先に緊急状態を解除してください）';
   }
   if (v.taskId) return 'タスクを実行中は操縦できません（先にタスクを中止してください）';
   if (v.mode === 'GOTO') return '地点へ移動中は操縦できません';

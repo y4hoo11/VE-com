@@ -1,6 +1,6 @@
 // 運行モニター（ホーム）：地図＋車両一覧＋最新のログ。普段開いておく画面
 import { Link } from 'react-router-dom';
-import { COL, PAUSED_COL, PHASE, rosModeText, TS, type Vehicle } from '../store/data';
+import { COL, PAUSED_COL, PHASE, rosModeText, ST, TS, type Vehicle } from '../store/data';
 import { hasMap, MAP } from '../store/map';
 import { emit, estop, openLog, openVehicle, pickMap, S, savePrefs, task, useStore } from '../store/store';
 import { MapView } from '../components/MapView';
@@ -43,7 +43,7 @@ export function Monitor() {
               {(['RUNNING', 'IDLE', 'CHARGING', 'ERROR', 'OFFLINE'] as const).map((k) => (
                 <span key={k} className="flex items-center gap-1">
                   <span className="h-2 w-2 rounded-full" style={{ background: COL[k] }} />
-                  {{ RUNNING: '稼働', IDLE: '待機', CHARGING: '充電', ERROR: '異常', OFFLINE: 'オフライン' }[k]}
+                  {ST[k]}
                 </span>
               ))}
             </span>

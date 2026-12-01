@@ -65,7 +65,7 @@ export function Header() {
       <div className="flex-1" />
       <button type="button" data-pop-trigger className={hdBtn} onClick={pop('conn')}>
         <span className={cx('h-2 w-2 rounded-full', s.server && s.mqtt ? 'bg-green-400' : 'animate-pulse bg-red-500')} />
-        {s.demo ? 'デモ' : !s.server ? 'サーバー切断' : s.mqtt ? '接続中' : 'MQTT切断'}
+        {s.demo ? 'デモ' : !s.server ? 'サーバー切断' : s.mqtt ? '接続中' : '車両との通信網 切断'}
       </button>
       <button type="button" data-pop-trigger className={cx(hdBtn, 'relative')} onClick={pop('bell')} aria-label="通知">
         通知 
@@ -114,7 +114,7 @@ export function AlertBanner() {
       )}
       {s.server && !s.mqtt && (
         <div className="flex items-center gap-3 border-b border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
-          ⚠ <b>MQTTブローカーと切断中</b>
+          ⚠ <b>車両との通信網と切断中</b>
           <span>命令は再接続まで車両に届きません。</span>
         </div>
       )}
@@ -199,7 +199,7 @@ function ConnPop() {
         <Dot ok={s.server} /> ブラウザ ⇔ サーバー<span className="ml-auto text-slate-500">{s.server ? '接続中' : '切断'}</span>
       </div>
       <div className="flex items-center gap-2">
-        <Dot ok={s.mqtt} /> サーバー ⇔ MQTT<span className="ml-auto text-slate-500">{s.mqtt ? '接続中' : '切断'}</span>
+        <Dot ok={s.mqtt} /> サーバー ⇔ 車両との通信網<span className="ml-auto text-slate-500">{s.mqtt ? '接続中' : '切断'}</span>
       </div>
       <div className="border-t border-slate-200 pt-2 dark:border-slate-700">
         {s.vehicles.map((v) => (

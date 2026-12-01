@@ -1011,7 +1011,7 @@ export async function startTask(tid: string, vid: string) {
   try {
     await api.post('/tasks/assign', { taskId: tid, vehicleId: vid });
     toast(`${t.no} を ${v.name} に割り当てました`, 'ok');
-    if (!S.mqtt) toast('MQTTブローカーに接続されていないため、命令はまだ車両に届いていません', 'error');
+    if (!S.mqtt) toast('車両との通信網につながっていないため、命令はまだ車両に届いていません', 'error');
   } catch (e) {
     toast(errMsg(e, '割り当てに失敗しました'), 'error');
   }
@@ -1026,7 +1026,7 @@ export function askCancel(tid: string) {
     kind: 'confirm',
     title: running ? 'タスクの中止' : 'タスクの取り消し',
     body: running
-      ? `${t.no}「${t.title}」を中止します。${v?.name ?? '車両'}に中止の命令（CANCEL_TASK）を送ります。`
+      ? `${t.no}「${t.title}」を中止します。${v?.name ?? '車両'}に中止の命令を送ります。`
       : `${t.no}「${t.title}」を取り消します。`,
     detail: running ? ['荷物を積んでいる場合は、車両のところまで行って荷物を確認してください。'] : undefined,
     ok: running ? '中止する' : '取り消す',
@@ -1054,8 +1054,8 @@ export function candidates(tid: string) {
   const s = wpByName(t?.start);
   const list = S.vehicles.map((v) => {
     let ng: string | null = null;
-    if (!v.online) ng = 'オフライン';
-    else if (v.status === 'ERROR') ng = '異常中';
+    if (!v.online) ng = '通信断';
+    else if (v.status === 'ERROR') ng = '異常停止中';
     else if (v.taskId) ng = '別のタスクを実行中';
     else if (v.mode === 'GOTO') ng = '移動中';
     else if ((v.battery ?? 0) < S.ops.battMin) ng = `電池残量不足（${S.ops.battMin}%未満）`;

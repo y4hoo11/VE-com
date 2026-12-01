@@ -8,10 +8,10 @@ import { cx, fmtDT, fmtPct } from '../components/uiUtils';
 const TABS: [string, string, (t: Task) => boolean][] = [
   ['all', 'すべて', () => true],
   ['open', '未完了', (t) => ['PENDING', 'ASSIGNED', 'IN_PROGRESS'].includes(t.status)],
-  ['pending', '未割当', (t) => t.status === 'PENDING'],
+  ['pending', '割り当て待ち', (t) => t.status === 'PENDING'],
   ['running', '実行中', (t) => t.status === 'ASSIGNED' || t.status === 'IN_PROGRESS'],
   ['done', '完了', (t) => t.status === 'COMPLETED'],
-  ['ng', '失敗・取消', (t) => t.status === 'FAILED' || t.status === 'CANCELLED'],
+  ['ng', '失敗・取り消し済み', (t) => t.status === 'FAILED' || t.status === 'CANCELLED'],
 ];
 const ORDER: Record<string, number> = { IN_PROGRESS: 0, ASSIGNED: 1, PENDING: 2 };
 
