@@ -59,6 +59,13 @@ RUN apt-get update && apt-get install -y \
     nano \
     && rm -rf /var/lib/apt/lists/*
 
+# 追加（上のブロックは変えない）:
+#   python3-tk  … ウィンドウで車を動かす（ros2 run agv_main drive_window）
+#   iproute2    … run_pc1.sh の「ip link set lo multicast on」に使う（無いとラズパイのデータを受け取れないことがある）
+RUN apt-get update && apt-get install -y \
+    python3-tk \
+    iproute2 \
+    && rm -rf /var/lib/apt/lists/*
 # ワークスペースディレクトリの設定
 WORKDIR /workspace/ros2_ws
 

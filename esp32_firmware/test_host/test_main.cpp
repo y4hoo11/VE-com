@@ -114,11 +114,11 @@ static void testStopBrake() {
   CHECK(d.reversing());
   run(d, 20, 0, 0);
   CHECK(g_pwm_us[P.ch_esc] == 1500);
-  // 600 より強くはならない
+  // 800 より強くはならない
   P.stop_brake_pm = 1000;
   run(d, 500, 0, 200);
   run(d, 20, 0, 0);
-  CHECK(g_pwm_us[P.ch_esc] == 1500 - (P.esc_deadband_us + 600 * (P.esc_rev_us - P.esc_deadband_us) / 1000));
+  CHECK(g_pwm_us[P.ch_esc] == 1500 - (P.esc_deadband_us + 800 * (P.esc_rev_us - P.esc_deadband_us) / 1000));
   run(d, 400, 0, 0);
   // 0 にすると使わない
   P.stop_brake_ms = 0;

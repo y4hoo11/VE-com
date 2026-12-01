@@ -171,7 +171,7 @@ void Drive::update(uint32_t nowMs, int steerPm, int thrPm) {
   //   前進していたところに「止まれ」（目標 0）が来たら、アクセルオフだけだと惰性で進むので、
   //   stop_brake_ms の間ブレーキ（後退側の信号。タミヤ等の ESC は前進中なら後退ではなくブレーキになる）を出す。
   //   後退中は、前進側の信号を出すと前に飛び出すので何もしない。
-  //   ブレーキの強さは max_thr（前進の上限）とは別（20% では弱くて惰性が残ったため）。最大 600‰。
+  //   ブレーキの強さは max_thr（前進の上限）とは別（20%・40% では弱くて惰性が残ったため）。最大 800‰。
   //   ※ thr_invert が逆だとブレーキが前進になるので、浮かせて「W を離すとタイヤがすぐ止まる」ことを必ず確かめる
   if (cur > 0) lastFwdMs_ = nowMs;
   if (target != 0) stopBraking_ = false;  // また走れの指示が来たらすぐやめる
@@ -183,7 +183,7 @@ void Drive::update(uint32_t nowMs, int steerPm, int thrPm) {
   }
   if (stopBraking_) {
     if (nowMs - stopSince_ < (uint32_t)P.stop_brake_ms) {
-      out = -min((int)P.stop_brake_pm, 600);
+      out = -min((int)P.stop_brake_pm, 800);
     } else {
       stopBraking_ = false;
     }

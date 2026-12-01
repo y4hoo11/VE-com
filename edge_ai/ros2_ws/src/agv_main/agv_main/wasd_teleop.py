@@ -1,19 +1,24 @@
 """WASD で車を動かす（ラズパイの agv_robot コンテナで実行。車体を浮かせて試す）。
 
     docker exec -it agv_robot bash
-    ros2 run agv_main wasd_teleop                    （速さ 0.12 m/s）
-    ros2 run agv_main wasd_teleop --speed 0.2
+    ros2 run agv_main wasd_teleop                    （速さ 0.10 m/s。押している間だけ走る）
+    ros2 run agv_main wasd_teleop --speed 0.14
 
-    W / S   押している間 前進 / 後退
-    A / D   1 回押すと 10% だけ切る（ちょい切り）。押しっぱなしで少しずつ切れていく（最大 60%）。
-            Shift+A / Shift+D でいっぱいまで。離すとまっすぐに戻る。
-            W・S と一緒に使える。止まっているときはハンドルだけ動く
-    スペース 止まる（ハンドルはそのまま A・D で切れる）   + / -  速さを上げる / 下げる   Q  終わる
+  押している間だけ走る（キーを離すと止まる）:
+    W / S   前進 / 後退（後退は前進の 1.5 倍の速さ）
+    Q / E   左に曲がりながら前進 / 右に曲がりながら前進     ← 走りながら曲がるときはこっち
+    Z / C   左に曲がりながら後退 / 右に曲がりながら後退
+    A / D   ハンドルだけ左 / 右（止まっているとき用。走っている途中で使って離すと止まる）
+    スペース すぐ止まる        + / -  速さを上げる / 下げる        X  終わる（Ctrl+C でもよい）
+  ハンドル（Q E Z C A D 共通）:
+    1 回押すと 10% だけ切る（ちょい切り）。押しっぱなしで少しずつ切れていく（最大 60%）。
+    Shift を押しながらでいっぱいまで。キーを離すとまっすぐに戻る
 
-キーを離すと止まる。押し始めは 0.6 秒、押しっぱなし（キーのくり返しが始まった後）は 0.15 秒で止まる
-（ターミナルは押しっぱなしにしてから最初のくり返しまで 0.5 秒くらい空くため）。
-ターミナルは「最後に押したキー」しか繰り返さないため、W を押したまま A を押すと W の繰り返しが止まる。
-そこで、走っている間に A・D を押すと前進・後退も続く作りにしている。
+キーを離すと止まる。押し始めは 0.6 秒、押しっぱなし（キーのくり返しが始まった後）は 0.15 秒で止まる。
+ターミナルは「最後に押したキー」しか繰り返さず、キーを離したことも分からないので、
+「W を押しながら A」はできない（A を離すと W も離したことになって止まる）。
+走りながら曲がるときは Q / E（曲がりながら前進）を押し、まっすぐに戻すときは W に押しかえる。
+（--cruise を付けると、W で走り始めてスペースで止まる「クルーズ式」になる。押していなくても走るので注意）
 
 /cmd_vel（geometry_msgs/Twist）に出す。serial_bridge が受け取り、安全ガードを通して ESP32 へ送る。
 Nav2（run_pc1.sh）や Web の手動操縦と同時に使わないこと（指示がぶつかる）。
@@ -33,7 +38,9 @@ REPEAT_HOLD_S = 0.15   # 押しっぱなし（くり返し中）: キーを離�
 REPEAT_GAP_S = 0.12    # 同じキーがこの間隔より短く来たら「くり返し中」
 RATE_HZ = 20.0         # /cmd_vel を出す回数
 SPEED_STEP = 0.02      # + / - で変わる速さ [m/s]
-SPEED_MIN, SPEED_MAX = 0.12, 0.5   # 0.12 より遅いと ESC が動き出さない（robot.yaml の min_speed）
+SPEED_MIN, SPEED_MAX = 0.08, 0.5   # robot.yaml の min_speed と同じ（これより遅い指令は車両側で引き上げる）
+SPEED_DEFAULT = 0.10
+REVERSE_GAIN = 1.5     # 後退は前進のこの倍の速さ（ESC の後退は力が弱く、遅すぎたため）
 STEER_LIMIT = 0.6      # A / D で切れる最大（ハンドルいっぱいの 60%）。Shift で 1.0
 STEER_TAP = 0.1        # 1 回押したときに切れる量（ちょい切り）
 STEER_UP = 1.25        # 押しっぱなし（くり返し中）に切れていく速さ [1/s]
@@ -44,8 +51,10 @@ STEER_ONLY_W = 0.5     # 止まっているとき: この回転指令でハン�
 class WasdState:
     """押されたキーと時刻から (v [m/s], ω [rad/s]) を決める。ROS なしでテストできる。"""
 
-    def __init__(self, speed: float = 0.12, wheelbase: float = 0.257, max_steer_deg: float = 25.0):
+    def __init__(self, speed: float = SPEED_DEFAULT, wheelbase: float = 0.257, max_steer_deg: float = 25.0,
+                 cruise: bool = False):
         self.speed = speed
+        self.cruise = cruise     # False = 押している間だけ走る（初期値）。True = クルーズ式（W で走り始めて、スペースで止まる）
         self.L = wheelbase
         self.max_steer = math.radians(max_steer_deg)
         self.drive_dir = 0       # +1 前進 / -1 後退 / 0 止まる
@@ -64,22 +73,38 @@ class WasdState:
             return REPEAT_HOLD_S, now - prev
         return HOLD_S, None
 
+    def _steer_key(self, sign: float, full: bool, hold: float, gap: float | None, now: float) -> None:
+        """ハンドルを sign の向きに切る（押し始めは 10%、くり返し中は時間に合わせて少しずつ）"""
+        limit = 1.0 if full else STEER_LIMIT
+        step = STEER_TAP if gap is None else STEER_UP * gap
+        if self.steer * sign < 0:
+            self.steer = 0.0                          # 反対に切っていたら、まずまっすぐにしてから
+        self.steer = sign * min(limit, abs(self.steer) + step)
+        self.steer_until = now + hold
+
     def key(self, ch: str, now: float) -> None:
         c = ch.lower()
-        if c in ("w", "s"):
+        combo = {"q": (1, 1.0), "e": (1, -1.0), "z": (-1, 1.0), "c": (-1, -1.0)}   # 曲がりながら前進 / 後退
+        if c in combo:
+            hold, gap = self._hold(c, now)
+            d, sign = combo[c]
+            self.drive_dir = d
+            self.drive_until = math.inf if self.cruise else now + hold
+            self._steer_key(sign, ch.isupper(), hold, gap, now)
+        elif c in ("w", "s") and self.cruise:
+            want = 1 if c == "w" else -1
+            if self.drive_dir == -want:
+                self.drive_dir = 0           # 反対向きに走っていたら、まず止まる（もう一度押すと反対へ）
+            else:
+                self.drive_dir = want
+            self.drive_until = math.inf if self.drive_dir != 0 else 0.0
+        elif c in ("w", "s"):
             self.drive_dir = 1 if c == "w" else -1
             self.drive_until = now + self._hold(c, now)[0]
         elif c in ("a", "d"):
             hold, gap = self._hold(c, now)
-            sign = 1.0 if c == "a" else -1.0
-            limit = 1.0 if ch.isupper() else STEER_LIMIT   # Shift でいっぱいまで
-            # 押し始め（1 回押し）は 10% だけ。押しっぱなしは時間に合わせて少しずつ
-            step = STEER_TAP if gap is None else STEER_UP * gap
-            if self.steer * sign < 0:
-                self.steer = 0.0                          # 反対に切っていたら、まずまっすぐにしてから
-            self.steer = sign * min(limit, abs(self.steer) + step)
-            self.steer_until = now + hold
-            if self.drive_dir != 0 and now < self.drive_until:
+            self._steer_key(1.0 if c == "a" else -1.0, ch.isupper(), hold, gap, now)
+            if not self.cruise and self.drive_dir != 0 and now < self.drive_until:
                 self.drive_until = max(self.drive_until, now + hold)   # 走っている間にハンドルを切ったら、走るのも続ける
         elif c == " ":
             self.drive_dir, self.drive_until = 0, 0.0   # 止まる。ハンドルは止めない（A・D で避けられるように）
@@ -87,7 +112,7 @@ class WasdState:
             self.speed = min(SPEED_MAX, round(self.speed + SPEED_STEP, 2))
         elif c in ("-", "_"):
             self.speed = max(SPEED_MIN, round(self.speed - SPEED_STEP, 2))
-        elif c in ("q", "\x03"):   # \x03 = Ctrl+C
+        elif c in ("x", "\x03"):   # \x03 = Ctrl+C（Q は「曲がりながら前進」に使う）
             self.stop()
             self.quit = True
 
@@ -108,7 +133,7 @@ class WasdState:
         drive = self.drive_dir if now < self.drive_until else 0
         if drive == 0:
             return 0.0, STEER_ONLY_W * self.steer
-        v = drive * self.speed
+        v = self.speed if drive > 0 else -self.speed * REVERSE_GAIN
         # ハンドルの量 steer（舵角 = steer × max_steer）になる回転。後退でも A = タイヤが左を向くように v の符号ごと掛ける
         w = v * math.tan(self.steer * self.max_steer) / self.L
         return v, w
@@ -123,7 +148,8 @@ def _status(st: WasdState, v: float, w: float) -> str:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description="WASD で /cmd_vel を出す")
-    ap.add_argument("--speed", type=float, default=SPEED_MIN, help="最初の速さ [m/s]（初期値 0.12）")
+    ap.add_argument("--speed", type=float, default=SPEED_DEFAULT, help="最初の速さ [m/s]（初期値 0.10）")
+    ap.add_argument("--cruise", action="store_true", help="クルーズ式（W で走り始め、スペースで止まる。押していなくても走るので注意）")
     ap.add_argument("--topic", default="cmd_vel")
     args, ros_args = ap.parse_known_args(argv)
 
@@ -133,9 +159,11 @@ def main(argv=None) -> None:
     rclpy.init(args=ros_args)
     node = rclpy.create_node("wasd_teleop")
     pub = node.create_publisher(Twist, args.topic, 10)
-    st = WasdState(speed=max(SPEED_MIN, min(SPEED_MAX, args.speed)))
+    st = WasdState(speed=max(SPEED_MIN, min(SPEED_MAX, args.speed)), cruise=args.cruise)
 
-    print(__doc__.split("\n\n")[1])
+    print(__doc__.split("\n\n")[2])
+    print("【クルーズ式】W で走り始め、スペースで止まる（押していなくても走るので注意）" if st.cruise
+          else "【押している間だけ走る】走りながら曲がるときは Q / E")
     print("（半角英字で。日本語入力になっていたら「半角/全角」キーで切り替える）\n")
 
     fd = sys.stdin.fileno()
