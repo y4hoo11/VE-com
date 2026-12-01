@@ -21,6 +21,7 @@ DB の列や MQTT の項目との対応は、ここではなく `docs/data-dicti
 | 異常中 | 車両の状態が `ERROR` であること。車両から緊急停止か ERROR が届いたときになる | `VehicleStatus.ERROR` | fleet-monitoring・safety |
 | オフライン | 車両の状態が `OFFLINE` であること。telemetry が 5000 ミリ秒届かない、PC1 との接続が切れた、または登録したばかりでまだ通信していない | `VehicleStatus.OFFLINE` | fleet-monitoring |
 | 未登録 | DB に車両の行が無いこと | ― | fleet-monitoring |
+| telemetry | 車両が一定の間隔（PC1 は 1 秒に 2 回、ラズパイは 1 回）で送ってくる、状態・電池・位置などの知らせ。backend は最後に届いた時刻を覚え、オフラインの判定（5000 ミリ秒）と自動割り当て（3000 ミリ秒）に使う | `agv/{id}/telemetry`・`lastHeartbeat`（最後に届いた時刻） | fleet-monitoring・dispatch |
 | 解除待ちの緊急停止 | 解除の操作をするまで続く緊急停止（ラッチ）を、backend が覚えていること。Web から緊急停止を押した直後（車両から異常が返る前）も含む | `emergencyState.hasLatched` | safety・dispatch |
 | 手動操縦中 | だれかがその車両の手動操縦を始めてから、やめるまで | `manualDriveService.isDriving` | remote-operation・dispatch |
 | 地点へ移動などの途中 | タスクではない移動（地点へ移動・ホームへ戻る）のやりかけがあると、PC1 が知らせていること | `mqttService.hasPendingMove` | fleet-monitoring・dispatch |

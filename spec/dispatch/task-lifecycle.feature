@@ -9,7 +9,7 @@ Feature: タスクの手動の割り当て・車両からの進捗・状態と�
   Background:
     Given 設定「割り当てない電池残量」が 20% である
 
-  Rule: 手動の割り当て
+  Rule: 管理者・オペレーターは、割り当て待ちのタスクを、割り当てられる車両に手で割り当てられる
 
     @DISPATCH-050 @未確認
     Scenario: 割り当て待ちのタスクを、選んだ車両に割り当てる
@@ -77,7 +77,7 @@ Feature: タスクの手動の割り当て・車両からの進捗・状態と�
       When タスクを作る、割り当てる、状態や内容を変える、のどれかをしようとする
       Then 403 で「この操作を行う権限がありません」が返る
 
-  Rule: 車両からの進捗（agv/{id}/task）
+  Rule: タスクの状態を、担当車両から届いた進捗（agv/{id}/task）に合わせる
 
     @DISPATCH-070 @未確認
     Scenario: 車両が動き始めた
@@ -135,7 +135,7 @@ Feature: タスクの手動の割り当て・車両からの進捗・状態と�
       When 車両Aから、タスクXの status ASSIGNED が届く
       Then タスクXの状態は ASSIGNED に戻る
 
-  Rule: 手動で状態を変える（PATCH /api/tasks/:id の status）
+  Rule: 手で状態を変えるときは、決められた行き先にだけ変えられる（PATCH /api/tasks/:id の status）
 
     @DISPATCH-100 @未確認
     Scenario: 割り当て待ちのタスクの状態は、手では変えられない
@@ -181,7 +181,7 @@ Feature: タスクの手動の割り当て・車両からの進捗・状態と�
         | FAILED | COMPLETED |
         | CANCELLED | PENDING |
 
-  Rule: 内容の編集（タイトル・地点・優先度・予定日時・自動割り当ての対象）
+  Rule: 内容（タイトル・地点・優先度・予定日時・自動割り当ての対象）を変えられるのは、割り当て待ちのタスクだけ
 
     @DISPATCH-110 @未確認
     Scenario: 割り当て待ちのタスクの内容を変える
