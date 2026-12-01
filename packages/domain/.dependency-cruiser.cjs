@@ -12,7 +12,7 @@ module.exports = {
     },
   ],
   options: {
-    exclude: { path: '\.test\.ts$' },
+    exclude: { path: '\\.test\\.ts$' },
     tsConfig: { fileName: 'tsconfig.json' },
     tsPreCompilationDeps: true,
   },
