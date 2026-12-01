@@ -265,7 +265,7 @@ frontend/src/
 補足（2026-11-30 に公式の情報で確認）:
 
 - **Vitest に移す理由**：StrykerJS には `node:test` 専用のランナーがない（追加の PR は未マージ）。Tap Runner で動かすことはできるが、カバレッジがテストファイル単位で遅い。Command Runner ではカバレッジ分析が効かない。Vitest ならテスト単位のカバレッジ分析が使える
-- **Vitest と StrykerJS は、バージョンを固定する。** Vitest 4・5 との組み合わせで、変異の判定を誤る問題が残っている（StrykerJS の issue #6073・#6213・#6192 など）。Windows でも問題が報告されている（#6329・#6295）。合意する時点で、`package.json` に書く具体的なバージョンを決める。Vitest のメジャー版を上げるのは、StrykerJS の対応を確かめてからにする。Vitest の `isolate` は既定（true）のまま使い、ブラウザーモードは使わない。変異テストは CI（Linux）で回す
+- **Vitest と StrykerJS は、バージョンを固定する。** Vitest 4・5 との組み合わせで、変異の判定を誤る問題が残っている（StrykerJS の issue #6073・#6213・#6192 など）。Windows でも問題が報告されている（#6329・#6295）。今は Vitest 4.1.12・StrykerJS 10.1.1 に固定している（設定は `backend/stryker.config.mjs`。対象のファイルは、シナリオが `@done` になった部分から広げる）。Vitest のメジャー版を上げるのは、StrykerJS の対応を確かめてからにする。Vitest の `isolate` は既定（true）のまま使い、ブラウザーモードは使わない。変異テストは CI（Linux）で回す
 - **Python のバージョン**：車両側の Docker は ROS 2 Humble（Python 3.10）。手元では 3.13 で動かしている人がいるので、テストは Python 3.10 のコンテナで回す。最新の Hypothesis（6.170 以降）は Python 3.11 以上が必要なので、6.168.x 以下に固定する
 - **mutmut**：3.9.0 から Windows でも動くが、遅く、出たばかりなので、Docker か WSL（Linux）で動かす。`setup.cfg` の `[mutmut]` で、対象を中心部のファイルに絞る
 - **Mull**：Clang/LLVM のプラグインなので、今の `test_host/run.sh`（g++）のままでは使えない。Linux で clang++ に替えれば使える見込み（未検証）

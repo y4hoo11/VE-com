@@ -1,0 +1,52 @@
+# 夜間に回す変異テスト（docs/architecture.md の 15章の 7・17章）。マージは止めない。最初は結果を知らせるだけ
+# 前回の結果（stryker-incremental.json）を引き継ぎ、変わったところだけを調べ直す。毎月1日は全部を調べ直す
+name: 変異テスト
+
+on:
+  schedule:
+    - cron: '0 18 * * *' # 毎日 3:00（日本時間）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stryker:
+    name: 変異テスト（StrykerJS・backend）
+    runs-on: ubuntu-24.04
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci # prisma generate が読む。DB にはつながない
+      JWT_SECRET: ci
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Prisma Client を作る
+        run: npx prisma generate
+        working-directory: backend
+      - name: 前回の結果を取り出す
+        uses: actions/cache/restore@v4.2.3
+        with:
+          path: backend/reports/stryker-incremental.json
+          key: stryker-incremental-${{ github.run_id }}
+          restore-keys: stryker-incremental-
+      - name: 変異テスト
+        working-directory: backend
+        run: |
+          if [ "$(date -u +%d)" = "01" ]; then npm run test:mutation -- --force; else npm run test:mutation; fi
+      - name: 結果を残す（次の回で使う）
+        if: always()
+        uses: actions/cache/save@v4.2.3
+        with:
+          path: backend/reports/stryker-incremental.json
+          key: stryker-incremental-${{ github.run_id }}
+      - name: 結果の HTML を残す
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: stryker-report
+          path: backend/reports/mutation/
+          retention-days: 30

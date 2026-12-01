@@ -143,3 +143,34 @@ test('DISPATCH-022 割り当て済み・実行中のタスクを持つ車両に�
   // 手動の割り当てでも断る（書き込む直前の確かめ直しは dispatchService.test.ts）
   assert.match(vehicleBlocker(veh('A', 0, 0), ctx({ busyVehicleIds: new Set(['A']) })) ?? '', /ほかのタスクを持っている/);
 });
+
+// ---------------------------------------------------------------
+// 変異テストで見つかった、シナリオ・用語集の境目の値（docs/architecture.md の 17章）
+// ---------------------------------------------------------------
+
+test('DISPATCH-001 出発地からの距離は縦も横も見る。遠い車両は、電池が多くても選ばない', () => {
+  // 出発地 Station-1 (5, 5)。車両A は 3m（電池40%）、車両B は 6m（電池90%）
+  const r = planAssignments([task({ startLocation: 'Station-1', targetLocation: 'Dock-B' })], [veh('A', 5, 8, { batteryLevel: 40 }), veh('B', 5, -1, { batteryLevel: 90 })], ctx());
+  assert.deepEqual(r.assignments.map((a) => a.vehicleId), ['A']);
+  assert.equal(r.assignments[0].distance, 3);
+});
+
+test('DISPATCH-009 予定日時ちょうどになったら割り当てる', () => {
+  const t = task({ scheduledAt: new Date(NOW.getTime()) });
+  const r = planAssignments([t], [veh('A', 0, 0)], ctx());
+  assert.deepEqual(r.assignments.map((a) => a.vehicleId), ['A']);
+  assert.equal(r.waiting.get(t.id), undefined);
+});
+
+test('DISPATCH-017 バッテリー警告未満でも、充電場所で待機していなければ割り当てる（用語集「空いている車両」）', () => {
+  // 電池25%：割り当てない電池残量 20% 以上、バッテリー警告 30% 未満
+  const r = planAssignments([task()], [veh('A', 0, 0, { status: VehicleStatus.IDLE, batteryLevel: 25 })], ctx());
+  assert.deepEqual(r.assignments.map((a) => a.vehicleId), ['A']);
+});
+
+test('DISPATCH-051 電池が「割り当てない電池残量」ちょうど（20%）なら割り当てられる（「未満」は断る）', () => {
+  const c = ctx();
+  assert.equal(vehicleBlocker(veh('A', 0, 0, { batteryLevel: 20 }), c), null);
+  assert.equal(vehicleBlocker(veh('A', 0, 0, { batteryLevel: 20 }), c, c), null);
+  assert.equal(vehicleBlocker(veh('A', 0, 0, { batteryLevel: 19 }), c), '電池残量が「割り当てない電池残量」（20%）未満');
+});
