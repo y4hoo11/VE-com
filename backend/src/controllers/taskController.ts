@@ -471,7 +471,7 @@ export const updateTask = async (req: Request, res: Response) => {
     if (outcome.kind === 'bad_transition') {
       return res
         .status(409)
-        .json({ error: `ステータスを ${outcome.from} から ${outcome.to} には変更できません` });
+        .json({ error: `ステータスを ${outcome.from} から ${outcome.to} には変更できません`, code: 'BAD_TRANSITION', from: outcome.from, to: outcome.to });
     }
 
     socketService.broadcastTasksChanged();

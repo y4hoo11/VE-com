@@ -139,18 +139,18 @@ export const pathLen = (pts: Pt[]) =>
 // 表示名
 // ---------------------------------------------------------------
 export const ST: Record<VStatus, string> = {
-  RUNNING: '稼働中',
+  RUNNING: '作業中',
   IDLE: '待機中',
-  CHARGING: '充電中',
-  ERROR: '異常',
-  OFFLINE: 'オフライン',
+  CHARGING: '充電場所で待機',
+  ERROR: '異常停止中',
+  OFFLINE: '通信断',
 };
 export const TS: Record<TStatus, string> = {
-  PENDING: '未割当',
-  ASSIGNED: '割当済',
+  PENDING: '割り当て待ち',
+  ASSIGNED: '割り当て済み',
   IN_PROGRESS: '実行中',
   COMPLETED: '完了',
-  CANCELLED: '取消',
+  CANCELLED: '取り消し済み',
   FAILED: '失敗',
 };
 // PC1 がいま何をしているか（telemetry の mode。docs/agv_protocol.md 2-2）
@@ -182,7 +182,7 @@ export const ERR: Record<string, string> = {
   ESTOP_BUTTON: '車体の非常停止ボタン',
   US_STOP: '超音波で至近距離',
   BLOCKED: '障害物で停止',
-  COMM_LOST: 'PC1からの指令が途切れた',
+  COMM_LOST: '走行の指令が途切れた',
   ESP32_LOST: 'ESP32と通信できない',
   LIDAR_FAIL: 'LiDAR故障・未接続',
   LOCALIZATION_LOST: '自己位置が不明',
