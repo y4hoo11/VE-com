@@ -2,7 +2,7 @@
 // 偽物の DB では確かめられないことを確かめる（spec/dispatch/cancel-task.feature）
 //   - DISPATCH-036 閲覧者の取り消しを、実際のルート（ログインの確認と権限の確認）を通して断る
 //   - DISPATCH-037・038 取り消しと割り当てが本当に同時に起きても、どちらかの順番の結果になる
-//   - DISPATCH-039 取り消しと車両からの進捗が本当に同時に起きても、取り消しを上書きしない
+//   - DISPATCH-045 取り消しと車両からの失敗の知らせが本当に同時に起きても、取り消しを上書きしない
 //   - DISPATCH-123 閲覧者の再発行を、実際のルートを通して断る（spec/dispatch/reissue-task.feature）
 // 車両への命令と画面への通知だけを偽物にする
 import type { AddressInfo } from 'net';
@@ -126,24 +126,24 @@ test('DISPATCH-037・038 取り消しと自動割り当てが同時に起きて�
   console.info(`[DISPATCH-037・038] 起きた順番: ${[...seen].join('・')}`);
 });
 
-test('DISPATCH-039 取り消しと車両からの完了の知らせが同時に起きても、取り消しを上書きしない', async () => {
+test('DISPATCH-045 取り消しと車両からの失敗の知らせが同時に起きても、取り消しを上書きしない', async () => {
   await prisma.vehicle.create({ data: { id: 'A', name: '車両A', status: VehicleStatus.RUNNING, batteryLevel: 80 } });
   for (let i = 0; i < 30; i++) {
     const taskId = `P${i}`;
     await prisma.task.create({ data: { id: taskId, title: `タスク${i}`, status: TaskStatus.IN_PROGRESS, assignedVehicleId: 'A', startedAt: new Date() } });
 
-    const [, res] = await Promise.all([taskProgressService.handle('A', { taskId, status: TaskStatus.COMPLETED }), cancel(taskId)]);
+    const [, res] = await Promise.all([taskProgressService.handle('A', { taskId, status: TaskStatus.FAILED }), cancel(taskId)]);
 
     const after = await prisma.task.findUniqueOrThrow({ where: { id: taskId }, include: { histories: true } });
     const statuses = after.histories.map((h) => h.status);
     if (res.statusCode === 200) {
-      // 取り消しが通ったら、あとから書かれた完了で上書きされない
+      // 取り消しが通ったら、あとから書かれた失敗で上書きされない
       expect(after.status).toBe(TaskStatus.CANCELLED);
-      expect(statuses).not.toContain(TaskStatus.COMPLETED);
+      expect(statuses).not.toContain(TaskStatus.FAILED);
     } else {
-      // 完了の知らせが先に書かれたら、取り消しは断られる（DISPATCH-032）
+      // 失敗の知らせが先に書かれたら、取り消しは断られる（DISPATCH-032）
       expect(res.statusCode).toBe(409);
-      expect(after.status).toBe(TaskStatus.COMPLETED);
+      expect(after.status).toBe(TaskStatus.FAILED);
       expect(statuses).not.toContain(TaskStatus.CANCELLED);
     }
     // タスクは片方の結果だけを持つ

@@ -55,7 +55,7 @@ class TaskProgressService {
     this.lastState.set(taskId, key);
 
     const finished = FINISHED.includes(status);
-    // 読み込んだあとに取り消されていたら書かない（終わっていないときだけ書く。DISPATCH-039）
+    // 読み込んだあとに取り消されていたら書かない（終わっていないときだけ書く。DISPATCH-045）
     const { count } = await prisma.task.updateMany({
       where: { id: taskId, status: { notIn: FINISHED } },
       data: {

@@ -32,7 +32,7 @@
 | 実行中 | 起きないはず | 拒否 [DISPATCH-052] | →取り消し済み [DISPATCH-031] | →実行中 [DISPATCH-074] / →実行中 [DISPATCH-079] | →完了 [DISPATCH-071] | →失敗 [DISPATCH-072] | →取り消し済み [DISPATCH-073] | →完了 [DISPATCH-103] / →失敗 [DISPATCH-104] / 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | ？？？ | 拒否 [DISPATCH-121] |
 | 完了 | 起きないはず | 拒否 [DISPATCH-052] | 拒否 [DISPATCH-032] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | 無視 | 拒否 [DISPATCH-121] |
 | 失敗 | 起きないはず | 拒否 [DISPATCH-052] | 拒否 [DISPATCH-032] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | 無視 | →失敗 [DISPATCH-120] |
-| 取り消し済み | 起きないはず | 拒否 [DISPATCH-052] | 拒否 [DISPATCH-032] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | 無視 | →取り消し済み [DISPATCH-120] |
+| 取り消し済み | 起きないはず | 拒否 [DISPATCH-052] | 拒否 [DISPATCH-032] | ？？？ | ？？？ | ？？？ | ？？？ | 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | 無視 | →取り消し済み [DISPATCH-120] |
 
 ## 表に書けないこと
 
