@@ -178,6 +178,13 @@ class SocketService {
     });
   }
 
+  /** 接続をすべて切り、HTTP サーバーも閉じる（テストで backend を閉じるとき） */
+  async close() {
+    const io = this.io;
+    this.io = null;
+    if (io) await io.close();
+  }
+
   // ログをDBに保存して、フロントへ配信する（他のサービスからも使う）
   async recordLog(vehicleId: string, level: LogLevel, message: string) {
     const log = await prisma.vehicleLog.create({

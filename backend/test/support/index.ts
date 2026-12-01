@@ -1,0 +1,5 @@
+// シナリオのテストの道具（docs/architecture.md の 16章）
+export { setupScenario, eventually, type ScenarioWorld } from './scenario';
+export { Api, ApiClient, USER_NAMES, type RoleName, type ApiResponse } from './api';
+export { FakeVehicles, type CapturedCommand, type VehicleTopic } from './vehicles';
+export { testDb, resetDb, givenVehicle, givenTask, givenSetting } from './db';

@@ -22,7 +22,7 @@ const ID_RE = /^@([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*)-(\d{3,})$/;
 const ID_IN_TEXT_RE = /\b([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*)-(\d{3,})\b/g;
 
 // テストを探す場所と、テストのファイルの名前の形
-const TEST_DIRS = ['backend/src', 'frontend/src', 'edge_ai', 'esp32_firmware/test_host'];
+const TEST_DIRS = ['backend/src', 'backend/test', 'frontend/src', 'edge_ai', 'esp32_firmware/test_host'];
 const TEST_FILE_RE = /(\.test\.tsx?$)|(^test_.*\.py$)|(^test_.*\.cpp$)/;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'install', 'log', '__pycache__']);
 

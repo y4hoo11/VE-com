@@ -40,6 +40,12 @@ class AutoDispatchService {
     this.kick('起動');
   }
 
+  /** 見回りを止める（テストで backend を閉じるとき） */
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
   /** 割り当てをやり直す。走っている最中なら、終わってからもう1回だけ走る */
   kick(_reason: string) {
     if (this.running) {

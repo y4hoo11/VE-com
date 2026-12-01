@@ -31,6 +31,12 @@ class HeartbeatService {
     console.log(`[オフライン検知] 開始（${OFFLINE_AFTER_MS / 1000}秒 telemetry が無ければオフライン）`);
   }
 
+  /** 見回りを止める（テストで backend を閉じるとき） */
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
   private async check() {
     if (this.checking) return; // 前回の確認が終わっていなければ飛ばす
     this.checking = true;

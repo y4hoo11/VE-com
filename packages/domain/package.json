@@ -18,5 +18,9 @@
     "test": "vitest run --passWithNoTests",
     "depcruise": "depcruise src --config .dependency-cruiser.cjs --ignore-known --output-type err",
     "depcruise:baseline": "depcruise src --config .dependency-cruiser.cjs --baseline --baseline-mode shrink-only"
+  },
+  "devDependencies": {
+    "@fast-check/vitest": "0.6.0",
+    "fast-check": "4.11.0"
   }
 }

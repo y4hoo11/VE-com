@@ -50,6 +50,12 @@ class ManualDriveService {
     this.timer = setInterval(() => this.checkTimeouts(), WATCH_MS);
   }
 
+  /** 見回りを止める（テストで backend を閉じるとき） */
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
   /** その車両が手動操縦中か（操縦を始めてから、やめるまで） */
   isDriving(vehicleId: string) {
     return this.sessions.has(vehicleId);

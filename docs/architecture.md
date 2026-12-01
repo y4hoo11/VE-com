@@ -356,6 +356,22 @@ frontend/src/
 - シナリオに書いた値（10m、車両B など）は、シナリオと同じ単位の名前付きの定数で書く（例：`const distanceM = 10`）
 - 作り直す前に、確定したシナリオを、作り直しても形が変わらないところ（外から呼ばれる窓口や、車両・画面とのメッセージ）を通してテストする。中の部品に直接つながったテストは書かない
 
+### 16.1 シナリオのテスト（backend）
+
+- **外の窓口だけを通す。** 画面の代わりに HTTP の API を呼び、車両の代わりに MQTT のメッセージを送り、結果は API の応答・車両に届いた命令・DB で確かめる。中の部品（`mqttService`・`dispatchService` など）を `vi.mock` しない。差し替えてよいのは時計くらい（下）
+- **本物の DB とブローカー。** `backend/test/support/globalSetup.ts` が、Testcontainers で使い捨ての PostgreSQL（postgres:15-alpine）と Mosquitto（eclipse-mosquitto:2）を立て、`prisma migrate deploy` を流す。接続先は `setupEnv.ts` が環境変数に入れる。開発用の DB と `backend/.env` には触れない。`*.db.test.ts`（`npm run test:db -w backend`）も同じ仕組みで動く
+- **置き場所**：`backend/test/scenarios/<コンテキスト>/<feature の名前>.test.ts`（例：`dispatch/cancel-task.test.ts`）。テストの名前にシナリオの ID を入れる。Scenario Outline は `test.each` で例の行ごとに回す
+- **道具**（`backend/test/support`。`index.ts` からまとめて読み込む）
+  - `setupScenario()`：ファイルの先頭で1回呼ぶ。本物の backend（`src/main/server.ts`。本番の `app.ts` と同じ組み立て）を空いているポートで立てる。テストごとに DB を空にする。backend がメモリに持つ状態（11.1 の表）は、同じファイルの中では残る
+  - `world.api.loginAs('OPERATOR')`：その役割の利用者を DB に作り、本物のログインでトークンをもらう。`.get`・`.post`・`.patch`・`.delete` は `{ status, body }` を返す
+  - `world.vehicles`：車両の代わり。`telemetry`・`taskProgress`・`emergency`・`publish` で `agv/{id}/…` に送る。backend が送った `agv/{id}/command` を捕まえ、`waitForCommand(id, 条件)` で待つ
+  - `eventually(() => expect(…))`：条件がそろうまで待つ（backend が MQTT のメッセージを処理し終わるのを待つときなど）。決まった時間だけ眠る書き方はしない
+  - `givenVehicle`・`givenTask`・`givenSetting`・`testDb()`：前提のデータを作る・DB を確かめる。`givenVehicle` は最後の telemetry を今にする（しないと、オフライン検知が5秒で OFFLINE にする）
+- **時計**：今のコードは `Date.now()`・`new Date()`・`setInterval` を直接使っている（オフライン検知の5秒、自動割り当ての3秒ごとの見回り、手動操縦のタイムアウト、緊急停止の記録をさかのぼる時間）。シナリオのテストは本物の時計のまま、時間に頼らない形（すぐに確かめられること）から書く。時間が条件のシナリオ（5秒届かなければオフライン など）は、`vi.useFakeTimers` を使わずに、層に分けるときに application へ**時計のポート**を入れてから書く。偽の時計は Prisma・MQTT の内部のタイマーまで止めてしまい、本物の DB とブローカーを使うテストと相性が悪いため
+- **手元での動かし方**：Docker Desktop を起動して `npm run test:scenarios -w backend`（`*.db.test.ts` は `npm run test:db -w backend`）。コンテナを立てるのに5〜10秒かかる（初回はイメージの取得も）。2026-12 に Windows＋Docker Desktop で測ると、Testcontainers の DB への `SELECT 1` は1回 0.6ms（20回の平均）で、Docker の中で回す必要はなかった。同じ PC で `-p 5433:5432` のように小さい番号のポートに出した DB は1回 0.1〜0.3 秒かかった（Testcontainers が使う 32768 以降の番号のポートなら速い。原因は未確認）
+- CI では「DB を使うテスト」のジョブで、`test:db` と `test:scenarios` を回す（GitHub Actions の ubuntu には Docker がある）
+- 画面の部品は、jsdom の上で Testing Library を使い、利用者に見えるもの（役割・文字）で探して確かめる（見本：`frontend/src/shared/ui/Card.test.tsx`）
+
 ## 17. 生き残った変異の扱い
 
 変異テストが確かめるのは「テストがコードを縛っているか」であり、「テストが仕様を正しく表しているか」ではない。変異テストは見張り役ではなく、怪しい場所を知らせる道具として使う。厳しくするのは domain だけにし、application は結果を知らせるだけにする。
