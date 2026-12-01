@@ -671,9 +671,9 @@ function assignTask(body: Record<string, unknown>, note?: string): Result {
   if (t.status !== 'PENDING') return fail(409, 'このタスクは割り当て待ちではありません');
   if (v.status === 'OFFLINE') return fail(409, 'この車両は通信断のため割り当てられません');
   if (v.status === 'ERROR') return fail(409, 'この車両は異常停止中のため割り当てられません');
-  if (v.taskId || v.mode === 'GOTO') return fail(409, 'この車両は別のタスクを実行中です');
+  if (v.taskId || v.mode === 'GOTO') return fail(409, 'この車両はほかのタスクを持っているため割り当てられません');
   if (v.manual) return fail(409, 'この車両は手動操縦中のため割り当てられません');
-  if (v.battery < ops.battMin) return fail(409, `電池残量が ${ops.battMin}% 未満のため割り当てられません`);
+  if (v.battery < ops.battMin) return fail(409, `この車両は電池残量が「割り当てない電池残量」（${ops.battMin}%）未満のため割り当てられません`);
 
   t.assignedVehicleId = v.id;
   t.progress = 0;

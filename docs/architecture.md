@@ -117,7 +117,6 @@ MQTT と Socket.IO は、受信が入口、送信が出口と、両方に出て�
 
 | 問題 | 場所 | 起きうること |
 |---|---|---|
-| 進捗の更新が、状態を確かめずに上書きする | `taskProgressService.ts`（読んで確かめたあと、id だけを条件に update） | Web で取り消した直後に進捗が届くと、CANCELLED が上書きされる |
 | ロックを取る順番が逆 | 割り当て：車両 → タスク（`dispatchService.ts`）、取り消し：タスク → 車両（`taskController.ts`） | デッドロックの可能性（未確認） |
 | 命令が「届かなくても気にしない」送り方（QoS 0） | `mqttService.ts` の命令の送信（地図だけ QoS 1） | TASK_ASSIGN や EMERGENCY_STOP が届かなくても分からない |
 | DB を更新したあとに命令を送り、送れなかったときの手当てがない | `dispatchService.ts` | タスクは ASSIGNED なのに、車両は知らない |

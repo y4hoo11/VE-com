@@ -55,14 +55,19 @@ class TaskProgressService {
     this.lastState.set(taskId, key);
 
     const finished = FINISHED.includes(status);
-    await prisma.task.update({
-      where: { id: taskId },
+    // 読み込んだあとに取り消されていたら書かない（終わっていないときだけ書く。DISPATCH-039）
+    const { count } = await prisma.task.updateMany({
+      where: { id: taskId, status: { notIn: FINISHED } },
       data: {
         status,
         ...(status === TaskStatus.IN_PROGRESS && !task.startedAt ? { startedAt: new Date() } : {}),
         ...(finished ? { completedAt: new Date() } : {}),
       },
     });
+    if (count === 0) {
+      this.lastState.delete(taskId);
+      return;
+    }
     const note = [phase ? PHASE_LABEL[phase] : '', text].filter(Boolean).join('：') || null;
     await prisma.taskHistory.create({ data: { taskId, status, note } });
 

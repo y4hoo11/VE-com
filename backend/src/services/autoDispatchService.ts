@@ -150,7 +150,7 @@ class AutoDispatchService {
       resolve: (name) => waypointService.find(activeMapId, name),
     };
     const plan = planAssignments(tasks, vehicles, ctx);
-    // 割り当てる直前（車両をロックしたあと）に、最新の車両と今の状態で確かめ直す。「別のタスクを実行中」は assignTask が見る
+    // 割り当てる直前（車両をロックしたあと）に、最新の車両と今の状態で確かめ直す。「ほかのタスクを持っている」は assignTask が見る
     const recheck = (id: string) => {
       const live: PlanContext = {
         ...ctx,

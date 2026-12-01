@@ -114,16 +114,16 @@ test('距離が同じなら電池の多い車両', () => {
 test('自動割り当てでは使わない車両', () => {
   const c = ctx({ busyVehicleIds: new Set(['busy']), manualVehicleIds: new Set(['manual']), movingVehicleIds: new Set(['goto']), emergencyVehicleIds: new Set(['estop']) });
   const cases: [PlanVehicle, RegExp][] = [
-    [veh('off', 0, 0, { status: VehicleStatus.OFFLINE }), /オフライン/],
+    [veh('off', 0, 0, { status: VehicleStatus.OFFLINE }), /通信断/],
     [veh('err', 0, 0, { status: VehicleStatus.ERROR }), /異常/],
-    [veh('busy', 0, 0), /別のタスク/],
+    [veh('busy', 0, 0), /ほかのタスクを持っている/],
     [veh('manual', 0, 0), /手動操縦/],
     [veh('goto', 0, 0), /移動中/],
     [veh('run', 0, 0, { status: VehicleStatus.RUNNING }), /移動中/],
-    [veh('empty', 0, 0, { batteryLevel: 19 }), /電池残量が 20%/],
+    [veh('empty', 0, 0, { batteryLevel: 19 }), /割り当てない電池残量」（20%）未満/],
     [veh('charging', 0, 0, { status: VehicleStatus.CHARGING, batteryLevel: 25 }), /充電中/],
     [veh('other-map', 0, 0, { currentMapId: 'warehouse_a' }), /別の地図/],
-    [veh('estop', 0, 0), /緊急停止中/], // Web から止めた直後（DB はまだ IDLE）
+    [veh('estop', 0, 0), /緊急停止が解除されていない/], // Web から止めた直後（DB はまだ IDLE）
     [veh('silent', 0, 0, { lastHeartbeat: new Date(NOW.getTime() - 4000) }), /通信が途切れている/],
     [veh('never', 0, 0, { lastHeartbeat: null }), /通信が途切れている/],
   ];
@@ -138,7 +138,7 @@ test('充電中でも警告のしきい値以上なら使う。地図を知ら�
 
 test('手動の割り当てでも、緊急停止中の車両には割り当てない', () => {
   const c = ctx({ emergencyVehicleIds: new Set(['estop']) });
-  assert.equal(vehicleBlocker(veh('estop', 0, 0), c), '緊急停止中');
+  assert.equal(vehicleBlocker(veh('estop', 0, 0), c), '緊急停止が解除されていない');
 });
 
 test('手動の割り当て（auto なし）では、走行中・充電中・別の地図・telemetry の途切れは止めない', () => {

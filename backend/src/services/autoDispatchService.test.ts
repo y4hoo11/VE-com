@@ -138,7 +138,7 @@ test('DISPATCH-023 割り当てる直前に車両の状態が変わっていた�
   const t = task();
   s.tasks = [t];
   s.vehicles = [vehicle('A')];
-  assignTask.mockRejectedValueOnce(new AssignConflictError('この車両は異常中のため割り当てられません'));
+  assignTask.mockRejectedValueOnce(new AssignConflictError('この車両は異常停止中のため割り当てられません'));
   expect(await svc.runNow()).toBe(0);
   expect(svc.noteFor(t.id)).toBe('割り当てを決め直しています');
   expect(recordLog).not.toHaveBeenCalled(); // 失敗としては記録しない

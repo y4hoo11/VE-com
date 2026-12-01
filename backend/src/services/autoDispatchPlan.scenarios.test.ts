@@ -141,5 +141,5 @@ test('DISPATCH-022 割り当て済み・実行中のタスクを持つ車両に�
   const r = planAssignments([task()], [veh('A', 0, 0)], ctx({ busyVehicleIds: new Set(['A']) }));
   assert.equal(r.assignments.length, 0);
   // 手動の割り当てでも断る（書き込む直前の確かめ直しは dispatchService.test.ts）
-  assert.match(vehicleBlocker(veh('A', 0, 0), ctx({ busyVehicleIds: new Set(['A']) })) ?? '', /別のタスクを実行中/);
+  assert.match(vehicleBlocker(veh('A', 0, 0), ctx({ busyVehicleIds: new Set(['A']) })) ?? '', /ほかのタスクを持っている/);
 });

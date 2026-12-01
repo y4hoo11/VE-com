@@ -229,7 +229,7 @@ export const deleteTask = async (req: Request, res: Response) => {
         socketService.broadcastVehicleUpdate({ id: outcome.vehicleId, status: VehicleStatus.IDLE });
       }
       if (!mqttService.isConnected()) {
-        warning = 'MQTTブローカーに接続されていないため、中止の命令がまだ車両に届いていません';
+        warning = '車両との通信網につながっていないため、中止の命令がまだ車両に届いていません';
       }
     }
 
@@ -309,7 +309,7 @@ export const assignTask = async (req: Request, res: Response) => {
       return res.status(409).json({ error: `この車両は${ng}のため割り当てられません` });
     }
 
-    // 「別のタスクを実行中」は assignTask の中で確かめるので、ここでは空にして渡す
+    // 「ほかのタスクを持っている」は assignTask の中で確かめるので、ここでは空にして渡す
     const updatedTask = await dispatchService.assignTask(tId, vId, { source: 'manual', check: (fresh) => vehicleBlocker(fresh, blockerCtx([])) });
     res.json(updatedTask);
   } catch (error) {

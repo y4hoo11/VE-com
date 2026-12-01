@@ -1065,9 +1065,9 @@ export function candidates(tid: string) {
     let ng: string | null = null;
     if (!v.online) ng = '通信断';
     else if (v.status === 'ERROR') ng = '異常停止中';
-    else if (v.taskId) ng = '別のタスクを実行中';
+    else if (v.taskId) ng = 'ほかのタスクを持っている';
     else if (v.mode === 'GOTO') ng = '移動中';
-    else if ((v.battery ?? 0) < S.ops.battMin) ng = `電池残量不足（${S.ops.battMin}%未満）`;
+    else if ((v.battery ?? 0) < S.ops.battMin) ng = `電池残量が「割り当てない電池残量」（${S.ops.battMin}%）未満`;
     const dist = s ? Math.abs(v.x - s.x) + Math.abs(v.y - s.y) : null;
     return { v, ng, dist };
   });

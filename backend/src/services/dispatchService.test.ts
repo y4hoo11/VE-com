@@ -40,6 +40,7 @@ vi.mock('./mqttService', () => ({ mqttService: { sendVehicleCommand: vi.fn() } }
 vi.mock('./socketService', () => ({ socketService: { broadcastVehicleUpdate: vi.fn(), broadcastTasksChanged: vi.fn(), recordLog: vi.fn(async () => {}) } }));
 
 import { AssignConflictError, dispatchService } from './dispatchService';
+import { vehicleBlocker, type PlanVehicle } from './autoDispatchPlan';
 import { mqttService } from './mqttService';
 
 beforeEach(() => {
@@ -67,14 +68,14 @@ test.each([
   ['手動の割り当て', 'manual'],
 ] as const)('DISPATCH-022 割り当て済み・実行中のタスクを持つ車両には、%sでも割り当てない', async (_label, source) => {
   s.busyCount = 1; // 車両Bは、割り当て済みか実行中のタスクを持っている
-  await expect(dispatchService.assignTask('X', 'B', { source })).rejects.toThrow(new AssignConflictError('この車両は別のタスクを実行中です'));
+  await expect(dispatchService.assignTask('X', 'B', { source })).rejects.toThrow(new AssignConflictError('この車両はほかのタスクを持っているため割り当てられません'));
   expect(s.writes).toEqual([]);
   expect(mqttService.sendVehicleCommand).not.toHaveBeenCalled();
 });
 
 test('DISPATCH-023 割り当てる直前に車両の状態が変わっていたら、割り当てない', async () => {
   s.vehicle.status = VehicleStatus.ERROR; // 選んだあと、書き込む前に異常停止中になった
-  const check = (v: { status: string }) => (v.status === VehicleStatus.ERROR ? '異常中' : null);
+  const check = (v: { status: string }) => (v.status === VehicleStatus.ERROR ? '異常停止中' : null);
   await expect(dispatchService.assignTask('X', 'B', { source: 'auto', check })).rejects.toThrow(AssignConflictError);
   expect(s.task.status).toBe(TaskStatus.PENDING);
   expect(s.writes).toEqual([]);
@@ -87,4 +88,32 @@ test('DISPATCH-024 自動割り当てが書き込む前にタスクが取り消�
   expect(s.task.status).toBe(TaskStatus.CANCELLED);
   expect(s.writes).toEqual([]);
   expect(mqttService.sendVehicleCommand).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['通信断', { status: VehicleStatus.OFFLINE }, {}, '通信断'],
+  ['異常停止中', { status: VehicleStatus.ERROR }, {}, '異常停止中'],
+  ['解除待ちの緊急停止がある', {}, { emergencyVehicleIds: new Set(['B']) }, '緊急停止が解除されていない'],
+  ['手動操縦中', {}, { manualVehicleIds: new Set(['B']) }, '手動操縦中'],
+  ['電池 19%（割り当てない電池残量 20%）', { batteryLevel: 19 }, {}, '電池残量が「割り当てない電池残量」（20%）未満'],
+] as const)('DISPATCH-051 車両が %s なら、手動でも割り当てられない', async (_label, veh, extra, why) => {
+  Object.assign(s.vehicle, veh);
+  // 手動の割り当てと同じく、書き込む直前に vehicleBlocker で確かめる（taskController.ts の assignTask）
+  const ctx = { battMin: 20, busyVehicleIds: new Set<string>(), manualVehicleIds: new Set<string>(), emergencyVehicleIds: new Set<string>(), ...extra };
+  const check = (v: { status: string }) =>
+    vehicleBlocker({ batteryLevel: 80, currentX: 0, currentY: 0, currentMapId: null, lastHeartbeat: null, ...v, ...veh } as PlanVehicle, ctx);
+  await expect(dispatchService.assignTask('X', 'B', { source: 'manual', check })).rejects.toThrow(
+    new AssignConflictError(`この車両は${why}のため割り当てられません`),
+  );
+  expect(s.task.status).toBe(TaskStatus.PENDING);
+  expect(s.writes).toEqual([]);
+  expect(mqttService.sendVehicleCommand).not.toHaveBeenCalled();
+});
+
+test('DISPATCH-051 車両がほかのタスクを持っているなら、手動でも割り当てられない', async () => {
+  s.busyCount = 1;
+  await expect(dispatchService.assignTask('X', 'B', { source: 'manual' })).rejects.toThrow(
+    new AssignConflictError('この車両はほかのタスクを持っているため割り当てられません'),
+  );
+  expect(s.writes).toEqual([]);
 });
