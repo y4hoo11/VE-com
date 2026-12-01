@@ -1,0 +1,22 @@
+{
+  "name": "@ve-con/domain",
+  "version": "0.0.0",
+  "private": true,
+  "description": "業務のルール（domain）。何にも依存しない純粋な TypeScript。backend と frontend の両方から使う（docs/architecture.md の 12章）",
+  "exports": {
+    ".": {
+      "types": "./dist/cjs/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/mark-module-type.mjs",
+    "prepare": "npm run build",
+    "lint": "eslint src && tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "depcruise": "depcruise src --config .dependency-cruiser.cjs --ignore-known --output-type err",
+    "depcruise:baseline": "depcruise src --config .dependency-cruiser.cjs --baseline --baseline-mode shrink-only"
+  }
+}

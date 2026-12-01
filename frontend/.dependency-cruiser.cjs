@@ -1,5 +1,5 @@
 // frontend の依存のチェック（npm run depcruise -w frontend）。ルールはルートの dependency-cruiser.rules.cjs
-// paths を書いてある tsconfig.app.json を使う（docs/architecture.md の 14章）
+// src を対象にする設定（include）がある tsconfig.app.json を使う（docs/architecture.md の 14章）
 module.exports = {
   forbidden: require('../dependency-cruiser.rules.cjs'),
   options: {

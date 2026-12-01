@@ -1,11 +1,11 @@
 /* =====================================================================
    login-dark.css
    ---------------------------------------------------------------------
-   ログイン画面のダークモード対応。既存の login.css の「後」に読み込む。
+   ログイン画面のダークモード対応（未完成。まだどこからも読み込んでいない）。既存の login.css の「後」に読み込む。
 
    使い方(Login.tsx):
-     import '../styles/login.css';
-     import '../styles/login-dark.css';   // ← この1行を追加
+     import './styles/login.css';
+     import './styles/login-dark.css';   // ← この1行を追加
 
    ダークになる条件(どれか1つでOK):
      1. OSのダークモード設定 (prefers-color-scheme: dark)

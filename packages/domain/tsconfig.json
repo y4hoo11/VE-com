@@ -1,0 +1,16 @@
+// 型を確かめるための設定（npm run lint）。出力は tsconfig.esm.json・tsconfig.cjs.json
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "isolatedModules": true,
+    // domain は DB・通信・画面・時計・ファイルに触らない。Node や DOM の型も読まない
+    "types": []
+  },
+  "include": ["src/**/*"]
+}

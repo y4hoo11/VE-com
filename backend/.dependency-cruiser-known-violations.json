@@ -292,5 +292,103 @@
       "severity": "error",
       "name": "services-not-to-controllers"
     }
+  },
+  {
+    "type": "dependency",
+    "from": "src/shared/mqttService.ts",
+    "to": "src/dispatch/dispatchTrigger.ts",
+    "unresolvedTo": "../dispatch/dispatchTrigger",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-not-to-contexts"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/shared/mqttService.ts",
+    "to": "src/dispatch/taskProgressService.ts",
+    "unresolvedTo": "../dispatch/taskProgressService",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-not-to-contexts"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/shared/mqttService.ts",
+    "to": "src/safety/emergencyState.ts",
+    "unresolvedTo": "../safety/emergencyState",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-not-to-contexts"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/shared/socketService.ts",
+    "to": "src/auth/middleware/auth.ts",
+    "unresolvedTo": "../auth/middleware/auth",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-not-to-contexts"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/shared/socketService.ts",
+    "to": "src/remote-operation/manualDriveService.ts",
+    "unresolvedTo": "../remote-operation/manualDriveService",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-not-to-contexts"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/shared/socketService.ts",
+    "to": "src/remote-operation/vehicleCommandService.ts",
+    "unresolvedTo": "../remote-operation/vehicleCommandService",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-not-to-contexts"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/shared/socketService.ts",
+    "to": "src/safety/emergencyState.ts",
+    "unresolvedTo": "../safety/emergencyState",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-not-to-contexts"
+    }
   }
 ]

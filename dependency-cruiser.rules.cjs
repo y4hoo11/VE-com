@@ -5,7 +5,7 @@
 // 層のフォルダ（domain / application / inbound / outbound）は、リファクタリングの第2段階で作る（第1段階ではコンテキストのフォルダと main/・shared/ だけ）。
 // それまでは、原則のルールは対象のファイルが無いので何も止めない。
 module.exports = [
-  // ---- 原則のルール（plan 2章の原則5、architecture 11章）----
+  // ---- 原則のルール（architecture 11章・11.2）----
   {
     name: 'domain-depends-on-nothing',
     comment: 'domain は何にも依存しない（DB・通信・画面・時計・ファイル・ライブラリに触らない）',
@@ -33,6 +33,22 @@ module.exports = [
     severity: 'error',
     from: { path: '(^|/)(domain|application)/' },
     to: { path: '(^|/)(inbound|outbound)/' },
+  },
+  // ---- コンテキストどうしのルール（architecture 11.2）----
+  // どのコンテキストがどれを使ってよいかは、層に分けるときに決めて、ここに足す。今は決まっているものだけ
+  {
+    name: 'shared-not-to-contexts',
+    comment: 'shared（全コンテキストの共通の土台）は、どのコンテキストの中にも依存しない。今の mqttService・socketService は仮置きなので既知の違反に入っている',
+    severity: 'error',
+    from: { path: '(^|/)shared/' },
+    to: { path: '(^|/)(dispatch|safety|fleet-monitoring|remote-operation|vehicle-control|settings|map|auth)/' },
+  },
+  {
+    name: 'features-not-to-app',
+    comment: 'frontend の features は、組み立て役の app/ に依存しない',
+    severity: 'error',
+    from: { path: '(^|/)features/' },
+    to: { path: '(^|/)app/' },
   },
   // ---- 今のコードで見つかっている問題（architecture 11.2）----
   {

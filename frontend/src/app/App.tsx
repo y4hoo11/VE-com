@@ -37,7 +37,7 @@ function Root() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.username, user?.role]);
 
-  // テーマ（ライト／ダーク）。ログイン画面にも効く（login-dark.css が html.dark を見る）
+  // テーマ（ライト／ダーク）。ログイン画面のダーク対応（features/auth/styles/login-dark.css）は未完成で、まだ読み込んでいない
 useEffect(() => {
   const el = document.documentElement;
   el.classList.toggle('dark', s.theme === 'dark');
