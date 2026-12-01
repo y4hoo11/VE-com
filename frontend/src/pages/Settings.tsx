@@ -458,7 +458,7 @@ function System() {
                 <td className="px-5 py-2 font-medium">
                   {v.name} <span className="text-xs text-slate-500">{v.id}</span>
                 </td>
-                <td className="py-2">{ok(v.online && s.mqtt, '通信中', 'データなし')}</td>
+                <td className="py-2">{ok(v.online && s.mqtt, 'つながっている', 'データなし')}</td>
                 <td className="py-2 text-slate-500">{ST[v.status]}</td>
                 <td className="py-2 pr-5 text-right text-xs text-slate-500">最終受信 {v.lastHb ? fmtT(v.lastHb) : '—'}</td>
               </tr>
