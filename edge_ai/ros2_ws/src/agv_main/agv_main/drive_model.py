@@ -47,6 +47,9 @@ class SpeedModel:
         return math.copysign(min(1.0, self.deadband + abs(v) / self.gain), v)
 
 
+STEER_ONLY_FULL_W = 0.5   # 止まっているときの回転指令 [rad/s]。これ以上でハンドルいっぱい
+
+
 class CmdVelConverter:
     """Twist (v, ω) → (steer -1〜1 [+が左], throttle -1〜1 [+が前進])"""
 
@@ -59,8 +62,9 @@ class CmdVelConverter:
     def convert(self, v: float, w: float) -> tuple[float, float]:
         if abs(v) < 0.01:
             # その場旋回はできない。回転の指令だけ来たら、ハンドルだけ切って待つ（止まる）
+            # 回転 0.5 rad/s 以上でハンドルいっぱい。それより小さければその割合だけ切る（WASD の少しずつ切る操作用）
             if abs(w) > 0.05:
-                self.last_steer = math.copysign(1.0, w)
+                self.last_steer = _clamp(w / STEER_ONLY_FULL_W, -1.0, 1.0)
             return self.last_steer, 0.0
         delta = math.atan(self.L * w / v)
         steer = _clamp(delta / self.max_steer, -1.0, 1.0)

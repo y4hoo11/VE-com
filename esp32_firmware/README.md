@@ -54,6 +54,8 @@
 
 PCA9685 のどのチャンネルにサーボ・ESC を挿したかは `ch_steer`（初期値 0）・`ch_esc`（初期値 1）で変えられます（挿し替え不要。例 `set ch_esc 0` → `set ch_steer 2` → `save`）。
 
+前進中に「止まれ」が来ると、`stop_brake_ms`（初期値 300ms）の間 `stop_brake_pm`（初期値 300‰。`max_thr` を超えない）のブレーキをかけてから中立に戻します（惰性で進まないように）。`set stop_brake_ms 0` でアクセルオフだけに戻せます。
+
 最初に必ず確認するもの: `steer_center_us`（まっすぐ）、`steer_invert`（左右）、`thr_invert`（前後）、`max_thr`（出力上限。最初は低く）、`imu_yaw_sign`（車を左に回したときにヨー角が増えるか）。
 
 ## テスト（PC 上でロジックだけ）
