@@ -1,6 +1,6 @@
 // controllers/taskController.cancel.test.ts（npm test -w backend）
 // タスクの取り消し・中止（deleteTask）を、DB・通信を偽物に差し替えて確かめる（spec/dispatch/cancel-task.feature）。
-// 行ロック（FOR UPDATE）そのものが効くかは本物の DB が要るので、ここでは「どちらが先に書き込んだか」の2通りだけを確かめる
+// 行ロック（FOR UPDATE）そのものが効くかは本物の DB が要るので、ここでは「どちらが先に書き込んだか」の2通りだけを確かめる（本当に同時に起きたときは taskController.cancel.db.test.ts）
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { Request, Response } from 'express';
 import { LogLevel, Role, TaskStatus, VehicleStatus } from '@prisma/client';

@@ -298,7 +298,7 @@ frontend/src/
 **PR ごとに回すチェック**（1つでも通らなければマージできない）
 
 1. ビルド・型・書き方のチェック
-2. テスト（TypeScript、Python 3.10 のコンテナでの pytest、`test_host`）
+2. テスト（TypeScript、Python 3.10 のコンテナでの pytest、`test_host`）。backend の `*.db.test.ts` は、本物の PostgreSQL を立てて回す（行ロックや、同時に起きた書き込みを確かめる。`npm run test:db -w backend`。数秒で終わるので PR ごとに回す）
 3. 仕様とテストの対応（自作のスクリプト）
    - `@done`・`@バグ` のシナリオの ID が、テストの名前にあるか。ただし `@実機` は確認の記録、再現が安定しない `@バグ` は Issue へのリンクで代えてよい（`@ready` は、テストがなくても落とさない）
    - テストが、存在しない ID を使っていないか
@@ -312,7 +312,7 @@ frontend/src/
 **夜間に回すチェック**（時間がかかるもの。マージは止めない）
 
 7. 変異テスト（StrykerJS と mutmut）。最初は結果を知らせるだけで、数字を見てから AI が止める下限を決める
-8. DB と MQTT を立てて回すテスト、約束（contracts）のテスト
+8. MQTT を立てて回すテスト、約束（contracts）のテスト
 
 依存しているライブラリの更新は、Dependabot が PR を出す。題名の頭には `chore(deps)` を付ける設定にする（題名のチェックを通すため）。
 

@@ -14,7 +14,8 @@
     "db:migrate": "prisma migrate deploy",
     "db:status": "prisma migrate status",
     "db:seed": "prisma db seed",
-    "db:baseline": "prisma migrate resolve --applied 20261026011646_init"
+    "db:baseline": "prisma migrate resolve --applied 20261026011646_init",
+    "test:db": "vitest run --config vitest.db.config.mts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
