@@ -16,7 +16,8 @@ const MOSQUITTO_CONF = 'listener 1883\nallow_anonymous true\npersistence false\n
 
 export default async function setup(project: TestProject) {
   const started = Date.now();
-  const [pg, broker] = await Promise.all([
+  // 片方だけ立って失敗したときも、立ったほうを止めてから失敗にする（Testcontainers の Ryuk を止めた環境でも残らないように）
+  const results = await Promise.allSettled([
     new PostgreSqlContainer('postgres:15-alpine')
       .withDatabase('ve_test')
       .withUsername('test')
@@ -30,20 +31,35 @@ export default async function setup(project: TestProject) {
       .withWaitStrategy(Wait.forLogMessage(/mosquitto version .* running/))
       .start(),
   ]);
+  const stopAll = () => Promise.allSettled(results.map((r) => (r.status === 'fulfilled' ? r.value.stop() : undefined)));
+  const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failed) {
+    await stopAll();
+    throw failed.reason;
+  }
+  const [pg, broker] = results.map((r) => (r as PromiseFulfilledResult<unknown>).value) as unknown as [
+    Awaited<ReturnType<PostgreSqlContainer['start']>>,
+    Awaited<ReturnType<GenericContainer['start']>>,
+  ];
 
   const databaseUrl = pg.getConnectionUri();
   const mqttUrl = `mqtt://${broker.getHost()}:${broker.getMappedPort(1883)}`;
 
-  // DB をいまの形にする。DATABASE_URL はコンテナのものだけを渡す
-  const prismaCli = createRequire(import.meta.url).resolve('prisma/build/index.js');
-  const out = execFileSync(process.execPath, [prismaCli, 'migrate', 'deploy'], {
-    cwd: BACKEND_DIR,
-    env: { ...process.env, DATABASE_URL: databaseUrl },
-    stdio: 'pipe',
-  }).toString();
-  // 念のため、コンテナの DB に流したことを確かめる（backend/.env の DB に流していたら止める）
-  if (!out.includes(`:${pg.getPort()}`)) {
-    throw new Error(`prisma migrate deploy がテスト用の DB 以外を指しています:\n${out}`);
+  try {
+    // DB をいまの形にする。DATABASE_URL はコンテナのものだけを渡す
+    const prismaCli = createRequire(import.meta.url).resolve('prisma/build/index.js');
+    const out = execFileSync(process.execPath, [prismaCli, 'migrate', 'deploy'], {
+      cwd: BACKEND_DIR,
+      env: { ...process.env, DATABASE_URL: databaseUrl },
+      stdio: 'pipe',
+    }).toString();
+    // 念のため、migrate の出力にコンテナのポートが出ていることを確かめる（backend/.env の DB に流していたら止める）
+    if (!out.includes(`:${pg.getPort()}`)) {
+      throw new Error(`prisma migrate deploy がテスト用の DB 以外を指しています:\n${out}`);
+    }
+  } catch (e) {
+    await stopAll();
+    throw e;
   }
 
   project.provide('testDatabaseUrl', databaseUrl);
@@ -51,7 +67,7 @@ export default async function setup(project: TestProject) {
   console.log(`[テストの準備] PostgreSQL と Mosquitto を立てた（${((Date.now() - started) / 1000).toFixed(1)} 秒）`);
 
   return async () => {
-    await Promise.all([pg.stop(), broker.stop()]);
+    await stopAll();
   };
 }
 

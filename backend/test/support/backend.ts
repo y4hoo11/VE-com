@@ -18,15 +18,20 @@ export interface TestBackend {
 export async function startTestBackend(vehicles: FakeVehicles): Promise<TestBackend> {
   const { startBackend, stopBackend } = await import('../../src/main/server');
   const { httpServer } = startBackend();
-  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+  try {
+    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+    await vi.waitFor(
+      () => {
+        if (!vehicles.maps.some((m) => !m.retained)) throw new Error('backend が MQTT につながっていません');
+      },
+      { timeout: 15000, interval: 50 },
+    );
+  } catch (e) {
+    // 立ち上がりきらなかったときも、MQTT の再接続・タイマー・HTTP を残さない
+    await stopBackend();
+    throw e;
+  }
   const { port } = httpServer.address() as AddressInfo;
-
-  await vi.waitFor(
-    () => {
-      if (!vehicles.maps.some((m) => !m.retained)) throw new Error('backend が MQTT につながっていません');
-    },
-    { timeout: 15000, interval: 50 },
-  );
 
   return {
     baseUrl: `http://127.0.0.1:${port}`,

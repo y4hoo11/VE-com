@@ -336,7 +336,7 @@ frontend/src/
 **PR ごとに回すチェック**（1つでも通らなければマージできない）
 
 1. ビルド・型・書き方のチェック
-2. テスト（TypeScript、Python 3.10 のコンテナでの pytest、`test_host`）。backend の `*.db.test.ts` は、本物の PostgreSQL を立てて回す（行ロックや、同時に起きた書き込みを確かめる。`npm run test:db -w backend`。数秒で終わるので PR ごとに回す）
+2. テスト（TypeScript、Python 3.10 のコンテナでの pytest、`test_host`）。backend の `*.db.test.ts`（行ロックや、同時に起きた書き込みを確かめる。`npm run test:db -w backend`）と、シナリオのテスト（`npm run test:scenarios -w backend`。16.1）は、Testcontainers で本物の PostgreSQL と Mosquitto を立てて回す（「DB を使うテスト」のジョブ。1分ほどで終わるので PR ごとに回す）
 3. 仕様とテストの対応（自作のスクリプト）
    - `@done`・`@バグ` のシナリオの ID が、テストの名前にあるか。ただし `@実機` は確認の記録、再現が安定しない `@バグ` は Issue へのリンクで代えてよい（`@ready` は、テストがなくても落とさない）
    - テストが、存在しない ID を使っていないか
@@ -369,14 +369,16 @@ frontend/src/
 ### 16.1 シナリオのテスト（backend）
 
 - **外の窓口だけを通す。** 画面の代わりに HTTP の API を呼び、車両の代わりに MQTT のメッセージを送り、結果は API の応答・車両に届いた命令・DB で確かめる。中の部品（`mqttService`・`dispatchService` など）を `vi.mock` しない。差し替えてよいのは時計くらい（下）
-- **本物の DB とブローカー。** `backend/test/support/globalSetup.ts` が、Testcontainers で使い捨ての PostgreSQL（postgres:15-alpine）と Mosquitto（eclipse-mosquitto:2）を立て、`prisma migrate deploy` を流す。接続先は `setupEnv.ts` が環境変数に入れる。開発用の DB と `backend/.env` には触れない。`*.db.test.ts`（`npm run test:db -w backend`）も同じ仕組みで動く
+- **本物の DB とブローカー。** `backend/test/support/globalSetup.ts` が、Testcontainers で使い捨ての PostgreSQL（postgres:15-alpine）と Mosquitto（eclipse-mosquitto:2）を立て、`prisma migrate deploy` を流す。接続先は `setupEnv.ts` が環境変数に入れる。開発用の DB には触れない。backend は dotenv で `backend/.env` も読むが、`backend/.env.example` にある値は全部 `setupEnv.ts` が決めて入れる（dotenv は、すでにある値を上書きしない）ので、手元の `.env` の値はテストに混ざらない。値を足したら、両方に足す。`*.db.test.ts`（`npm run test:db -w backend`）も同じ仕組みで動く
 - **置き場所**：`backend/test/scenarios/<コンテキスト>/<feature の名前>.test.ts`（例：`dispatch/cancel-task.test.ts`）。テストの名前にシナリオの ID を入れる。Scenario Outline は `test.each` で例の行ごとに回す
 - **道具**（`backend/test/support`。`index.ts` からまとめて読み込む）
   - `setupScenario()`：ファイルの先頭で1回呼ぶ。本物の backend（`src/main/server.ts`。本番の `app.ts` と同じ組み立て）を空いているポートで立てる。テストごとに DB を空にする。backend がメモリに持つ状態（11.1 の表）は、同じファイルの中では残る
-  - `world.api.loginAs('OPERATOR')`：その役割の利用者を DB に作り、本物のログインでトークンをもらう。`.get`・`.post`・`.patch`・`.delete` は `{ status, body }` を返す
+  - `world.api.loginAs('OPERATOR')`：その役割の利用者を DB に作り、本物のログインでトークンをもらう。`.get`・`.post`・`.put`・`.patch`・`.delete` は `{ status, body }` を返す。同じ利用者で2回ログインすると、前のトークンは使えなくなる（後からのログインで前を無効にする決まりのため）。同じ役割の人が2人要るシナリオは、名前を変える（`loginAs('OPERATOR', 'オペ花子')`）
   - `world.vehicles`：車両の代わり。`telemetry`・`taskProgress`・`emergency`・`publish` で `agv/{id}/…` に送る。backend が送った `agv/{id}/command` を捕まえ、`waitForCommand(id, 条件)` で待つ
   - `eventually(() => expect(…))`：条件がそろうまで待つ（backend が MQTT のメッセージを処理し終わるのを待つときなど）。決まった時間だけ眠る書き方はしない
   - `givenVehicle`・`givenTask`・`givenSetting`・`testDb()`：前提のデータを作る・DB を確かめる。`givenVehicle` は最後の telemetry を今にする（しないと、オフライン検知が5秒で OFFLINE にする）
+- **テストどうしを干渉させない**：backend は同じファイルの中で立ったままなので、前のテストが起こした非同期の処理（取り消しのあとの自動割り当て、オフライン検知など）が、次のテストの前提を空にしたあとに届くことがある。テストが増えてきたら、車両とタスクの ID をテストごとに変える（前のテストの遅れて届いた命令を、`waitForCommand` が拾わないように）。自動割り当ての定期の見回りは、テストの中では走らない（`setupEnv.ts` で1時間にしている）。「見回りを待たずに自動割り当てが走る」は、そのおかげで見分けられる
+- **型**：`backend/test` の型は `npm run lint -w backend` の中で確かめる（`backend/test/tsconfig.json`。src のテストも含む）
 - **時計**：今のコードは `Date.now()`・`new Date()`・`setInterval` を直接使っている（オフライン検知の5秒、自動割り当ての3秒ごとの見回り、手動操縦のタイムアウト、緊急停止の記録をさかのぼる時間）。シナリオのテストは本物の時計のまま、時間に頼らない形（すぐに確かめられること）から書く。時間が条件のシナリオ（5秒届かなければオフライン など）は、`vi.useFakeTimers` を使わずに、層に分けるときに application へ**時計のポート**を入れてから書く。偽の時計は Prisma・MQTT の内部のタイマーまで止めてしまい、本物の DB とブローカーを使うテストと相性が悪いため
 - **手元での動かし方**：Docker Desktop を起動して `npm run test:scenarios -w backend`（`*.db.test.ts` は `npm run test:db -w backend`）。コンテナを立てるのに5〜10秒かかる（初回はイメージの取得も）。2026-12 に Windows＋Docker Desktop で測ると、Testcontainers の DB への `SELECT 1` は1回 0.6ms（20回の平均）で、Docker の中で回す必要はなかった。同じ PC で `-p 5433:5432` のように小さい番号のポートに出した DB は1回 0.1〜0.3 秒かかった（Testcontainers が使う 32768 以降の番号のポートなら速い。原因は未確認）
 - CI では「DB を使うテスト」のジョブで、`test:db` と `test:scenarios` を回す（GitHub Actions の ubuntu には Docker がある）
