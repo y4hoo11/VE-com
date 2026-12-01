@@ -72,8 +72,7 @@ export function vehicleBlocker(v: PlanVehicle, ctx: BlockerContext, auto?: PlanC
 
   const age = v.lastHeartbeat ? auto.now.getTime() - v.lastHeartbeat.getTime() : Infinity;
   if (age > auto.heartbeatMaxAgeMs) return '通信が途切れている';
-  if (v.status === VehicleStatus.RUNNING) return '作業中';
-  if (auto.movingVehicleIds.has(v.id)) return '地点へ移動などの途中';
+  if (v.status === VehicleStatus.RUNNING || auto.movingVehicleIds.has(v.id)) return '移動中';
   if (v.status === VehicleStatus.CHARGING && v.batteryLevel < auto.battWarn) return `充電場所で待機していて、電池が ${auto.battWarn}% 未満`;
   // 地図を知らせてこない車両（ラズパイだけで動かしているときなど）は、今の地図にいるものとみなす
   if (v.currentMapId && v.currentMapId !== auto.activeMapId) return `別の地図（${v.currentMapId}）にいる`;

@@ -31,6 +31,7 @@ import {
   type Pt,
   type Role,
   type Task,
+  TS,
   type TStatus,
   type User,
   type Vehicle,
@@ -301,7 +302,15 @@ export function toast(msg: string, type: Toast['type'] = 'info') {
 }
 
 // API のエラーから、画面に出す文言を取り出す
+// 応答にコードがあれば、画面の言葉で文を作る（docs/architecture.md の 11章）
+const errFromCode = (e: unknown): string | null => {
+  if (!isAxiosError(e)) return null;
+  const d = e.response?.data as { code?: string; from?: TStatus; to?: TStatus } | undefined;
+  if (d?.code === 'BAD_TRANSITION' && d.from && d.to) return `状態を ${TS[d.from]} から ${TS[d.to]} には変更できません`;
+  return null;
+};
 const errMsg = (e: unknown, fallback: string) =>
+  errFromCode(e) ||
   (isAxiosError(e) && (e.response?.data as { error?: string; message?: string } | undefined)?.error) ||
   (isAxiosError(e) && (e.response?.data as { message?: string } | undefined)?.message) ||
   fallback;

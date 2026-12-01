@@ -9,7 +9,6 @@ import { emergencyState } from '../services/emergencyState';
 import { autoDispatchService } from '../services/autoDispatchService';
 import { vehicleBlocker } from '../services/autoDispatchPlan';
 import { requestDispatch } from '../services/dispatchTrigger';
-import { TASK_STATUS_JA } from '../services/statusLabels';
 import { TaskStatus, VehicleStatus, LogLevel } from '@prisma/client';
 import { loadOpsSettings } from './settingsController';
  
@@ -429,7 +428,7 @@ export const updateTask = async (req: Request, res: Response) => {
           data: {
             taskId: task.id,
             status: nextStatus!,
-            note: `状態を ${TASK_STATUS_JA[task.status]} → ${TASK_STATUS_JA[nextStatus!]} に変更しました (実行ユーザーID: ${actor})`,
+            note: `状態を手で変更しました (実行ユーザーID: ${actor})`,
           },
         });
 
@@ -472,7 +471,7 @@ export const updateTask = async (req: Request, res: Response) => {
     if (outcome.kind === 'bad_transition') {
       return res
         .status(409)
-        .json({ error: `状態を ${TASK_STATUS_JA[outcome.from]} から ${TASK_STATUS_JA[outcome.to]} には変更できません` });
+        .json({ error: 'この状態には変更できません', code: 'BAD_TRANSITION', from: outcome.from, to: outcome.to });
     }
 
     socketService.broadcastTasksChanged();
