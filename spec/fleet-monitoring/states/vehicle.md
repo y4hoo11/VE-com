@@ -5,16 +5,6 @@
 
 - backend が持つ車両の状態は、**車両が知らせてきた事実の写し**（spec/README.md の 10章）。ただし、タスクの割り当て・取り消しや緊急状態の解除のように、backend が自分で書き換える出来事もある
 - 状態は DB の `vehicles.status`。画面と仕様では、用語集（spec/glossary.md）の言葉で呼ぶ
-
-| 状態 | 用語 |
-|---|---|
-| `IDLE` | 待機中 |
-| `RUNNING` | 走行中 |
-| `CHARGING` | 充電中 |
-| `ERROR` | 異常中 |
-| `OFFLINE` | オフライン |
-| （DB に行が無い） | 未登録 |
-
 - マスの書き方は spec/README.md の 6章。`[ID]` はシナリオ（`spec/fleet-monitoring/*.feature`、`spec/dispatch/*.feature`）
 - 【仮】のテスト用の「手動でオンライン・オフラインにする」（`POST /api/vehicles/:id/test-online`）は、実機の確認のあとで消すので、表に入れていない
 
