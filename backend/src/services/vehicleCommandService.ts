@@ -83,11 +83,11 @@ class VehicleCommandService {
 
     const vehicle = await prisma.vehicle.findUnique({ where: { id: vehicleId }, select: { status: true } });
     if (!vehicle) return { ok: false, error: '車両が見つかりません' };
-    if (vehicle.status === VehicleStatus.OFFLINE) return { ok: false, error: '通信断の車両には送れません' };
+    if (vehicle.status === VehicleStatus.OFFLINE) return { ok: false, error: 'オフラインの車両には送れません' };
     // 異常中は送らない。ただし、自己位置を見失った・障害物で進めないなど自動で戻る異常のときは、
     // 立て直すための「現在地の設定」だけは送れる（emergencyState.ts）
     if (vehicle.status === VehicleStatus.ERROR && !(type === 'SET_POSE' && (await emergencyState.isRecoverable(vehicleId)))) {
-      return { ok: false, error: '異常停止中の車両には送れません。先に緊急状態を解除してください' };
+      return { ok: false, error: '異常中の車両には送れません。先に緊急状態を解除してください' };
     }
 
     if (MOVES.includes(type)) {
@@ -102,7 +102,7 @@ class VehicleCommandService {
     await this.log(vehicleId, LogLevel.INFO, `${desc}を指示しました（操作: ${user.username}）`);
 
     if (!mqttService.isConnected()) {
-      return { ok: false, error: '車両との通信網につながっていないため、命令がまだ車両に届いていません' };
+      return { ok: false, error: 'MQTTブローカーに接続されていないため、命令がまだ車両に届いていません' };
     }
     return { ok: true };
   }

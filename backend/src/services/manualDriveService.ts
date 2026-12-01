@@ -73,10 +73,10 @@ class ManualDriveService {
 
     const vehicle = await prisma.vehicle.findUnique({ where: { id: vehicleId }, select: { status: true } });
     if (!vehicle) return '車両が見つかりません';
-    if (vehicle.status === VehicleStatus.OFFLINE) return '通信断の車両は操縦できません';
+    if (vehicle.status === VehicleStatus.OFFLINE) return 'オフラインの車両は操縦できません';
     // 自己位置を見失った・障害物で進めないなど自動で戻る異常のときは、手で動かして立て直せるようにする（emergencyState.ts）
     if (vehicle.status === VehicleStatus.ERROR && !(await emergencyState.isRecoverable(vehicleId))) {
-      return '異常停止中の車両は操縦できません。先に緊急状態を解除してください';
+      return '異常中の車両は操縦できません。先に緊急状態を解除してください';
     }
     const active = await prisma.task.count({
       where: { assignedVehicleId: vehicleId, status: { in: [TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS] } },
@@ -157,7 +157,7 @@ class ManualDriveService {
     this.send(vehicleId, lin, ang);
 
     if (!mqttService.isConnected()) {
-      return { ok: false, error: '車両との通信網につながっていないため、操縦の命令が車両に届いていません' };
+      return { ok: false, error: 'MQTTブローカーに接続されていないため、操縦の命令が車両に届いていません' };
     }
     return { ok: true };
   }

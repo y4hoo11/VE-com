@@ -62,8 +62,8 @@ export interface PlanResult {
  * 走行中・移動中・充電がたまっていない・別の地図にいる・telemetry が途切れている
  */
 export function vehicleBlocker(v: PlanVehicle, ctx: BlockerContext, auto?: PlanContext): string | null {
-  if (v.status === VehicleStatus.OFFLINE) return '通信断';
-  if (v.status === VehicleStatus.ERROR) return '異常停止中';
+  if (v.status === VehicleStatus.OFFLINE) return 'オフライン';
+  if (v.status === VehicleStatus.ERROR) return '異常中';
   if (ctx.emergencyVehicleIds.has(v.id)) return '緊急停止中';
   if (ctx.busyVehicleIds.has(v.id)) return '別のタスクを実行中';
   if (ctx.manualVehicleIds.has(v.id)) return '手動操縦中';
@@ -73,7 +73,7 @@ export function vehicleBlocker(v: PlanVehicle, ctx: BlockerContext, auto?: PlanC
   const age = v.lastHeartbeat ? auto.now.getTime() - v.lastHeartbeat.getTime() : Infinity;
   if (age > auto.heartbeatMaxAgeMs) return '通信が途切れている';
   if (v.status === VehicleStatus.RUNNING || auto.movingVehicleIds.has(v.id)) return '移動中';
-  if (v.status === VehicleStatus.CHARGING && v.batteryLevel < auto.battWarn) return `充電場所で待機していて、電池が ${auto.battWarn}% 未満`;
+  if (v.status === VehicleStatus.CHARGING && v.batteryLevel < auto.battWarn) return `充電中（${auto.battWarn}% 未満）`;
   // 地図を知らせてこない車両（ラズパイだけで動かしているときなど）は、今の地図にいるものとみなす
   if (v.currentMapId && v.currentMapId !== auto.activeMapId) return `別の地図（${v.currentMapId}）にいる`;
   return null;

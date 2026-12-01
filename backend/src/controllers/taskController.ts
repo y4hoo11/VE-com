@@ -185,7 +185,7 @@ export const deleteTask = async (req: Request, res: Response) => {
           taskId: task.id,
           status: TaskStatus.CANCELLED,
           note: running
-            ? `タスク「${task.title}」を中止しました（操作: ${actorName}）`
+            ? `タスク「${task.title}」を中止しました（CANCEL_TASK, 操作: ${actorName}）`
             : `タスク「${task.title}」がキャンセルされました（操作: ${actorName}）`,
         },
       });
@@ -223,13 +223,13 @@ export const deleteTask = async (req: Request, res: Response) => {
       await socketService.recordLog(
         outcome.vehicleId,
         LogLevel.WARN,
-        `タスク [${outcome.task.title}] を中止しました（操作: ${actorName}）`,
+        `タスク [${outcome.task.title}] を中止しました（CANCEL_TASK, 操作: ${actorName}）`,
       );
       if (outcome.releasedVehicle) {
         socketService.broadcastVehicleUpdate({ id: outcome.vehicleId, status: VehicleStatus.IDLE });
       }
       if (!mqttService.isConnected()) {
-        warning = '車両との通信網につながっていないため、中止の命令がまだ車両に届いていません';
+        warning = 'MQTTブローカーに接続されていないため、中止の命令がまだ車両に届いていません';
       }
     }
 
@@ -428,7 +428,7 @@ export const updateTask = async (req: Request, res: Response) => {
           data: {
             taskId: task.id,
             status: nextStatus!,
-            note: `状態を手で変更しました (実行ユーザーID: ${actor})`,
+            note: `ステータスを ${task.status} → ${nextStatus} に変更しました (実行ユーザーID: ${actor})`,
           },
         });
 
@@ -471,7 +471,7 @@ export const updateTask = async (req: Request, res: Response) => {
     if (outcome.kind === 'bad_transition') {
       return res
         .status(409)
-        .json({ error: 'この状態には変更できません', code: 'BAD_TRANSITION', from: outcome.from, to: outcome.to });
+        .json({ error: `ステータスを ${outcome.from} から ${outcome.to} には変更できません`, code: 'BAD_TRANSITION', from: outcome.from, to: outcome.to });
     }
 
     socketService.broadcastTasksChanged();

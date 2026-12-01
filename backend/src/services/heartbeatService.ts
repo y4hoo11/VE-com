@@ -55,7 +55,7 @@ class HeartbeatService {
         await socketService.recordLog(
           id,
           LogLevel.WARN,
-          `通信が${OFFLINE_AFTER_MS / 1000}秒以上届かないため、通信断にしました`
+          `通信が${OFFLINE_AFTER_MS / 1000}秒以上届かないため、オフラインにしました`
         );
       }
     } finally {

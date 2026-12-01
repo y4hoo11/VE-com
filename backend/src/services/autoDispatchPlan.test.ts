@@ -114,14 +114,14 @@ test('距離が同じなら電池の多い車両', () => {
 test('自動割り当てでは使わない車両', () => {
   const c = ctx({ busyVehicleIds: new Set(['busy']), manualVehicleIds: new Set(['manual']), movingVehicleIds: new Set(['goto']), emergencyVehicleIds: new Set(['estop']) });
   const cases: [PlanVehicle, RegExp][] = [
-    [veh('off', 0, 0, { status: VehicleStatus.OFFLINE }), /通信断/],
+    [veh('off', 0, 0, { status: VehicleStatus.OFFLINE }), /オフライン/],
     [veh('err', 0, 0, { status: VehicleStatus.ERROR }), /異常/],
     [veh('busy', 0, 0), /別のタスク/],
     [veh('manual', 0, 0), /手動操縦/],
     [veh('goto', 0, 0), /移動中/],
     [veh('run', 0, 0, { status: VehicleStatus.RUNNING }), /移動中/],
     [veh('empty', 0, 0, { batteryLevel: 19 }), /電池残量が 20%/],
-    [veh('charging', 0, 0, { status: VehicleStatus.CHARGING, batteryLevel: 25 }), /充電場所で待機/],
+    [veh('charging', 0, 0, { status: VehicleStatus.CHARGING, batteryLevel: 25 }), /充電中/],
     [veh('other-map', 0, 0, { currentMapId: 'warehouse_a' }), /別の地図/],
     [veh('estop', 0, 0), /緊急停止中/], // Web から止めた直後（DB はまだ IDLE）
     [veh('silent', 0, 0, { lastHeartbeat: new Date(NOW.getTime() - 4000) }), /通信が途切れている/],
