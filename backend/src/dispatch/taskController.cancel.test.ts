@@ -151,7 +151,7 @@ test('DISPATCH-035 存在しないタスクを取り消そうとすると、断�
 });
 
 test('DISPATCH-036 閲覧者は取り消せない', async () => {
-  // routes/index.ts の DELETE /tasks/:id は canOperate = requireRole(ADMIN, OPERATOR) を通す
+  // main/routes.ts の DELETE /tasks/:id は canOperate = requireRole(ADMIN, OPERATOR) を通す
   const canOperate = requireRole(Role.ADMIN, Role.OPERATOR);
   const res = { statusCode: 200, body: undefined as unknown, status(c: number) { this.statusCode = c; return this; }, json(b: unknown) { this.body = b; return this; } };
   const next = vi.fn();
