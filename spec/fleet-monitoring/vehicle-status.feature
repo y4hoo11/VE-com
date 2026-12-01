@@ -1,4 +1,4 @@
-# 段階2：今のコード（mqttService.ts・heartbeatService.ts・socketService.ts・agvController.ts）から AI が書き出した。人間はまだ仕分けていない
+# 今のコード（mqttService.ts・heartbeatService.ts・socketService.ts・agvController.ts）から AI が書き出した。人間はまだ仕分けていない
 # タスクの割り当て・取り消しで車両の状態が変わるところは、spec/dispatch/ のシナリオにある
 @FLEET
 Feature: 車両の状態を、車両からの知らせとオペレーターの操作で更新する
