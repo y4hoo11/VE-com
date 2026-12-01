@@ -9,6 +9,22 @@ DB の列や MQTT の項目との対応は、ここではなく `docs/data-dicti
 | 言葉 | 意味（条件まで書く） | コードの英語名 | 関係するコンテキスト |
 |---|---|---|---|
 
+## 段階2の案（車両の状態。AI が今のコードから書き出した。人間がまだ確かめていない）
+
+シナリオでは、車両の状態をこの言葉で書く（DB の値は書かない）。移り方は spec/fleet-monitoring/states/vehicle.md。
+
+| 言葉 | 意味（条件まで書く） | コードの英語名 | 関係するコンテキスト |
+|---|---|---|---|
+| 待機中 | 車両の状態が `IDLE` であること | `VehicleStatus.IDLE` | fleet-monitoring |
+| 走行中 | 車両の状態が `RUNNING` であること。タスクを割り当てたとき、または車両が知らせてきたときになる | `VehicleStatus.RUNNING` | fleet-monitoring |
+| 充電中 | 車両の状態が `CHARGING` であること（車両が知らせてくる） | `VehicleStatus.CHARGING` | fleet-monitoring |
+| 異常中 | 車両の状態が `ERROR` であること。車両から緊急停止か ERROR が届いたときになる | `VehicleStatus.ERROR` | fleet-monitoring・safety |
+| オフライン | 車両の状態が `OFFLINE` であること。telemetry が 5000 ミリ秒届かない、PC1 との接続が切れた、または登録したばかりでまだ通信していない | `VehicleStatus.OFFLINE` | fleet-monitoring |
+| 未登録 | DB に車両の行が無いこと | ― | fleet-monitoring |
+| 解除待ちの緊急停止 | 解除の操作をするまで続く緊急停止（ラッチ）を、backend が覚えていること。Web から緊急停止を押した直後（車両から異常が返る前）も含む | `emergencyState.hasLatched` | safety・dispatch |
+| 手動操縦中 | だれかがその車両の手動操縦を始めてから、やめるまで | `manualDriveService.isDriving` | remote-operation・dispatch |
+| 地点へ移動などの途中 | タスクではない移動（地点へ移動・ホームへ戻る）のやりかけがあると、PC1 が知らせていること | `mqttService.hasPendingMove` | fleet-monitoring・dispatch |
+
 ## 段階2の案（運行管理。AI が今のコードから書き出した。人間がまだ確かめていない）
 
 | 言葉 | 意味（条件まで書く） | コードの英語名 | 関係するコンテキスト |
@@ -20,8 +36,8 @@ DB の列や MQTT の項目との対応は、ここではなく `docs/data-dicti
 | 中止 | 車両に渡したタスクを CANCELLED にし、車両に CANCEL_TASK を送ること | `deleteTask`（`CANCEL_TASK`） | dispatch |
 | 担当車両 | タスクが割り当てられている車両 | `assignedVehicleId` | dispatch |
 | 自動割り当ての対象 | 自動割り当てが拾ってよいタスク。作るときの初期値は「対象」 | `autoAssign` | dispatch |
-| 空いている車両 | 自動割り当てで選んでよい車両。次のどれにも当てはまらないこと：オフライン、異常中、解除が必要な緊急停止を覚えている、車両に渡したタスクを持っている、手動操縦中、電池が「割り当てない電池残量」未満、最後の telemetry から 3000 ミリ秒より長い、走行中、地点へ移動などの途中、充電中で電池が「バッテリー警告」未満、別の地図にいる（地図が不明なら今の地図にいるとみなす） | `vehicleBlocker`（`auto` あり） | dispatch |
-| 割り当てられない車両（手動） | 手動の割り当てで断る車両。オフライン、異常中、解除が必要な緊急停止を覚えている、車両に渡したタスクを持っている、手動操縦中、電池が「割り当てない電池残量」未満 | `vehicleBlocker`（`auto` なし） | dispatch |
+| 空いている車両 | 自動割り当てで選んでよい車両。次のどれにも当てはまらないこと：オフライン、異常中、解除待ちの緊急停止がある、車両に渡したタスクを持っている、手動操縦中、電池が「割り当てない電池残量」未満、最後の telemetry から 3000 ミリ秒より長い、走行中、地点へ移動などの途中、充電中で電池が「バッテリー警告」未満、別の地図にいる（地図が不明なら今の地図にいるとみなす） | `vehicleBlocker`（`auto` あり） | dispatch |
+| 割り当てられない車両（手動） | 手動の割り当てで断る車両。オフライン、異常中、解除待ちの緊急停止がある、車両に渡したタスクを持っている、手動操縦中、電池が「割り当てない電池残量」未満 | `vehicleBlocker`（`auto` なし） | dispatch |
 | 待ちの理由 | 自動割り当てが割り当てなかったタスクに付ける、画面に出す理由 | `autoDispatchNote` | dispatch |
 | 見回り | 自動割り当てが一定の間隔（3秒）で、割り当て待ちのタスクを調べ直すこと | `INTERVAL_MS` | dispatch |
 | 割り当てない電池残量 | これ未満の電池残量の車両には割り当てない（設定。初期値 20%） | `battMin` | dispatch・settings |

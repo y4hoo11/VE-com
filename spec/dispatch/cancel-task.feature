@@ -25,7 +25,7 @@ Feature: タスクを取り消す・中止する
       When オペレーターがタスクXを取り消す
       Then タスクXの状態は CANCELLED になり、終了日時に今の時刻が入る
       And 車両Aに CANCEL_TASK の命令（タスクXの ID）が送られる
-      And 車両Aの状態は IDLE になる
+      And 車両Aの状態は待機中になる
       And 車両Aのログに WARN「タスク [タスクX] を中止しました（CANCEL_TASK, 操作: オペレーターの名前）」が残る
       And 見回りを待たずに自動割り当てが走る
       And 応答は「タスクを中止しました」
@@ -46,8 +46,8 @@ Feature: タスクを取り消す・中止する
 
       Examples:
         | 車両の状態 |
-        | ERROR |
-        | OFFLINE |
+        | 異常中 |
+        | オフライン |
 
     @DISPATCH-034 @未確認
     Scenario: MQTT ブローカーにつながっていなくても、取り消しは記録し、警告を返す

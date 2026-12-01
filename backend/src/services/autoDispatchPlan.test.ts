@@ -54,6 +54,15 @@ test('出発地に一番近い空き車両に割り当てる', () => {
   assert.equal(r.assignments[0].distance, 1);
 });
 
+test('DISPATCH-003 距離も電池も同じなら、車両の一覧で先に来た方に割り当てる', () => {
+  const batteryPct = 80;
+  const distanceM = 5;
+  const vehicles = [veh('first', 0, distanceM, { batteryLevel: batteryPct }), veh('second', 0, -distanceM, { batteryLevel: batteryPct })];
+  // 一覧の順番を入れ替えると、選ばれる車両も入れ替わる（一覧の順番だけで決まる）
+  assert.equal(planAssignments([task()], vehicles, ctx()).assignments[0].vehicleId, 'first');
+  assert.equal(planAssignments([task()], [...vehicles].reverse(), ctx()).assignments[0].vehicleId, 'second');
+});
+
 test('優先度の高いタスクから、近い車両を取っていく。1台に1タスクまで', () => {
   const low = task({ priority: 1 });
   const high = task({ priority: 5 });
