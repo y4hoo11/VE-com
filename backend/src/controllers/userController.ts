@@ -162,7 +162,7 @@ export const deleteUser = async (req: Request, res: Response) => {
   }
 };
 
-/** GET /api/me　ログイン中のユーザー（メールアドレス・登録日も含む） */
+/** GET /api/me ログイン中のユーザー（メールアドレス・登録日も含む） */
 export const getMe = async (req: Request, res: Response) => {
   try {
     const user = await prisma.user.findUnique({ where: { id: req.user!.id }, select: PUBLIC_FIELDS });
@@ -174,7 +174,7 @@ export const getMe = async (req: Request, res: Response) => {
   }
 };
 
-/** PUT /api/me/password　ボディ: { currentPassword, newPassword }（本人が自分のパスワードを変える） */
+/** PUT /api/me/password ボディ: { currentPassword, newPassword }（本人が自分のパスワードを変える） */
 export const changeMyPassword = async (req: Request, res: Response) => {
   const { currentPassword, newPassword } = req.body ?? {};
   if (typeof currentPassword !== 'string' || !currentPassword) {
