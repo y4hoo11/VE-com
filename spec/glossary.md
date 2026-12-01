@@ -25,7 +25,7 @@ DB の列や MQTT の項目との対応は、ここではなく `docs/data-dicti
 | 車両との接続が切れた知らせ | 車両が通信網から外れたときに、車両に代わって通信網が届ける知らせ。届くと、定期報告が5秒届かないのを待たずに通信断にする | `agv/{id}/online` の `online: false`（PC1 の遺言） | fleet-monitoring |
 | 車両との通信網 | サーバーと車両の間で、定期報告・知らせ・命令を中継するもの。サーバーがこれにつながっていないと、どの車両にも命令を送れない | MQTT ブローカー | fleet-monitoring・dispatch |
 | 車両への命令 | サーバーが車両に送る指示。割り当ての命令・中止の命令・緊急停止の命令・緊急状態の解除の命令・一時停止の命令がある | `TASK_ASSIGN`・`CANCEL_TASK`・`EMERGENCY_STOP`・`CLEAR_EMERGENCY`・`PAUSE` | fleet-monitoring・dispatch・safety |
-| 車両の記録 | 車両ごとに残す出来事の記録。画面で見られる。重さとして、ふつう・注意・異常のどれかを付ける | `VehicleLog`（`LogLevel` の `INFO`・`WARN`・`ERROR`） | fleet-monitoring |
+| 車両の記録 | 車両ごとに残す出来事の記録。画面で見られる。重さとして、お知らせ・警告・異常のどれかを付ける | `VehicleLog`（`LogLevel` の `INFO`・`WARN`・`ERROR`） | fleet-monitoring |
 | 開発者向けの記録 | サーバーが動作の様子を残す記録。画面には出ない | サーバーのログ | ― |
 | 断られる | 操作が受け付けられず、何も変わらないこと。理由の文言が返る | HTTP の 403（権限がない）・409（今の状態ではできない） | ― |
 | 解除待ちの緊急停止 | 解除の操作をするまで続く緊急停止（ラッチ）を、サーバーが覚えていること。Web から緊急停止を押した直後（車両から異常が返る前）も含む | `emergencyState.hasLatched` | safety・dispatch |

@@ -55,7 +55,7 @@ export function TChip({ s }: { s: TStatus }) {
 }
 
 const LEVEL_JA: Record<Level, string> = {
-  INFO: '正常',
+  INFO: 'お知らせ',
   WARN: '警告',
   ERROR: '異常',
 };
