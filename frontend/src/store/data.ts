@@ -182,7 +182,7 @@ export const ERR: Record<string, string> = {
   ESTOP_BUTTON: '車体の非常停止ボタン',
   US_STOP: '超音波で至近距離',
   BLOCKED: '障害物で停止',
-  COMM_LOST: '走行の指令が途切れた',
+  COMM_LOST: '自律走行PCからの走行の指令が途切れた',
   ESP32_LOST: 'ESP32と通信できない',
   LIDAR_FAIL: 'LiDAR故障・未接続',
   LOCALIZATION_LOST: '自己位置が不明',
