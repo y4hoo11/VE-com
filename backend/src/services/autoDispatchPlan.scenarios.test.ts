@@ -145,26 +145,28 @@ test('DISPATCH-022 割り当て済み・実行中のタスクを持つ車両に�
 });
 
 // ---------------------------------------------------------------
-// 変異テストで見つかった、シナリオ・用語集の境目の値（docs/architecture.md の 17章）
+// 変異テストで見つかった境目。人間に確かめてシナリオにした（DISPATCH-060〜062。docs/architecture.md の 17章）
 // ---------------------------------------------------------------
 
-test('DISPATCH-001 出発地からの距離は縦も横も見る。遠い車両は、電池が多くても選ばない', () => {
-  // 出発地 Station-1 (5, 5)。車両A は 3m（電池40%）、車両B は 6m（電池90%）
-  const r = planAssignments([task({ startLocation: 'Station-1', targetLocation: 'Dock-B' })], [veh('A', 5, 8, { batteryLevel: 40 }), veh('B', 5, -1, { batteryLevel: 90 })], ctx());
+test('DISPATCH-062 遠い車両は、電池が多くても選ばない', () => {
+  const nearBattery = 40;
+  const farBattery = 90;
+  const nearDistanceM = 3;
+  const r = planAssignments([task({ startLocation: 'Station-1', targetLocation: 'Dock-B' })], [veh('A', 5, 8, { batteryLevel: nearBattery }), veh('B', 5, -1, { batteryLevel: farBattery })], ctx());
   assert.deepEqual(r.assignments.map((a) => a.vehicleId), ['A']);
-  assert.equal(r.assignments[0].distance, 3);
+  assert.equal(r.assignments[0].distance, nearDistanceM);
 });
 
-test('DISPATCH-009 予定日時ちょうどになったら割り当てる', () => {
+test('DISPATCH-060 予定日時ちょうどになったら、割り当てる', () => {
   const t = task({ scheduledAt: new Date(NOW.getTime()) });
   const r = planAssignments([t], [veh('A', 0, 0)], ctx());
   assert.deepEqual(r.assignments.map((a) => a.vehicleId), ['A']);
   assert.equal(r.waiting.get(t.id), undefined);
 });
 
-test('DISPATCH-017 バッテリー警告未満でも、充電場所で待機していなければ割り当てる（用語集「空いている車両」）', () => {
-  // 電池25%：割り当てない電池残量 20% 以上、バッテリー警告 30% 未満
-  const r = planAssignments([task()], [veh('A', 0, 0, { status: VehicleStatus.IDLE, batteryLevel: 25 })], ctx());
+test('DISPATCH-061 充電場所にいなければ、電池がバッテリー警告未満でも、割り当てない電池残量以上なら割り当てる', () => {
+  const batteryPct = 25; // 割り当てない電池残量 20% 以上、バッテリー警告 30% 未満
+  const r = planAssignments([task()], [veh('A', 0, 0, { status: VehicleStatus.IDLE, batteryLevel: batteryPct })], ctx({ battMin: 20, battWarn: 30 }));
   assert.deepEqual(r.assignments.map((a) => a.vehicleId), ['A']);
 });
 

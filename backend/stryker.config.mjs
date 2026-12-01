@@ -1,7 +1,8 @@
 // 変異テスト（StrykerJS。docs/architecture.md の 14・15・17章）。Linux（CI か Docker）で回す: npm run test:mutation -w backend
 // 対象は、シナリオが @done になった部分から少しずつ広げる。
 //   - autoDispatchPlan.ts … 割り当ての決め方（domain にあたる。厳しく見る）
-//   - dispatchService.ts・taskProgressService.ts・taskController.ts の取り消し … application にあたる（知らせるだけ）
+//   - dispatchService.ts・taskProgressService.ts・taskController.ts … application にあたる（知らせるだけ）
+//     taskController.ts はファイルごと。行番号で絞ると、ファイルを直したときに範囲が黙ってずれるため（テストの無い処理は「テストが通らない」に出る）
 // 本物の DB を使うテスト（*.db.test.ts）は使わない（vitest.config.ts の設定のまま）
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {
@@ -12,7 +13,7 @@ export default {
     'src/services/autoDispatchPlan.ts',
     'src/services/dispatchService.ts',
     'src/services/taskProgressService.ts',
-    'src/controllers/taskController.ts:146-250',
+    'src/controllers/taskController.ts',
   ],
   coverageAnalysis: 'perTest',
   incremental: true,

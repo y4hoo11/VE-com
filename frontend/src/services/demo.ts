@@ -1015,10 +1015,11 @@ function route(method: string, path: string, params: Record<string, unknown>, bo
       const t = tasks.find((x) => x.id === id);
       if (!t) return fail(404, 'タスクが見つかりません');
       if (!['FAILED', 'CANCELLED'].includes(t.status)) return fail(409, '失敗・取り消し済みのタスクだけ再発行できます');
-      const n = makeTask(t.title, t.startLocation ?? '', t.targetLocation ?? '', t.priority);
+      const n = makeTask(t.title, t.startLocation, t.targetLocation, t.priority);
       n.scheduledAt = t.scheduledAt;
       n.autoAssign = t.autoAssign;
       n.createdByUser = { username: 'demo' };
+      n.histories = [{ status: 'PENDING', note: `タスク「${t.title}」から再発行しました（操作: demo）`, timestamp: iso() }];
       tasks.unshift(n);
       fire('tasks:changed');
       return ok(n, 201);

@@ -36,7 +36,26 @@ jobs:
       - name: 変異テスト
         working-directory: backend
         run: |
-          if [ "$(date -u +%d)" = "01" ]; then npm run test:mutation -- --force; else npm run test:mutation; fi
+          # cron は UTC の 18:00（日本時間の翌日 3:00）なので、日付は日本時間で見る
+          if [ "$(TZ=Asia/Tokyo date +%d)" = "01" ]; then npm run test:mutation -- --force; else npm run test:mutation; fi
+      - name: 結果の要約を出す（Actions の画面の Summary に出る）
+        if: always()
+        working-directory: backend
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "reports/mutation/mutation.json";
+            if (!fs.existsSync(p)) { console.log("結果がありません"); process.exit(0); }
+            const r = JSON.parse(fs.readFileSync(p, "utf8"));
+            const rows = Object.entries(r.files).map(([f, v]) => {
+              const c = (s) => v.mutants.filter((m) => m.status === s).length;
+              const killed = c("Killed") + c("Timeout");
+              const total = killed + c("Survived") + c("NoCoverage");
+              return `| ${f} | ${total ? ((killed / total) * 100).toFixed(1) : "-"}% | ${c("Survived")} | ${c("NoCoverage")} |`;
+            });
+            console.log(["## 変異テスト", "", "| ファイル | 点数 | 生き残り | テストが通らない |", "|---|---|---|---|", ...rows].join("
+"));
+          ' >> "$GITHUB_STEP_SUMMARY"
       - name: 結果を残す（次の回で使う）
         if: always()
         uses: actions/cache/save@v4.2.3

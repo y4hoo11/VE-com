@@ -145,7 +145,7 @@ test('DISPATCH-023 割り当てる直前に車両の状態が変わっていた�
   await vi.waitFor(() => expect(assignTask).toHaveBeenCalledTimes(2)); // 次の見回りを待たずに決め直す
 });
 
-test('DISPATCH-024 自動割り当てが書き込む前にタスクが取り消されたら、割り当てず、次の回で決め直す', async () => {
+test('DISPATCH-024 自動割り当てが書き込む前にタスクが取り消されたら、割り当てず、見回りを待たずにすぐ決め直す', async () => {
   const { svc, assignTask, AssignConflictError, recordLog } = await load();
   const t = task();
   s.tasks = [t];

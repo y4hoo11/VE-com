@@ -144,7 +144,7 @@ test('DISPATCH-034 運行管理システムが車両との通信網につなが�
   expect(res.body.warning).toBe('車両との通信網につながっていないため、中止の命令がまだ車両に届いていません');
 });
 
-test('DISPATCH-035 存在しないタスクを取り消そうとすると、404 を返す', async () => {
+test('DISPATCH-035 存在しないタスクを取り消そうとすると、断る', async () => {
   const res = await cancel('nothing');
   expect(res.statusCode).toBe(404);
   expect(res.body).toEqual({ error: 'タスクが見つかりません' });
