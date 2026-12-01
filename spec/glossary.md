@@ -15,12 +15,12 @@ DB の列や MQTT の項目との対応は、ここではなく `docs/data-dicti
 
 | 言葉 | 意味（条件まで書く） | コードの英語名 | 関係するコンテキスト |
 |---|---|---|---|
-| 待機中 | 車両の状態が `IDLE` であること | `VehicleStatus.IDLE` | fleet-monitoring |
-| 走行中 | 車両の状態が `RUNNING` であること。タスクを割り当てたとき、または車両が知らせてきたときになる | `VehicleStatus.RUNNING` | fleet-monitoring |
-| 充電中 | 車両の状態が `CHARGING` であること（車両が知らせてくる） | `VehicleStatus.CHARGING` | fleet-monitoring |
-| 異常中 | 車両の状態が `ERROR` であること。車両から緊急停止か ERROR が届いたときになる | `VehicleStatus.ERROR` | fleet-monitoring・safety |
-| オフライン | 車両の状態が `OFFLINE` であること。telemetry が 5000 ミリ秒届かない、PC1 との接続が切れた、または登録したばかりでまだ通信していない | `VehicleStatus.OFFLINE` | fleet-monitoring |
-| 未登録 | DB に車両の行が無いこと | ― | fleet-monitoring |
+| 待機中 | 車両がつながっていて、異常がなく、何の仕事もしていない状態。車両は、実行中の仕事（タスク、または地点へ移動などの命令）がなく、充電の地点にもいないときに `IDLE` を送る。backend も、タスクの取り消し・手で終えたとき・緊急状態の解除・オフラインからの復帰のときに待機中にする。割り当ても命令も受け付ける（自動割り当てで選ぶかは、電池などの条件も見る。「空いている車両」） | `VehicleStatus.IDLE` | fleet-monitoring |
+| 走行中 | 車両が仕事（タスク、または地点へ移動などの命令）を持っている状態。**実際に動いているとは限らない**（荷積み中・一時停止中も含む）。車両は、実行中の仕事があるときに `RUNNING` を送る。backend は、タスクを割り当てた時点で（車両が受け取る前に）走行中にする。自動割り当てでは選ばない。手動の割り当ては受け付ける（DISPATCH-053）。<br># 問い: タスクを終えても、次の telemetry が届くまでは走行中のまま。「仕事を持っている」と「動いている」を、言葉として分けるか | `VehicleStatus.RUNNING` | fleet-monitoring |
+| 充電中 | 車両が、地図で充電の印を付けた地点から 0.4 m 以内にいて、ほかに仕事がない状態。**実際に充電しているか（電気が流れているか）は見ていない**。車両がそう判断して `CHARGING` を送る。電池が「バッテリー警告」以上なら自動割り当てで選び、未満なら選ばない。手動の割り当ては受け付ける。<br># 問い: 位置ではなく、実際に充電しているかで決めるべきか | `VehicleStatus.CHARGING` | fleet-monitoring |
+| 異常中 | 車両が、人が確かめるまで動かしてはいけない状態。車両は、緊急停止がかかっている（Web から・車体のボタン・ラズパイの安全回路）、自己位置を見失った、障害物で進めない、のどれかのときに `ERROR` を送る。緊急停止の知らせ（`agv/{id}/emergency`）が届いたときも異常中にする。割り当ても命令も受け付けない（自己位置を見失った・障害物で進めないときの「現在地の設定」だけは送れる）。通信が途切れてもオフラインにしない。抜けるのは、オペレーターが解除したときか、車両が `ERROR` 以外を送ってきたとき（FLEET-003） | `VehicleStatus.ERROR` | fleet-monitoring・safety |
+| オフライン | backend が、車両の今の様子を知らない状態。telemetry が 5000 ミリ秒届かない、PC1 との接続が切れた、車両が `OFFLINE` を送ってきた、または登録したばかりでまだ一度も届いていない、のどれか。割り当ても命令も受け付けない。telemetry が届けば戻る（FLEET-002・005）。<br># 問い: 通信が切れたとき、車両は止まるのか、仕事を続けるのか（vehicle-control・safety で決める） | `VehicleStatus.OFFLINE` | fleet-monitoring |
+| 未登録 | backend がその車両を知らない状態（DB に行が無い）。管理者が登録すると、まだ一度も通信していないのでオフラインになる（FLEET-040）。管理者が登録しなくても、telemetry が届けば自動で登録される（FLEET-001・007）。緊急停止の知らせが届いても記録しない（FLEET-011） | ― | fleet-monitoring |
 | telemetry | 車両が一定の間隔（PC1 は 1 秒に 2 回、ラズパイは 1 回）で送ってくる、状態・電池・位置などの知らせ。backend は最後に届いた時刻を覚え、オフラインの判定（5000 ミリ秒）と自動割り当て（3000 ミリ秒）に使う | `agv/{id}/telemetry`・`lastHeartbeat`（最後に届いた時刻） | fleet-monitoring・dispatch |
 | 解除待ちの緊急停止 | 解除の操作をするまで続く緊急停止（ラッチ）を、backend が覚えていること。Web から緊急停止を押した直後（車両から異常が返る前）も含む | `emergencyState.hasLatched` | safety・dispatch |
 | 手動操縦中 | だれかがその車両の手動操縦を始めてから、やめるまで | `manualDriveService.isDriving` | remote-operation・dispatch |
