@@ -6,6 +6,7 @@ import type { VehicleClearancePayload, VehicleTelemetryExtra } from '../types';
 import { taskProgressService } from './taskProgressService';
 import { emergencyState } from './emergencyState';
 import { requestDispatch } from './dispatchTrigger';
+import { VEHICLE_STATUS_JA } from './statusLabels';
 
 // 受信するトピック（docs/agv_protocol.md 2-2〜2-7, 2-9）
 const TOPICS = ['agv/+/telemetry', 'agv/+/emergency', 'agv/+/task', 'agv/+/path', 'agv/+/online', 'agv/+/clearance', 'agv/+/map'];
@@ -172,7 +173,7 @@ class MqttService {
           });
 
           if (backOnline) {
-            await socketService.recordLog(agvId, LogLevel.INFO, '通信が戻ったため、通信断を解きました');
+            await socketService.recordLog(agvId, LogLevel.INFO, `通信が戻ったため、${VEHICLE_STATUS_JA[updatedVehicle.status]}にしました`);
           }
           // 待機・充電中になった（空いた）車両があれば、割り当て待ちのタスクを渡す
           if (prev?.status !== updatedVehicle.status) requestDispatch('車両の状態の変化');

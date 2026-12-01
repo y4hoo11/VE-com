@@ -178,7 +178,7 @@ class AutoDispatchService {
           this.again = true;
         } else {
           console.error(`[自動割り当て] ${a.taskId} → ${a.vehicleId} に失敗しました:`, e);
-          plan.waiting.set(a.taskId, '割り当てに失敗しました（サーバーのログを確認してください）');
+          plan.waiting.set(a.taskId, '割り当てに失敗しました（開発者向けの記録を確認してください）');
           await socketService.recordLog(a.vehicleId, LogLevel.ERROR, `タスク [${t.title}] の自動割り当てに失敗しました`).catch(() => {});
         }
       }
