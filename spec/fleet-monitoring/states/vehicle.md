@@ -33,8 +33,8 @@
 | 待機中 | →届いた状態 [FLEET-002] | →異常停止中 [FLEET-004] | 無視 [FLEET-006] | →異常停止中 [FLEET-010] | →通信断 [FLEET-020] | →通信断 [FLEET-022] | →作業中 [DISPATCH-001] | →待機中 [DISPATCH-031] | →待機中 [DISPATCH-103] | 拒否 [FLEET-031] | 無視 [FLEET-032] | 拒否 [FLEET-041] |
 | 作業中 | →届いた状態 [FLEET-002] | →異常停止中 [FLEET-004] | 無視 [FLEET-006] | →異常停止中 [FLEET-010] | →通信断 [FLEET-020] | →通信断 [FLEET-022] | →作業中 [DISPATCH-053] | →待機中 [DISPATCH-031] | →待機中 [DISPATCH-103] | 拒否 [FLEET-031] | 無視 [FLEET-032] | 拒否 [FLEET-041] |
 | 充電場所で待機 | →届いた状態 [FLEET-002] | →異常停止中 [FLEET-004] | 無視 [FLEET-006] | →異常停止中 [FLEET-010] | →通信断 [FLEET-020] | →通信断 [FLEET-022] | →作業中 [DISPATCH-017] | →待機中 [DISPATCH-031] | →待機中 [DISPATCH-103] | 拒否 [FLEET-031] | 無視 [FLEET-032] | 拒否 [FLEET-041] |
-| 異常停止中 | →届いた状態 [FLEET-003] | →異常停止中 [FLEET-004] | 無視 [FLEET-006] | →異常停止中 [FLEET-010] | 無視 [FLEET-021] | 無視 [FLEET-021] | 拒否 [DISPATCH-051] | 無視 [DISPATCH-033] | →待機中 [DISPATCH-104] | →待機中 [FLEET-030] | 無視 [FLEET-032] | 拒否 [FLEET-041] |
-| 通信断 | →届いた状態 [FLEET-008] | →異常停止中 [FLEET-008] | →待機中 [FLEET-005] | →異常停止中 [FLEET-010] | 無視 | 無視 | 拒否 [DISPATCH-051] | 無視 [DISPATCH-033] | →待機中 [DISPATCH-104] | 拒否 [FLEET-031] | 無視 [FLEET-032] | 拒否 [FLEET-041] |
+| 異常停止中 | →届いた状態 [FLEET-003] | →異常停止中 [FLEET-004] | 無視 [FLEET-006] | →異常停止中 [FLEET-010] | 無視 [FLEET-021] | 無視 [FLEET-021] | 拒否 [DISPATCH-051] | 無視 [DISPATCH-033] | 無視 [DISPATCH-104] | →待機中 [FLEET-030] | 無視 [FLEET-032] | 拒否 [FLEET-041] |
+| 通信断 | →届いた状態 [FLEET-008] | →異常停止中 [FLEET-008] | →待機中 [FLEET-005] | →異常停止中 [FLEET-010] | 無視 | 無視 | 拒否 [DISPATCH-051] | 無視 [DISPATCH-033] | 無視 [DISPATCH-104] | 拒否 [FLEET-031] | 無視 [FLEET-032] | 拒否 [FLEET-041] |
 
 ## 図
 
@@ -59,11 +59,11 @@ stateDiagram-v2
     RUNNING --> ERROR: 車両が緊急停止・異常停止中を知らせる
     CHARGING --> ERROR: 車両が緊急停止・異常停止中を知らせる
     OFFLINE --> ERROR: 車両が緊急停止・異常停止中を知らせる
-    ERROR --> IDLE: 緊急状態の解除・タスクを手で終える
+    ERROR --> IDLE: 緊急状態の解除
     ERROR --> RUNNING: 車両が異常停止中以外を知らせる（自動で戻る異常）
 
     IDLE --> OFFLINE: 定期報告が5秒届かない・車両との接続が切れる
     RUNNING --> OFFLINE: 定期報告が5秒届かない・車両との接続が切れる
     CHARGING --> OFFLINE: 定期報告が5秒届かない・車両との接続が切れる
-    OFFLINE --> IDLE: 車両が状態なしの知らせを送る・タスクを手で終える
+    OFFLINE --> IDLE: 車両が状態なしの知らせを送る
 ```
