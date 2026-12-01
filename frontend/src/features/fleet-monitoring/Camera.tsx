@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import type { Vehicle } from '../store/data';
-import { cx } from './uiUtils';
+import type { Vehicle } from '../../shared/store/data';
+import { cx } from '../../shared/ui/uiUtils';
 
 // カメラ映像（ラズパイが配信する MJPEG を、ブラウザで直接開く）。URL は 設定 → 車両 で登録する（DB の camera_url・camera2_url）
 // Pi カメラと USB カメラは、右上のボタンで切り替える

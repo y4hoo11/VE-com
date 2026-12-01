@@ -4,10 +4,10 @@
 //   /settings/approvals/direct-<項目> … 申請なしの変更（管理者・L1/L2 のみ）
 import { useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
-import { approvalsOf, fmtSetting, isOpenReq, needApprovals, RANKS, SETTING_ITEMS, settingItem, valueError, type ChangeRequest, type SettingItem } from '../store/data';
-import { applyRequest, demoApproveAs, directChange, nav, reviewRequest, useStore } from '../store/store';
-import { Btn, Card, FormRow, inputCls, PersonIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput } from '../components/ui';
-import { cx, fmtDT } from '../components/uiUtils';
+import { approvalsOf, fmtSetting, isOpenReq, needApprovals, RANKS, SETTING_ITEMS, settingItem, valueError, type ChangeRequest, type SettingItem } from '../../shared/store/data';
+import { applyRequest, demoApproveAs, directChange, nav, reviewRequest, useStore } from '../../shared/store/store';
+import { Btn, Card, FormRow, inputCls, PersonIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput } from '../../shared/ui/ui';
+import { cx, fmtDT } from '../../shared/ui/uiUtils';
 
 const LIST = '/settings/approvals';
 const openFor = (reqs: ChangeRequest[], key: string) => reqs.find((r) => r.key === key && isOpenReq(r));

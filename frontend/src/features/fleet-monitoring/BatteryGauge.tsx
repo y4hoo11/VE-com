@@ -1,4 +1,4 @@
-import { cx } from './uiUtils';
+import { cx } from '../../shared/ui/uiUtils';
 
 export const LOW_BATTERY = 20; // この％以下は警告（オレンジ）。カードの背景色と共通
 const CELLS = 5; // 電池のマスの数（1マス = 20%）

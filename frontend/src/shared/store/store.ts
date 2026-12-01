@@ -5,9 +5,9 @@
 // 設定の変更は、申請・承認・サイン付きの変更を通す（下の「設定変更の申請」）。
 import { useSyncExternalStore } from 'react';
 import { isAxiosError } from 'axios';
-import { api } from '../services/api';
-import { emitWithAck, socket } from '../services/socket';
-import { demoOn, resetDemo, setDemoEnabled, setDemoUser } from '../services/demo'; // 【仮】デモモード
+import { api } from '../api/api';
+import { emitWithAck, socket } from '../api/socket';
+import { demoOn, resetDemo, setDemoEnabled, setDemoUser } from '../api/demo'; // 【仮】デモモード
 import { DEFAULT_MAP_ID, hasMap, setActiveMap } from './map';
 import {
   approvalsOf,
@@ -774,7 +774,7 @@ export function restartDemo() {
 }
 
 // ---------------------------------------------------------------
-// ログイン・ログアウト（App.tsx から呼ぶ）
+// ログイン・ログアウト（app/App.tsx から呼ぶ）
 // ---------------------------------------------------------------
 let logoutFn: () => void = () => {};
 
@@ -904,7 +904,7 @@ export async function clearEmergency(id: string) {
 
 // ---------------------------------------------------------------
 // 運行操作 — Socket.IO の vehicle_command（サーバーが docs/agv_protocol.md 2-1 の形で車両に送る）。
-// 【仮】デモ中は、同じ命令をデモ（services/demo.ts）が受け取る
+// 【仮】デモ中は、同じ命令をデモ（shared/api/demo.ts）が受け取る
 // ---------------------------------------------------------------
 type CommandType = 'PAUSE' | 'RESUME' | 'CONFIRM' | 'GOTO' | 'RETURN_HOME' | 'SET_POSE';
 async function sendCommand(vehicleId: string, type: CommandType, extra: Record<string, unknown> = {}, okMsg?: string) {

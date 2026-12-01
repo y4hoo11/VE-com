@@ -1,7 +1,7 @@
 // モーダル。重ねて開かない（1つの枠の中で中身を切り替える）。
 // 背景は暗くなるが、ヘッダーの「全車停止」と異常のお知らせ帯はモーダルより前に出ている
 import { useState, type ReactNode } from 'react';
-import { WAYPOINTS, type Role } from '../store/data';
+import { WAYPOINTS, type Role } from '../shared/store/data';
 import {
   candidates,
   changePassword,
@@ -18,9 +18,9 @@ import {
   useStore,
   veh,
   type ModalState,
-} from '../store/store';
-import { Battery, Btn, Field, inputCls, Tag, VChip } from './ui';
-import { cx } from './uiUtils';
+} from '../shared/store/store';
+import { Battery, Btn, Field, inputCls, Tag, VChip } from '../shared/ui/ui';
+import { cx } from '../shared/ui/uiUtils';
 
 export function ModalHost() {
   const s = useStore();

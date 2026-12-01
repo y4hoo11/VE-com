@@ -1,9 +1,9 @@
 // タスク：状態ごとのタブ＋一覧。作成・割り当てはモーダル、詳細はドロワー
 import { useState } from 'react';
-import type { Task } from '../store/data';
-import { askCancel, openModal, openTask, useStore, veh } from '../store/store';
-import { Bar, Btn, Card, inputCls, PrioChip, TChip } from '../components/ui';
-import { cx, fmtDT, fmtPct } from '../components/uiUtils';
+import type { Task } from '../../shared/store/data';
+import { askCancel, openModal, openTask, useStore, veh } from '../../shared/store/store';
+import { Bar, Btn, Card, inputCls, PrioChip, TChip } from '../../shared/ui/ui';
+import { cx, fmtDT, fmtPct } from '../../shared/ui/uiUtils';
 
 const TABS: [string, string, (t: Task) => boolean][] = [
   ['all', 'すべて', () => true],

@@ -1,10 +1,10 @@
 // 地図（SVG）。車両・経路・地点を描き、地図の操作モード（移動先・現在地の指定）も受け持つ
 // ズーム：右下のボタン（＋ － ⤢）。拡大中は何もない所をドラッグして動かす
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
-import { COL, PAUSED_COL, WAYPOINTS, wpByName, type Pt } from '../store/data';
-import { MAP, MAP_IMAGE, type MapInfo } from '../store/map';
-import { askGoto, cancelMapMode, closePop, mapModeClick, nearestWp, setMapCursor, togglePop, useStore, veh } from '../store/store';
-import { cx } from './uiUtils';
+import { COL, PAUSED_COL, WAYPOINTS, wpByName, type Pt } from '../../shared/store/data';
+import { MAP, MAP_IMAGE, type MapInfo } from '../../shared/store/map';
+import { askGoto, cancelMapMode, closePop, mapModeClick, nearestWp, setMapCursor, togglePop, useStore, veh } from '../../shared/store/store';
+import { cx } from '../../shared/ui/uiUtils';
 
 // 車両の見た目（ログイン画面の AGV と同じ形。原点が中心で、前方が +x）
 // 前方のセンサーと中央の点だけ、車両の状態の色にする

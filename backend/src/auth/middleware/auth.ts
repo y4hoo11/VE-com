@@ -12,7 +12,7 @@ interface TokenPayload {
   sub: string; // ユーザーID
   username: string;
   role: Role;
-  sid?: string; // ログインの番号（services/loginSessions.ts）。後からログインすると、前の番号は無効になる
+  sid?: string; // ログインの番号（auth/loginSessions.ts）。後からログインすると、前の番号は無効になる
 }
 
 // トークンを検証して中身を返す。不正・期限切れなら null

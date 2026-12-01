@@ -11,13 +11,13 @@
 
 import React, { useEffect, useState } from 'react';
 import { isAxiosError } from 'axios';
-import { useAuth } from '../context/AuthContext';
-import { api } from '../services/api';
-import { LOGIN_NOTICE_KEY } from '../services/socket';
-import { AUTH_CONFIG, MOCK_ACCOUNTS } from '../config/Auth';
-import type { AuthResult } from '../types/Auth';
-import { LoginBackground } from '../components/login/LoginBackground';
-import '../styles/login.css';
+import { useAuth } from './AuthContext';
+import { api } from '../../shared/api/api';
+import { LOGIN_NOTICE_KEY } from '../../shared/api/socket';
+import { AUTH_CONFIG, MOCK_ACCOUNTS } from '../../shared/config/Auth';
+import type { AuthResult } from '../../shared/types/Auth';
+import { LoginBackground } from './login/LoginBackground';
+import './styles/login.css';
 
 export const Login: React.FC = () => {
   const { login } = useAuth();

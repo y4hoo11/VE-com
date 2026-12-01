@@ -1,10 +1,10 @@
 // 記録：絞り込みつきのログ一覧（サーバーで絞り込み・ページ送り）。行をクリックするとドロワーで詳細
 import { useEffect, useRef, useState } from 'react';
-import { LEVEL_JA, type Level, type Log } from '../store/data';
-import { api } from '../services/api';
-import { keepLogs, openLog, toast, toLog, useStore, type ApiLog } from '../store/store';
-import { Btn, Card, inputCls, LvChip } from '../components/ui';
-import { cx } from '../components/uiUtils';
+import { LEVEL_JA, type Level, type Log } from '../../shared/store/data';
+import { api } from '../../shared/api/api';
+import { keepLogs, openLog, toast, toLog, useStore, type ApiLog } from '../../shared/store/store';
+import { Btn, Card, inputCls, LvChip } from '../../shared/ui/ui';
+import { cx } from '../../shared/ui/uiUtils';
 
 const PAGE_SIZE = 100;
 const CSV_CHUNK = 1000; // CSV 出力で1回に取る件数（API の上限）

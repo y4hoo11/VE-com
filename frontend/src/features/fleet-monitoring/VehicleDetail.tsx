@@ -1,14 +1,14 @@
 // 車両詳細ページ：カメラと物理センサーを並べて映す。手動操縦（WASD）もここに置く
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { canOperate, closeDrawer, manualDrive, manualDriveEnd, manualDriveStart, nav, openLog, S, toast, useStore, veh } from '../store/store';
-import type { Vehicle } from '../store/data';
-import { VehiclePanel } from '../components/Drawer';
-import { Camera } from '../components/Camera';
-import { MapView } from '../components/MapView';
-import { SonarView } from '../components/SonarView';
-import { Btn, Card, LvChip, Tag, VChip } from '../components/ui';
-import { cx, fmtT } from '../components/uiUtils';
+import { canOperate, closeDrawer, manualDrive, manualDriveEnd, manualDriveStart, nav, openLog, S, toast, useStore, veh } from '../../shared/store/store';
+import type { Vehicle } from '../../shared/store/data';
+import { VehiclePanel } from './Drawer';
+import { Camera } from './Camera';
+import { MapView } from '../map/MapView';
+import { SonarView } from './SonarView';
+import { Btn, Card, LvChip, Tag, VChip } from '../../shared/ui/ui';
+import { cx, fmtT } from '../../shared/ui/uiUtils';
 
 export function VehicleDetail() {
   const { id } = useParams();
@@ -120,7 +120,7 @@ const SPEEDS = [
 const SEND_MS = 200;
 
 // 自動で戻る異常（自己位置を見失った・障害物で進めないなど）。手で動かして立て直せるよう、操縦は許す。
-// サーバー（backend/src/services/emergencyState.ts）と同じ一覧
+// サーバー（backend/src/safety/emergencyState.ts）と同じ一覧
 const RECOVERABLE = new Set(['LOCALIZATION_LOST', 'BLOCKED', 'US_STOP', 'COMM_LOST']);
 
 function whyCannotDrive(v: Vehicle) {

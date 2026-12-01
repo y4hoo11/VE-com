@@ -4,12 +4,12 @@
 // 表示する地図は store.ts が決めて setActiveMap() で切り替える。MAP・WAYPOINTS・isFree などは「いま表示中の地図」のもの。
 // 地図を追加したら、Web を起動し直す（ビルド時に読み込むため）。
 import { parse } from 'yaml';
-import commonWaypointsText from '../../../edge_ai/ros2_ws/src/agv_navigation/config/waypoints.yaml?raw';
+import commonWaypointsText from '../../../../edge_ai/ros2_ws/src/agv_navigation/config/waypoints.yaml?raw';
 import type { Pt, Waypoint } from './data';
 
-const MAP_YAMLS = import.meta.glob('../../../edge_ai/ros2_ws/src/agv_navigation/maps/*.yaml', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
-const MAP_PGMS = import.meta.glob('../../../edge_ai/ros2_ws/src/agv_navigation/maps/*.pgm', { query: '?inline', import: 'default', eager: true }) as Record<string, string>;
-const WAYPOINT_FILES = import.meta.glob('../../../edge_ai/ros2_ws/src/agv_navigation/config/waypoints/*.yaml', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+const MAP_YAMLS = import.meta.glob('../../../../edge_ai/ros2_ws/src/agv_navigation/maps/*.yaml', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+const MAP_PGMS = import.meta.glob('../../../../edge_ai/ros2_ws/src/agv_navigation/maps/*.pgm', { query: '?inline', import: 'default', eager: true }) as Record<string, string>;
+const WAYPOINT_FILES = import.meta.glob('../../../../edge_ai/ros2_ws/src/agv_navigation/config/waypoints/*.yaml', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 
 const stem = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');
 const byStem = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([p, v]) => [stem(p), v]));

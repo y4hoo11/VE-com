@@ -1,7 +1,7 @@
 // どの画面にも出るもの：ヘッダー・異常のお知らせ帯・ポップオーバー・トースト
 import { useEffect, type MouseEvent } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { ERR, wpByName } from '../store/data';
+import { ERR, wpByName } from '../shared/store/data';
 import {
   askClear,
   closePop,
@@ -19,9 +19,9 @@ import {
   useStore,
   veh,
   visibleNotes,
-} from '../store/store';
-import { Battery, Btn, Tag, VChip } from './ui';
-import { cx, fmtDT, fmtNum, fmtPct, fmtT } from './uiUtils';
+} from '../shared/store/store';
+import { Battery, Btn, Tag, VChip } from '../shared/ui/ui';
+import { cx, fmtDT, fmtNum, fmtPct, fmtT } from '../shared/ui/uiUtils';
 
 // ---------------------------------------------------------------
 // ヘッダー

@@ -1,11 +1,11 @@
 // 地図・地点：地図と地点（config/waypoints/<地図名>.yaml、無ければ waypoints.yaml）の確認。編集は将来
 import { useState } from 'react';
-import { WAYPOINTS } from '../store/data';
-import { activeOwnWaypoints, MAP, MAP_IDS } from '../store/map';
-import { pickMap, useStore } from '../store/store';
-import { MapView } from '../components/MapView';
-import { Btn, Card, inputCls, Kv, Tag } from '../components/ui';
-import { cx } from '../components/uiUtils';
+import { WAYPOINTS } from '../../shared/store/data';
+import { activeOwnWaypoints, MAP, MAP_IDS } from '../../shared/store/map';
+import { pickMap, useStore } from '../../shared/store/store';
+import { MapView } from './MapView';
+import { Btn, Card, inputCls, Kv, Tag } from '../../shared/ui/ui';
+import { cx } from '../../shared/ui/uiUtils';
 
 export function MapPage() {
   const s = useStore();

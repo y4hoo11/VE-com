@@ -5,8 +5,8 @@
 // 実機ではラズパイの serial_bridge が agv/{id}/clearance で1秒に5回送る（docs/agv_protocol.md の 2-7）。
 // telemetry に入って届いた場合も同じように使う（偽の PC1・デモ）。届いていないときは「データなし」。
 import { useEffect, useState } from 'react';
-import type { Vehicle } from '../store/data';
-import { cx } from './uiUtils';
+import type { Vehicle } from '../../shared/store/data';
+import { cx } from '../../shared/ui/uiUtils';
 
 const DANGER_CM = 40; // これより近いと「接近警告」（赤）
 const CAUTION_CM = 70; // これより近いと注意（黄）

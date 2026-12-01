@@ -205,7 +205,7 @@ export const PAUSED_COL = '#d97706';
 
 // ---------------------------------------------------------------
 // 設定変更の申請（setting_classification.xlsx の「設定項目の分類」「ランク定義」）
-// 項目・範囲・既定値は backend/src/controllers/changeRequestController.ts の SETTING_ITEMS と合わせる
+// 項目・範囲・既定値は backend/src/settings/changeRequestController.ts の SETTING_ITEMS と合わせる
 // ---------------------------------------------------------------
 export type Rank = 1 | 2 | 3;
 export type SettingItem = { key: string; label: string; rank: Rank; scope: string; def: string } & (

@@ -1,6 +1,6 @@
 // 横から出てくるパネル（車両・タスク・ログ）。車両の中身は車両詳細ページでも使う
 import type { ReactNode } from 'react';
-import { ERR, PHASE, rosModeText, wpByName, type Vehicle } from '../store/data'; // rosModeText を追加 K
+import { ERR, PHASE, rosModeText, wpByName, type Vehicle } from '../../shared/store/data'; // rosModeText を追加 K
 import {
   askCancel,
   reissueTask,
@@ -21,10 +21,10 @@ import {
   task,
   useStore,
   veh,
-} from '../store/store';
-import { Bar, Btn, Kv, LvChip, PrioChip, Section, TChip, VChip } from './ui';   // Battery を削除
+} from '../../shared/store/store';
+import { Bar, Btn, Kv, LvChip, PrioChip, Section, TChip, VChip } from '../../shared/ui/ui';   // Battery を削除
 import { BatteryGauge } from './BatteryGauge';                                   // 追加
-import { cx, fmtDT, fmtNum, fmtPct, fmtT, TS_DOT } from './uiUtils';               // fmtNum を追加
+import { cx, fmtDT, fmtNum, fmtPct, fmtT, TS_DOT } from '../../shared/ui/uiUtils';               // fmtNum を追加
 import { Camera } from './Camera';                                                  // 追加
 
 export function DrawerHost() {

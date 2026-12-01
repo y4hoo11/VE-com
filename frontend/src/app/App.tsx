@@ -4,18 +4,18 @@
  */
 import { useEffect } from 'react';
 import { HashRouter, Route, Routes } from 'react-router-dom';
-import { AuthProvider, useAuth } from './context/AuthContext';
-import { Login } from './pages/Login';
-import { cancelMapMode, closeDrawer, closeModal, closePop, endSession, estop, S, startSession, useStore } from './store/store';
-import { AlertBanner, Header, PopoverHost, Toasts } from './components/Shell';
-import { DrawerHost } from './components/Drawer';
-import { ModalHost } from './components/Modals';
-import { Monitor } from './pages/Monitor';
-import { VehicleDetail } from './pages/VehicleDetail';
-import { Tasks } from './pages/Tasks';
-import { Logs } from './pages/Logs';
-import { MapPage } from './pages/MapPage';
-import { Settings } from './pages/Settings';
+import { AuthProvider, useAuth } from '../features/auth/AuthContext';
+import { Login } from '../features/auth/Login';
+import { cancelMapMode, closeDrawer, closeModal, closePop, endSession, estop, S, startSession, useStore } from '../shared/store/store';
+import { AlertBanner, Header, PopoverHost, Toasts } from './Shell';
+import { DrawerHost } from '../features/fleet-monitoring/Drawer';
+import { ModalHost } from './Modals';
+import { Monitor } from '../features/fleet-monitoring/Monitor';
+import { VehicleDetail } from '../features/fleet-monitoring/VehicleDetail';
+import { Tasks } from '../features/dispatch/Tasks';
+import { Logs } from '../features/fleet-monitoring/Logs';
+import { MapPage } from '../features/map/MapPage';
+import { Settings } from '../features/settings/Settings';
 
 export default function App() {
   return (

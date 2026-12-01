@@ -411,7 +411,7 @@ function tick() {
 }
 
 // ---------------------------------------------------------------
-// 自動割り当て（backend/src/services/autoDispatchPlan.ts と同じ決め方を短くしたもの）
+// 自動割り当て（backend/src/dispatch/autoDispatchPlan.ts と同じ決め方を短くしたもの）
 // ---------------------------------------------------------------
 let autoNotes = new Map<string, string>();
 function autoDispatch() {
@@ -623,7 +623,7 @@ export function demoAck(event: string, data: unknown): { ok: boolean; error?: st
 }
 
 // ---------------------------------------------------------------
-// REST API の代わり（backend/src/routes/index.ts と同じ形で返す）
+// REST API の代わり（backend/src/main/routes.ts と同じ形で返す）
 // ---------------------------------------------------------------
 type Result = { status: number; data: unknown; headers?: Record<string, string> };
 const ok = (data: unknown, status = 200): Result => ({ status, data });
@@ -695,7 +695,7 @@ function readTask(body: Record<string, unknown>) {
 }
 
 // ---------------------------------------------------------------
-// 設定変更の申請（backend/src/controllers/changeRequestController.ts と同じ決まり）
+// 設定変更の申請（backend/src/settings/changeRequestController.ts と同じ決まり）
 // ---------------------------------------------------------------
 type DemoReview = { reviewerName: string; decision: 'APPROVE' | 'REJECT'; comment: string | null; createdAt: string };
 type DemoReq = {

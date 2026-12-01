@@ -9,10 +9,10 @@
  */
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import type { User } from '../types/Auth';
-import { AUTH_CONFIG } from '../config/Auth';
-import { AUTH_EXPIRED_EVENT } from '../services/api';
-import { socket } from '../services/socket';
+import type { User } from '../../shared/types/Auth';
+import { AUTH_CONFIG } from '../../shared/config/Auth';
+import { AUTH_EXPIRED_EVENT } from '../../shared/api/api';
+import { socket } from '../../shared/api/socket';
 
 interface AuthContextType {
   user: User | null;

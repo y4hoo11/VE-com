@@ -1,12 +1,12 @@
 // 運行モニター（ホーム）：地図＋車両一覧＋最新のログ。普段開いておく画面
 import { Link } from 'react-router-dom';
-import { COL, PAUSED_COL, PHASE, rosModeText, ST, TS, type Vehicle } from '../store/data';
-import { hasMap, MAP } from '../store/map';
-import { emit, estop, openLog, openVehicle, pickMap, S, savePrefs, task, useStore } from '../store/store';
-import { MapView } from '../components/MapView';
-import { Bar, Btn, Card, LvChip, Tag, VChip } from '../components/ui';
-import { BatteryGauge, LOW_BATTERY } from '../components/BatteryGauge';
-import { cx, fmtNum, fmtPct, fmtT } from '../components/uiUtils';
+import { COL, PAUSED_COL, PHASE, rosModeText, ST, TS, type Vehicle } from '../../shared/store/data';
+import { hasMap, MAP } from '../../shared/store/map';
+import { emit, estop, openLog, openVehicle, pickMap, S, savePrefs, task, useStore } from '../../shared/store/store';
+import { MapView } from '../map/MapView';
+import { Bar, Btn, Card, LvChip, Tag, VChip } from '../../shared/ui/ui';
+import { BatteryGauge, LOW_BATTERY } from './BatteryGauge';
+import { cx, fmtNum, fmtPct, fmtT } from '../../shared/ui/uiUtils';
 
 export function Monitor() {
   const s = useStore();

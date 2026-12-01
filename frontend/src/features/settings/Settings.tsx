@@ -1,11 +1,11 @@
 // 設定：左にメニュー。一覧はページ内、追加・編集はモーダル。項目の分類は setting_classification.xlsx に合わせる
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useParams } from 'react-router-dom';
-import { approvalsOf, fmtSetting, isOpenReq, needApprovals, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, valueError, type ChangeRequest, type Rank, type SettingItem } from '../store/data';
-import { askDeleteUser, askDeleteVehicle, emit, MAP_ZOOMS, openModal, playAlarm, reqNotes, restartDemo, savePrefs, setDemoMode, setTestOnline, submitChangeRequest, toast, useStore, withdrawRequest, type MapZoom } from '../store/store';
-import { Btn, Card, FormRow, inputCls, Kv, LockIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput, VChip } from '../components/ui';
-import { cx, fmtDT, fmtT } from '../components/uiUtils';
-import { api } from '../services/api';
+import { approvalsOf, fmtSetting, isOpenReq, needApprovals, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, valueError, type ChangeRequest, type Rank, type SettingItem } from '../../shared/store/data';
+import { askDeleteUser, askDeleteVehicle, emit, MAP_ZOOMS, openModal, playAlarm, reqNotes, restartDemo, savePrefs, setDemoMode, setTestOnline, submitChangeRequest, toast, useStore, withdrawRequest, type MapZoom } from '../../shared/store/store';
+import { Btn, Card, FormRow, inputCls, Kv, LockIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput, VChip } from '../../shared/ui/ui';
+import { cx, fmtDT, fmtT } from '../../shared/ui/uiUtils';
+import { api } from '../../shared/api/api';
 import { SettingApprovals } from './SettingApprovals';
 
 // 【仮】デモ中は、サーバーに送る操作（ユーザー管理・パスワード変更）を止める
@@ -189,7 +189,7 @@ function Display() {
   );
 }
 
-// 【仮】デモモードの切り替え。実機で確認できるようになったら消す（services/demo.ts と一緒に）
+// 【仮】デモモードの切り替え。実機で確認できるようになったら消す（shared/api/demo.ts と一緒に）
 function Demo() {
   const s = useStore();
   return (
@@ -473,7 +473,7 @@ function System() {
 
 // ---------------------------------------------------------------
 // 設定変更の申請。送信すると、すべての管理者に通知される（承認は「申請の承認」の画面）
-// 項目・ランク・承認・反映のしかたは setting_classification.xlsx の内容（store/data.ts の SETTING_ITEMS）
+// 項目・ランク・承認・反映のしかたは setting_classification.xlsx の内容（shared/store/data.ts の SETTING_ITEMS）
 // ---------------------------------------------------------------
 const L4_ITEMS: { key: string; label: string; reason: string }[] = [
   { key: 'l4-estop', label: '緊急停止機能の有効・無効', reason: '安全の根幹。無効にはできない' },
