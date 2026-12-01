@@ -47,10 +47,10 @@ export const emitWithAck = (event: string, data: unknown): Promise<SocketAck> =>
       return;
     }
     if (!socket.connected) {
-      resolve({ ok: false, error: 'サーバーとのリアルタイム接続が切れています' });
+      resolve({ ok: false, error: '運行管理システムとのリアルタイム接続が切れています' });
       return;
     }
     socket.timeout(5000).emit(event, data, (err: Error | null, res: SocketAck) => {
-      resolve(err ? { ok: false, error: 'サーバーから応答がありません' } : res);
+      resolve(err ? { ok: false, error: '運行管理システムから応答がありません' } : res);
     });
   });

@@ -194,7 +194,7 @@ function Demo() {
   const s = useStore();
   return (
     <Card title={<>デモ <Tag tone="amber">期間限定</Tag> <span className="text-xs font-normal text-slate-500">この端末のブラウザに保存されます</span></>} bodyClass="px-5">
-      <Row label="デモデータを使う" hint="実機がなくても、車両の動きや操作を試せます。サーバー・DB・実機には何も送りません">
+      <Row label="デモデータを使う" hint="実機がなくても、車両の動きや操作を試せます。運行管理システム・実機には何も送りません">
         <label className="flex items-center gap-1.5 text-sm">
           <input type="checkbox" checked={s.demo} onChange={(e) => setDemoMode(e.target.checked)} />
           デモモードにする
@@ -423,7 +423,7 @@ function Versions() {
   const serverText = s.demo
     ? 'デモモード中は取得しません'
     : server === 'error'
-      ? '取得できません（サーバーにつながっていません）'
+      ? '取得できません（運行管理システムにつながっていません）'
       : server
         ? `v${server.version}（Node.js ${server.node}・${fmtDT(new Date(server.startedAt).getTime())} に起動）`
         : '取得中…';
@@ -432,7 +432,7 @@ function Versions() {
       <Kv
         rows={[
           ['画面', `v${__APP_VERSION__}（${fmtDT(built.getTime())} に作成${__GIT_COMMIT__ ? `・コミット ${__GIT_COMMIT__}` : ''}）`],
-          ['サーバー', serverText],
+          ['運行管理システム', serverText],
           ['通信仕様', 'docs/agv_protocol.md'],
         ]}
       />
@@ -446,8 +446,8 @@ function System() {
   return (
     <div className="space-y-3">
       <Card title="接続" bodyClass="px-5">
-        <Row label="ブラウザ ⇔ サーバー">{ok(s.server, '接続中')}</Row>
-        <Row label="サーバー ⇔ 車両との通信網">{ok(s.mqtt, '接続中')}</Row>
+        <Row label="ブラウザ ⇔ 運行管理システム">{ok(s.server, '接続中')}</Row>
+        <Row label="運行管理システム ⇔ 車両との通信網">{ok(s.mqtt, '接続中')}</Row>
         <Row label="データベース">{ok(s.loaded, '正常', '取得できません')}</Row>
       </Card>
       <Card title="車両との通信">

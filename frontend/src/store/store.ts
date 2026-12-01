@@ -485,7 +485,7 @@ async function reloadAll() {
     reloadRequests(); // 失敗しても、ほかの表示は続ける
   } catch (e) {
     console.error('データの取得に失敗しました:', e);
-    toast('サーバーからデータを取得できませんでした', 'error');
+    toast('運行管理システムからデータを取得できませんでした', 'error');
   }
 }
 
@@ -761,7 +761,7 @@ export function setDemoMode(on: boolean) {
   S.mqtt = on || real.mqtt;
   emit();
   reloadAll();
-  toast(on ? 'デモモードにしました（サーバー・実機には何も送りません）' : 'デモモードを終了し、実データに戻しました', on ? 'warn' : 'ok');
+  toast(on ? 'デモモードにしました（運行管理システム・実機には何も送りません）' : 'デモモードを終了し、実データに戻しました', on ? 'warn' : 'ok');
 }
 
 export function restartDemo() {

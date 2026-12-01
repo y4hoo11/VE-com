@@ -55,7 +55,7 @@ export const Login: React.FC = () => {
       if (isAxiosError(err) && err.response?.data?.message) {
         return { success: false, message: err.response.data.message };
       }
-      return { success: false, message: 'サーバーに接続できませんでした' };
+      return { success: false, message: '運行管理システムに接続できませんでした' };
     }
   };
 
