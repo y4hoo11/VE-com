@@ -1,4 +1,4 @@
-# 段階2：今のコード（autoDispatchService.ts・autoDispatchPlan.ts）から AI が書き出した。人間はまだ仕分けていない
+# 今のコード（autoDispatchService.ts・autoDispatchPlan.ts）から AI が書き出した。人間はまだ仕分けていない
 # auto-assign.feature の Background（自動割り当て ON・車両との通信網につながっている）が成り立たない場合なので、ファイルを分けた
 @DISPATCH
 Feature: 自動割り当てが止まる条件

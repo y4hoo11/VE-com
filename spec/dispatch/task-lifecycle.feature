@@ -1,4 +1,4 @@
-# 段階2：今のコード（taskController.ts・dispatchService.ts・taskProgressService.ts）から AI が書き出した。人間はまだ仕分けていない
+# 今のコード（taskController.ts・dispatchService.ts・taskProgressService.ts）から AI が書き出した。人間はまだ仕分けていない
 # 試しの作り直し（自動割り当て・取り消し）の範囲外だが、タスクの状態遷移表のマスを埋めるために書き出した
 @DISPATCH
 Feature: タスクの手動の割り当て・車両からの進捗・状態と内容の変更
