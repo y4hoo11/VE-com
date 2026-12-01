@@ -39,7 +39,7 @@
 
 | 車両 | 車両が状態を送信（異常以外） | 車両が ERROR を送信 | 車両が状態なしで送信 | 車両が緊急停止を送信 | PC1 との接続が切れる | 5秒届かない | タスクの割り当て | タスクの取り消し | タスクを手で終える | 緊急状態の解除 | Web から緊急停止 | 管理者が登録 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 未登録 | →届いた状態 [FLEET-001] | →ERROR [FLEET-001] | →IDLE [FLEET-001] | 無視 [FLEET-011] | 無視 | 起きないはず | 起きないはず | 起きないはず | 起きないはず | 拒否 [FLEET-034] | 拒否 [FLEET-033] | →OFFLINE [FLEET-040] |
+| 未登録 | →届いた状態 [FLEET-007] | →ERROR [FLEET-007] | →IDLE [FLEET-001] | 無視 [FLEET-011] | 無視 | 起きないはず | 起きないはず | 起きないはず | 起きないはず | 拒否 [FLEET-034] | 拒否 [FLEET-033] | →OFFLINE [FLEET-040] |
 | IDLE | →届いた状態 [FLEET-002] | →ERROR [FLEET-004] | 無視 [FLEET-006] | →ERROR [FLEET-010] | →OFFLINE [FLEET-020] | →OFFLINE [FLEET-022] | →RUNNING [DISPATCH-001] | →IDLE [DISPATCH-031] | →IDLE [DISPATCH-103] | 拒否 [FLEET-031] | 無視 [FLEET-032] | 拒否 [FLEET-041] |
 | RUNNING | →届いた状態 [FLEET-002] | →ERROR [FLEET-004] | 無視 [FLEET-006] | →ERROR [FLEET-010] | →OFFLINE [FLEET-020] | →OFFLINE [FLEET-022] | →RUNNING [DISPATCH-053] | →IDLE [DISPATCH-031] | →IDLE [DISPATCH-103] | 拒否 [FLEET-031] | 無視 [FLEET-032] | 拒否 [FLEET-041] |
 | CHARGING | →届いた状態 [FLEET-002] | →ERROR [FLEET-004] | 無視 [FLEET-006] | →ERROR [FLEET-010] | →OFFLINE [FLEET-020] | →OFFLINE [FLEET-022] | →RUNNING [DISPATCH-017] | →IDLE [DISPATCH-031] | →IDLE [DISPATCH-103] | 拒否 [FLEET-031] | 無視 [FLEET-032] | 拒否 [FLEET-041] |

@@ -13,7 +13,19 @@ Feature: 車両の状態を、車両からの知らせとオペレーターの�
       Given 車両「AGV-05」は未登録である
       When AGV-05 から telemetry（status なし、電池 70%、name「5号機」）が届く
       Then AGV-05 が登録され、状態は待機中、電池 70%、表示名は「5号機」になる
-      But telemetry に status が入っていれば、その状態で登録する
+
+    @FLEET-007 @未確認
+    Scenario Outline: 未登録の車両から、状態の入った telemetry が届いたら、その状態で登録する
+      Given 車両「AGV-05」は未登録である
+      When AGV-05 から telemetry（status <届いた状態>）が届く
+      Then AGV-05 が登録され、状態は <届いた状態> になる
+
+      Examples:
+        | 届いた状態 |
+        | IDLE |
+        | RUNNING |
+        | CHARGING |
+        | ERROR |
 
     @FLEET-002 @未確認
     Scenario Outline: 車両が状態を送信したら、その状態にする
@@ -73,25 +85,42 @@ Feature: 車両の状態を、車両からの知らせとオペレーターの�
   Rule: PC1 との接続が切れるか、telemetry が5秒届かなければ、オフラインにする（異常中の車両は除く）
 
     @FLEET-020 @未確認
-    Scenario: PC1 との接続が切れたら、すぐにオフラインにする
-      Given 車両Aは待機中・走行中・充電中のどれかである
+    Scenario Outline: PC1 との接続が切れたら、すぐにオフラインにする
+      Given 車両Aは <状態> である
       When 車両Aについて online: false が届く
       Then 5秒を待たずに、車両Aの状態はオフラインになる
       And 車両Aのログに WARN「PC1 との接続が切れたため、オフラインにしました」が残る
 
+      Examples:
+        | 状態 |
+        | 待機中 |
+        | 走行中 |
+        | 充電中 |
+
     @FLEET-022 @未確認
-    Scenario: telemetry が5秒届かなければ、オフラインにする
-      Given 車両Aは待機中・走行中・充電中のどれかである
+    Scenario Outline: telemetry が5秒届かなければ、オフラインにする
+      Given 車両Aは <状態> である
       And 車両Aの最後の telemetry から 5000 ミリ秒より長くたっている
       When オフラインの見回り（1秒ごと）が走る
       Then 車両Aの状態はオフラインになる
       And 車両Aのログに WARN「通信が5秒以上届かないため、オフラインにしました」が残る
 
+      Examples:
+        | 状態 |
+        | 待機中 |
+        | 走行中 |
+        | 充電中 |
+
     @FLEET-021 @未確認
-    Scenario: 異常中の車両は、通信が途切れてもオフラインにしない
+    Scenario Outline: 異常中の車両は、通信が途切れてもオフラインにしない
       Given 車両Aは異常中である
-      When 車両Aの telemetry が5秒届かない、または online: false が届く
+      When <出来事>
       Then 車両Aの状態は異常中のままである（人が確かめて解除するまで残すため）
+
+      Examples:
+        | 出来事 |
+        | 車両Aの telemetry が5秒届かない |
+        | 車両Aについて online: false が届く |
 
   Rule: 異常中の車両の緊急状態は、管理者・オペレーターが解除できる
 

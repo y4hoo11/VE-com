@@ -88,17 +88,39 @@ Feature: タスクを取り消す・中止する
   Rule: 取り消したタスクに、あとから車両の知らせが届いても戻さない
 
     @DISPATCH-075 @未確認
-    Scenario: 終わったタスクに、車両から進捗が届く
+    Scenario Outline: 終わったタスクに、車両から進捗が届く
       # 問い: 取り消しの書き込みと、車両からの進捗の読み込みがほぼ同時だと、進捗が取り消しを上書きすることがある。取り消したタスクには、あとから届いた進捗を必ず無視してよいか（spec/README.md の 11.1）
-      Given タスクXが CANCELLED である（COMPLETED・FAILED でも同じ）
-      When 車両Aから、タスクXの進捗（IN_PROGRESS・COMPLETED・FAILED・CANCELLED のどれか）が届く
-      Then タスクXは CANCELLED のままで、履歴もログも増えない
+      Given タスクXが <状態> で、車両Aに割り当てられていた
+      When 車両Aから、タスクXの status <進捗> が届く
+      Then タスクXは <状態> のままで、履歴もログも増えない
+
+      Examples:
+        | 状態 | 進捗 |
+        | CANCELLED | IN_PROGRESS |
+        | CANCELLED | COMPLETED |
+        | CANCELLED | FAILED |
+        | CANCELLED | CANCELLED |
+        | COMPLETED | IN_PROGRESS |
+        | COMPLETED | COMPLETED |
+        | COMPLETED | FAILED |
+        | COMPLETED | CANCELLED |
+        | FAILED | IN_PROGRESS |
+        | FAILED | COMPLETED |
+        | FAILED | FAILED |
+        | FAILED | CANCELLED |
 
     @DISPATCH-037 @未確認
-    Scenario: 取り消しと自動割り当てが同時に起きる
+    Scenario: 取り消しと自動割り当てが同時に起き、取り消しが先に書き込まれる
       Given タスクXが PENDING である
-      And 自動割り当てがタスクXを車両Aに割り当てようとしている
-      When オペレーターがタスクXを取り消す
-      Then どちらか先に書き込んだ方だけが通る
-      And 取り消しが先なら、タスクXは CANCELLED で、車両Aには何も送られない
-      And 割り当てが先なら、タスクXは ASSIGNED を経て CANCELLED になり、車両Aに TASK_ASSIGN と CANCEL_TASK が順に送られる
+      And 自動割り当ての見回りで、タスクXの割り当て先に車両Aが選ばれている
+      When 自動割り当てが書き込む前に、オペレーターがタスクXを取り消す
+      Then タスクXは CANCELLED になり、自動割り当ての書き込みは通らない
+      And 車両Aには何も送られない
+
+    @DISPATCH-038 @未確認
+    Scenario: 取り消しと自動割り当てが同時に起き、割り当てが先に書き込まれる
+      Given タスクXが PENDING である
+      And 自動割り当ての見回りで、タスクXの割り当て先に車両Aが選ばれている
+      When 自動割り当てが書き込んだ直後に、オペレーターがタスクXを取り消す
+      Then タスクXは ASSIGNED を経て CANCELLED になる
+      And 車両Aに TASK_ASSIGN と CANCEL_TASK が順に送られる
