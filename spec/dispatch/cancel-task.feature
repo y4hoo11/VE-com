@@ -9,9 +9,9 @@ Feature: タスクを取り消す・中止する
 
     @DISPATCH-030 @未確認
     Scenario: 割り当て待ちのタスクを取り消すと、車両には何も送らずに取り消す
-      Given タスクXが PENDING である
+      Given タスクXが割り当て待ちである
       When オペレーターがタスクXを取り消す
-      Then タスクXの状態は CANCELLED になり、終了日時に今の時刻が入る
+      Then タスクXの状態は取り消し済みになり、終了日時に今の時刻が入る
       And タスクの履歴に「タスク「タスクX」がキャンセルされました（操作: オペレーターの名前）」が残る
       And 車両には何も送られない
       And 応答は「タスクをキャンセル（削除）しました」
@@ -20,10 +20,10 @@ Feature: タスクを取り消す・中止する
 
     @DISPATCH-031 @未確認
     Scenario Outline: <状態> のタスクを取り消すと、車両に CANCEL_TASK を送り、車両を待機中に戻す
-      Given タスクXが <状態> で、車両A（走行中）に割り当てられている
-      And 車両Aはほかに ASSIGNED・IN_PROGRESS のタスクを持っていない
+      Given タスクXが <状態> で、車両A（作業中）に割り当てられている
+      And 車両Aはほかに割り当て済み・実行中のタスクを持っていない
       When オペレーターがタスクXを取り消す
-      Then タスクXの状態は CANCELLED になり、終了日時に今の時刻が入る
+      Then タスクXの状態は取り消し済みになり、終了日時に今の時刻が入る
       And 車両Aに CANCEL_TASK の命令（タスクXの ID）が送られる
       And 車両Aの状態は待機中になる
       And 車両Aのログに WARN「タスク [タスクX] を中止しました（CANCEL_TASK, 操作: オペレーターの名前）」が残る
@@ -32,30 +32,30 @@ Feature: タスクを取り消す・中止する
 
       Examples:
         | 状態 |
-        | ASSIGNED |
-        | IN_PROGRESS |
+        | 割り当て済み |
+        | 実行中 |
 
     @DISPATCH-033 @未確認
     Scenario Outline: 車両が <車両の状態> なら、タスクを中止しても車両の状態は変えない
-      Given タスクXが ASSIGNED で、車両Aに割り当てられている
+      Given タスクXが割り当て済みで、車両Aに割り当てられている
       And 車両Aは <車両の状態> である
       When オペレーターがタスクXを取り消す
-      Then タスクXの状態は CANCELLED になる
+      Then タスクXの状態は取り消し済みになる
       And 車両Aに CANCEL_TASK の命令が送られる
       And 車両Aの状態は <車両の状態> のままである
 
       Examples:
         | 車両の状態 |
-        | 異常中 |
-        | オフライン |
+        | 異常停止中 |
+        | 通信断 |
 
     @DISPATCH-034 @未確認
     Scenario: MQTT ブローカーにつながっていなくても、取り消しは記録し、警告を返す
       # 問い: 中止の命令が車両に届かなかったら、どうするか（届くまで送り直す、画面に出し続ける など。spec/README.md の 11.1）
-      Given タスクXが IN_PROGRESS で、車両Aに割り当てられている
+      Given タスクXが実行中で、車両Aに割り当てられている
       And MQTT ブローカーにつながっていない
       When オペレーターがタスクXを取り消す
-      Then タスクXの状態は CANCELLED になる
+      Then タスクXの状態は取り消し済みになる
       And 応答に警告「MQTTブローカーに接続されていないため、中止の命令がまだ車両に届いていません」が付く
 
   Rule: 終わったタスクは取り消せない
@@ -68,9 +68,9 @@ Feature: タスクを取り消す・中止する
 
       Examples:
         | 状態 |
-        | COMPLETED |
-        | FAILED |
-        | CANCELLED |
+        | 完了 |
+        | 失敗 |
+        | 取り消し済み |
 
     @DISPATCH-035 @未確認
     Scenario: 存在しないタスクを取り消そうとすると、404 を返す
@@ -91,36 +91,36 @@ Feature: タスクを取り消す・中止する
     Scenario Outline: <状態> のタスクに車両から進捗が届いても、無視する
       # 問い: 取り消しの書き込みと、車両からの進捗の読み込みがほぼ同時だと、進捗が取り消しを上書きすることがある。取り消したタスクには、あとから届いた進捗を必ず無視してよいか（spec/README.md の 11.1）
       Given タスクXが <状態> で、車両Aに割り当てられていた
-      When 車両Aから、タスクXの status <進捗> が届く
+      When 車両Aから、タスクXが<進捗>になったという知らせが届く
       Then タスクXは <状態> のままで、履歴もログも増えない
 
       Examples:
         | 状態 | 進捗 |
-        | CANCELLED | IN_PROGRESS |
-        | CANCELLED | COMPLETED |
-        | CANCELLED | FAILED |
-        | CANCELLED | CANCELLED |
-        | COMPLETED | IN_PROGRESS |
-        | COMPLETED | COMPLETED |
-        | COMPLETED | FAILED |
-        | COMPLETED | CANCELLED |
-        | FAILED | IN_PROGRESS |
-        | FAILED | COMPLETED |
-        | FAILED | FAILED |
-        | FAILED | CANCELLED |
+        | 取り消し済み | 実行中 |
+        | 取り消し済み | 完了 |
+        | 取り消し済み | 失敗 |
+        | 取り消し済み | 取り消し済み |
+        | 完了 | 実行中 |
+        | 完了 | 完了 |
+        | 完了 | 失敗 |
+        | 完了 | 取り消し済み |
+        | 失敗 | 実行中 |
+        | 失敗 | 完了 |
+        | 失敗 | 失敗 |
+        | 失敗 | 取り消し済み |
 
     @DISPATCH-037 @未確認
     Scenario: 自動割り当てが書き込む前に取り消したら、車両には何も送らない
-      Given タスクXが PENDING である
+      Given タスクXが割り当て待ちである
       And 自動割り当ての見回りで、タスクXの割り当て先に車両Aが選ばれている
       When 自動割り当てが書き込む前に、オペレーターがタスクXを取り消す
-      Then タスクXは CANCELLED になり、自動割り当ての書き込みは通らない
+      Then タスクXは取り消し済みになり、自動割り当ての書き込みは通らない
       And 車両Aには何も送られない
 
     @DISPATCH-038 @未確認
     Scenario: 自動割り当てが書き込んだ直後に取り消したら、TASK_ASSIGN のあとに CANCEL_TASK を送る
-      Given タスクXが PENDING である
+      Given タスクXが割り当て待ちである
       And 自動割り当ての見回りで、タスクXの割り当て先に車両Aが選ばれている
       When 自動割り当てが書き込んだ直後に、オペレーターがタスクXを取り消す
-      Then タスクXは ASSIGNED を経て CANCELLED になる
+      Then タスクXは割り当て済みを経て取り消し済みになる
       And 車両Aに TASK_ASSIGN と CANCEL_TASK が順に送られる

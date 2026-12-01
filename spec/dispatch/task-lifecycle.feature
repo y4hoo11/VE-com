@@ -13,44 +13,44 @@ Feature: タスクの手動の割り当て・車両からの進捗・状態と�
 
     @DISPATCH-050 @未確認
     Scenario: 割り当て待ちのタスクを、選んだ車両に割り当てる
-      Given タスクXが PENDING である
+      Given タスクXが割り当て待ちである
       And 車両A（待機中、電池80%）はタスクを持っていない
       When オペレーターがタスクXを車両Aに割り当てる
-      Then タスクXの状態は ASSIGNED になり、担当は車両Aになる
-      And 車両Aの状態は走行中になる
+      Then タスクXの状態は割り当て済みになり、担当は車両Aになる
+      And 車両Aの状態は作業中になる
       And 車両Aに TASK_ASSIGN の命令が送られる
       And タスクの履歴に「割り当て: 車両 [車両A] にタスクが配車されました」が残る
 
     @DISPATCH-051 @未確認
     Scenario Outline: 車両が <状態> なら、手動でも割り当てられない
-      Given タスクXが PENDING である
+      Given タスクXが割り当て待ちである
       And 車両Aは <状態> である
       When オペレーターがタスクXを車両Aに割り当てる
       Then 409 で「この車両は<理由>のため割り当てられません」が返り、何も変わらない
 
       Examples:
         | 状態 | 理由 |
-        | オフライン | オフライン |
-        | 異常中 | 異常中 |
+        | 通信断 | オフライン |
+        | 異常停止中 | 異常中 |
         | 解除待ちの緊急停止がある | 緊急停止中 |
-        | ASSIGNED のタスクを持っている | 別のタスクを実行中 |
+        | 割り当て済みのタスクを持っている | 別のタスクを実行中 |
         | 手動操縦中 | 手動操縦中 |
         | 電池 19% | 電池残量が 20% 未満 |
 
     @DISPATCH-053 @未確認
     Scenario Outline: 自動割り当てなら避ける車両でも、手動なら割り当てられる
       # 問い: 自動割り当ては避けるが、人が選んだなら割り当ててよい、という分け方でよいか
-      Given タスクXが PENDING である
+      Given タスクXが割り当て待ちである
       And 車両A（電池80%、タスクなし）は <状態> である
       When オペレーターがタスクXを車両Aに割り当てる
       Then タスクXは車両Aに割り当てられる
 
       Examples:
         | 状態 |
-        | 走行中（地点へ移動などの途中） |
-        | 充電中で電池 25%（バッテリー警告 30% 未満） |
+        | 作業中（地点へ移動などの途中） |
+        | 充電場所で待機していて、電池 25%（バッテリー警告 30% 未満） |
         | 別の地図にいる |
-        | 最後の telemetry から 4 秒たっている（まだオフラインではない） |
+        | 最後の telemetry から 4 秒たっている（まだ通信断ではない） |
 
     @DISPATCH-052 @未確認
     Scenario Outline: 割り当て待ちでないタスクは割り当てられない
@@ -60,11 +60,11 @@ Feature: タスクの手動の割り当て・車両からの進捗・状態と�
 
       Examples:
         | 状態 |
-        | ASSIGNED |
-        | IN_PROGRESS |
-        | COMPLETED |
-        | FAILED |
-        | CANCELLED |
+        | 割り当て済み |
+        | 実行中 |
+        | 完了 |
+        | 失敗 |
+        | 取り消し済み |
 
     @DISPATCH-054 @未確認
     Scenario: 存在しないタスクを割り当てようとすると、404 を返す
@@ -74,7 +74,7 @@ Feature: タスクの手動の割り当て・車両からの進捗・状態と�
 
     @DISPATCH-056 @未確認
     Scenario: 存在しない車両に割り当てようとすると、404 を返す
-      Given タスクXが PENDING である
+      Given タスクXが割り当て待ちである
       When オペレーターがタスクXを、存在しない ID の車両に割り当てる
       Then 404 で「車両が見つかりません」が返る
 
@@ -94,63 +94,63 @@ Feature: タスクの手動の割り当て・車両からの進捗・状態と�
   Rule: タスクの状態を、担当車両から届いた進捗（agv/{id}/task）に合わせる
 
     @DISPATCH-070 @未確認
-    Scenario: 車両から IN_PROGRESS が届いたら、タスクを実行中にする
-      Given タスクXが ASSIGNED で、車両Aに割り当てられている
-      When 車両Aから、タスクXの status IN_PROGRESS・phase TO_START が届く
-      Then タスクXの状態は IN_PROGRESS になり、開始日時に今の時刻が入る（まだ入っていなければ）
+    Scenario: 車両から実行中の知らせが届いたら、タスクを実行中にする
+      Given タスクXが割り当て済みで、車両Aに割り当てられている
+      When 車両Aから、タスクXが実行中（段階: 出発地へ移動中）になったという知らせが届く
+      Then タスクXの状態は実行中になり、開始日時に今の時刻が入る（まだ入っていなければ）
       And タスクの履歴に「出発地へ移動中」が残る
       And 車両Aのログに INFO「タスク「タスクX」: 出発地へ移動中」が残る
 
     @DISPATCH-074 @未確認
     Scenario: 同じ段階の進捗が続けて届いたら、進捗の値だけを変え、履歴は増やさない
-      Given タスクXが IN_PROGRESS・phase TO_START で、車両Aに割り当てられている
-      When 車両Aから、タスクXの status IN_PROGRESS・phase TO_START・progress 40 が届く
+      Given タスクXが実行中（段階: 出発地へ移動中）で、車両Aに割り当てられている
+      When 車両Aから、タスクXが実行中（段階: 出発地へ移動中、進み具合 40%）だという知らせが届く
       Then 画面の進捗だけが 40% に変わり、タスクの履歴とログは増えない
 
     @DISPATCH-079 @未確認
     Scenario: 段階の変わった進捗が届いたら、履歴に残す
-      Given タスクXが IN_PROGRESS・phase TO_START で、車両Aに割り当てられている
-      When 車両Aから、タスクXの status IN_PROGRESS・phase LOADING が届く
-      Then タスクXの状態は IN_PROGRESS のままである
+      Given タスクXが実行中（段階: 出発地へ移動中）で、車両Aに割り当てられている
+      When 車両Aから、タスクXが実行中（段階: 荷積み中）になったという知らせが届く
+      Then タスクXの状態は実行中のままである
       And タスクの履歴に「荷積み中」が残る
 
     @DISPATCH-071 @未確認
-    Scenario Outline: 車両から COMPLETED が届いたら、タスクを完了にする
+    Scenario Outline: 車両から完了の知らせが届いたら、タスクを完了にする
       Given タスクXが <状態> で、車両Aに割り当てられている
-      When 車両Aから、タスクXの status COMPLETED が届く
-      Then タスクXの状態は COMPLETED になり、終了日時に今の時刻が入る
+      When 車両Aから、タスクXを完了したという知らせが届く
+      Then タスクXの状態は完了になり、終了日時に今の時刻が入る
       And 車両Aのログに INFO「タスク「タスクX」: 完了しました」が残る
       And 車両Aの状態は、タスクの側では変えない（車両の telemetry で変わる）
       And 見回りを待たずに自動割り当てが走る
 
       Examples:
         | 状態 |
-        | ASSIGNED |
-        | IN_PROGRESS |
+        | 割り当て済み |
+        | 実行中 |
 
     @DISPATCH-072 @未確認
-    Scenario Outline: 車両から FAILED が届いたら、タスクを失敗にする
+    Scenario Outline: 車両から失敗の知らせが届いたら、タスクを失敗にする
       Given タスクXが <状態> で、車両Aに割り当てられている
-      When 車両Aから、タスクXの status FAILED と message「経路が見つかりません」が届く
-      Then タスクXの状態は FAILED になり、終了日時に今の時刻が入る
+      When 車両Aから、タスクXに失敗したという知らせ（理由「経路が見つかりません」）が届く
+      Then タスクXの状態は失敗になり、終了日時に今の時刻が入る
       And 車両Aのログに ERROR「タスク「タスクX」: 失敗しました（経路が見つかりません）」が残る
 
       Examples:
         | 状態 |
-        | ASSIGNED |
-        | IN_PROGRESS |
+        | 割り当て済み |
+        | 実行中 |
 
     @DISPATCH-073 @未確認
-    Scenario Outline: 車両から CANCELLED が届いたら、タスクを取り消し済みにする
+    Scenario Outline: 車両から中止の知らせが届いたら、タスクを取り消し済みにする
       Given タスクXが <状態> で、車両Aに割り当てられている
-      When 車両Aから、タスクXの status CANCELLED が届く
-      Then タスクXの状態は CANCELLED になり、終了日時に今の時刻が入る
+      When 車両Aから、タスクXを中止したという知らせが届く
+      Then タスクXの状態は取り消し済みになり、終了日時に今の時刻が入る
       And 車両Aのログに INFO「タスク「タスクX」: 中止されました」が残る
 
       Examples:
         | 状態 |
-        | ASSIGNED |
-        | IN_PROGRESS |
+        | 割り当て済み |
+        | 実行中 |
 
     @DISPATCH-076 @未確認
     Scenario: 担当でない車両から届いた進捗は無視する
@@ -164,70 +164,70 @@ Feature: タスクの手動の割り当て・車両からの進捗・状態と�
       Then 無視する
 
     @DISPATCH-078 @未確認
-    Scenario: 実行中のタスクに車両から ASSIGNED が届いたら、ASSIGNED に戻す
-      # 問い: status が無い・知らない値なら IN_PROGRESS とみなしている。また、車両から PENDING や ASSIGNED が届くと、そのとおりに書き換える（IN_PROGRESS から ASSIGNED に戻ることもある）。これでよいか
-      Given タスクXが IN_PROGRESS で、車両Aに割り当てられている
-      When 車両Aから、タスクXの status ASSIGNED が届く
-      Then タスクXの状態は ASSIGNED に戻る
+    Scenario: 実行中のタスクに車両から割り当て済みの知らせが届いたら、割り当て済みに戻す
+      # 問い: 状態が入っていない・知らない値の知らせは、実行中とみなしている。また、車両から割り当て待ちや割り当て済みの知らせが届くと、そのとおりに書き換える（実行中から割り当て済みに戻ることもある）。これでよいか
+      Given タスクXが実行中で、車両Aに割り当てられている
+      When 車両Aから、タスクXが割り当て済みになったという知らせが届く
+      Then タスクXの状態は割り当て済みに戻る
 
   Rule: 手で状態を変えるときは、決められた行き先にだけ変えられる（PATCH /api/tasks/:id の status）
 
     @DISPATCH-100 @未確認
     Scenario: 割り当て待ちのタスクの状態は、手では変えられない
-      Given タスクXが PENDING である
-      When オペレーターがタスクXの状態を IN_PROGRESS に変える
+      Given タスクXが割り当て待ちである
+      When オペレーターがタスクXの状態を実行中に変える
       Then 409 で「ステータスを PENDING から IN_PROGRESS には変更できません」が返る
 
     @DISPATCH-101 @未確認
     Scenario: 割り当て済みのタスクは、手で実行中にできる
-      Given タスクXが ASSIGNED である
-      When オペレーターがタスクXの状態を IN_PROGRESS に変える
-      Then タスクXの状態は IN_PROGRESS になり、開始日時に今の時刻が入る（まだ入っていなければ）
+      Given タスクXが割り当て済みである
+      When オペレーターがタスクXの状態を実行中に変える
+      Then タスクXの状態は実行中になり、開始日時に今の時刻が入る（まだ入っていなければ）
       And タスクの履歴に「ステータスを ASSIGNED → IN_PROGRESS に変更しました」が残る
 
     @DISPATCH-103 @未確認
     Scenario: 実行中のタスクを、手で完了にする
-      Given タスクXが IN_PROGRESS で、車両Aに割り当てられている
-      And 車両Aはほかに ASSIGNED・IN_PROGRESS のタスクを持っていない
-      When オペレーターがタスクXの状態を COMPLETED に変える
-      Then タスクXの状態は COMPLETED になり、終了日時に今の時刻が入る
+      Given タスクXが実行中で、車両Aに割り当てられている
+      And 車両Aはほかに割り当て済み・実行中のタスクを持っていない
+      When オペレーターがタスクXの状態を完了に変える
+      Then タスクXの状態は完了になり、終了日時に今の時刻が入る
       And 車両Aの状態は待機中になる
 
     @DISPATCH-104 @未確認
     Scenario Outline: 割り当て済み・実行中のタスクを、手で失敗にする
-      # 問い: 取り消しのときと違い、車両が異常中・オフラインでも IDLE に戻している。これでよいか（DISPATCH-033 と食い違う）
-      Given タスクXが <状態> で、車両A（異常中）に割り当てられている
-      When オペレーターがタスクXの状態を FAILED に変える
-      Then タスクXの状態は FAILED になり、終了日時に今の時刻が入る
+      # 問い: 取り消しのときと違い、車両が異常停止中・通信断でも待機中に戻している。これでよいか（DISPATCH-033 と食い違う）
+      Given タスクXが <状態> で、車両A（異常停止中）に割り当てられている
+      When オペレーターがタスクXの状態を失敗に変える
+      Then タスクXの状態は失敗になり、終了日時に今の時刻が入る
       And 車両Aの状態は待機中になる
       And 車両には何も送られない
 
       Examples:
         | 状態 |
-        | ASSIGNED |
-        | IN_PROGRESS |
+        | 割り当て済み |
+        | 実行中 |
 
     @DISPATCH-102 @未確認
     Scenario Outline: 決められた行き先以外には変えられない
       Given タスクXが <今> である
       When オペレーターがタスクXの状態を <行き先> に変える
-      Then 409 で「ステータスを <今> から <行き先> には変更できません」が返る
+      Then 409 で「ステータスを（今の状態）から（行き先）には変更できません」が返り、タスクXは<今>のままである
 
       Examples:
         | 今 | 行き先 |
-        | ASSIGNED | COMPLETED |
-        | IN_PROGRESS | ASSIGNED |
-        | COMPLETED | IN_PROGRESS |
-        | FAILED | COMPLETED |
-        | CANCELLED | PENDING |
+        | 割り当て済み | 完了 |
+        | 実行中 | 割り当て済み |
+        | 完了 | 実行中 |
+        | 失敗 | 完了 |
+        | 取り消し済み | 割り当て待ち |
 
   Rule: 内容（タイトル・地点・優先度・予定日時・自動割り当ての対象）を変えられるのは、割り当て待ちのタスクだけ
 
     @DISPATCH-110 @未確認
     Scenario: 割り当て待ちのタスクは内容を変えられ、すぐに自動割り当てを試す
-      Given タスクXが PENDING である
+      Given タスクXが割り当て待ちである
       When オペレーターがタスクXの優先度と目的地を変える
-      Then タスクXの内容が変わり、状態は PENDING のままである
+      Then タスクXの内容が変わり、状態は割り当て待ちのままである
       And タスクの履歴に「タスク内容を編集しました: priority, targetLocation」が残る
       And 見回りを待たずに自動割り当てが走る
 
@@ -239,8 +239,8 @@ Feature: タスクの手動の割り当て・車両からの進捗・状態と�
 
       Examples:
         | 状態 |
-        | ASSIGNED |
-        | IN_PROGRESS |
-        | COMPLETED |
-        | FAILED |
-        | CANCELLED |
+        | 割り当て済み |
+        | 実行中 |
+        | 完了 |
+        | 失敗 |
+        | 取り消し済み |
