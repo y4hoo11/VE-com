@@ -5,8 +5,9 @@
     ros2 run agv_main wasd_teleop --speed 0.2
 
     W / S   押している間 前進 / 後退
-    A / D   押している間 ハンドルを左 / 右に少しずつ切る（最大 60%）。Shift+A / Shift+D でいっぱいまで
-            W・S と一緒に使える。止まっているときはハンドルだけ動く。離すとまっすぐに戻る
+    A / D   1 回押すと 10% だけ切る（ちょい切り）。押しっぱなしで少しずつ切れていく（最大 60%）。
+            Shift+A / Shift+D でいっぱいまで。離すとまっすぐに戻る。
+            W・S と一緒に使える。止まっているときはハンドルだけ動く
     スペース 止まる（ハンドルはそのまま A・D で切れる）   + / -  速さを上げる / 下げる   Q  終わる
 
 キーを離すと止まる。押し始めは 0.6 秒、押しっぱなし（キーのくり返しが始まった後）は 0.15 秒で止まる
@@ -34,7 +35,8 @@ RATE_HZ = 20.0         # /cmd_vel を出す回数
 SPEED_STEP = 0.02      # + / - で変わる速さ [m/s]
 SPEED_MIN, SPEED_MAX = 0.12, 0.5   # 0.12 より遅いと ESC が動き出さない（robot.yaml の min_speed）
 STEER_LIMIT = 0.6      # A / D で切れる最大（ハンドルいっぱいの 60%）。Shift で 1.0
-STEER_UP = 1.25        # 押している間に切れていく速さ [1/s]（0.5 秒で 60%）
+STEER_TAP = 0.1        # 1 回押したときに切れる量（ちょい切り）
+STEER_UP = 1.25        # 押しっぱなし（くり返し中）に切れていく速さ [1/s]
 STEER_DOWN = 2.5       # 離したときに戻る速さ [1/s]
 STEER_ONLY_W = 0.5     # 止まっているとき: この回転指令でハンドルいっぱい（serial_bridge が「ハンドルだけ」に変換）
 
@@ -48,29 +50,35 @@ class WasdState:
         self.max_steer = math.radians(max_steer_deg)
         self.drive_dir = 0       # +1 前進 / -1 後退 / 0 止まる
         self.drive_until = 0.0
-        self.steer_dir = 0       # +1 左 / -1 右 / 0 まっすぐ
-        self.steer_until = 0.0
-        self.steer_limit = STEER_LIMIT
+        self.steer_until = 0.0   # この時刻まで A / D が押されている（過ぎたらまっすぐに戻す）
         self.steer = 0.0         # 今のハンドル（-1〜1。+ が左。いっぱいが 1）
         self._t: float | None = None
         self._last_key: dict[str, float] = {}
         self.quit = False
 
-    def _hold(self, c: str, now: float) -> float:
+    def _hold(self, c: str, now: float) -> tuple[float, float | None]:
+        """(離してから止めるまでの時間, くり返し中なら前回からの間隔 / 押し始めなら None)"""
         prev = self._last_key.get(c)
         self._last_key[c] = now
-        return REPEAT_HOLD_S if prev is not None and now - prev < REPEAT_GAP_S else HOLD_S
+        if prev is not None and now - prev < REPEAT_GAP_S:
+            return REPEAT_HOLD_S, now - prev
+        return HOLD_S, None
 
     def key(self, ch: str, now: float) -> None:
         c = ch.lower()
         if c in ("w", "s"):
             self.drive_dir = 1 if c == "w" else -1
-            self.drive_until = now + self._hold(c, now)
+            self.drive_until = now + self._hold(c, now)[0]
         elif c in ("a", "d"):
-            hold = self._hold(c, now)
-            self.steer_dir = 1 if c == "a" else -1
+            hold, gap = self._hold(c, now)
+            sign = 1.0 if c == "a" else -1.0
+            limit = 1.0 if ch.isupper() else STEER_LIMIT   # Shift でいっぱいまで
+            # 押し始め（1 回押し）は 10% だけ。押しっぱなしは時間に合わせて少しずつ
+            step = STEER_TAP if gap is None else STEER_UP * gap
+            if self.steer * sign < 0:
+                self.steer = 0.0                          # 反対に切っていたら、まずまっすぐにしてから
+            self.steer = sign * min(limit, abs(self.steer) + step)
             self.steer_until = now + hold
-            self.steer_limit = 1.0 if ch.isupper() else STEER_LIMIT   # Shift でいっぱいまで
             if self.drive_dir != 0 and now < self.drive_until:
                 self.drive_until = max(self.drive_until, now + hold)   # 走っている間にハンドルを切ったら、走るのも続ける
         elif c == " ":
@@ -84,19 +92,16 @@ class WasdState:
             self.quit = True
 
     def stop(self) -> None:
-        self.drive_dir = self.steer_dir = 0
+        self.drive_dir = 0
         self.drive_until = self.steer_until = 0.0
 
     def _update_steer(self, now: float) -> None:
+        """A / D が離されたら、まっすぐに戻していく（切る量はキーを押したときに決まる）"""
         dt = 0.0 if self._t is None else max(0.0, min(0.2, now - self._t))
         self._t = now
-        target = self.steer_dir * self.steer_limit if now < self.steer_until else 0.0
-        if target != 0.0 and (self.steer == 0.0 or (target > 0) == (self.steer > 0)) and abs(target) > abs(self.steer):
-            step = STEER_UP * dt        # 同じ向きに切っていく: ゆっくり
-        else:
-            step = STEER_DOWN * dt      # 戻す・反対に切る・上限を下げる: 速め
-        d = target - self.steer
-        self.steer = target if abs(d) <= step else self.steer + math.copysign(step, d)
+        if now >= self.steer_until and self.steer != 0.0:
+            step = STEER_DOWN * dt
+            self.steer = 0.0 if abs(self.steer) <= step else self.steer - math.copysign(step, self.steer)
 
     def twist(self, now: float) -> tuple[float, float]:
         self._update_steer(now)

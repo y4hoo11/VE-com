@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from agv_main.drive_model import CmdVelConverter, SpeedModel  # noqa: E402
 from agv_main.wasd_teleop import (  # noqa: E402
-    HOLD_S, REPEAT_HOLD_S, SPEED_MAX, SPEED_MIN, STEER_LIMIT, WasdState)
+    HOLD_S, REPEAT_HOLD_S, SPEED_MAX, SPEED_MIN, STEER_LIMIT, STEER_TAP, WasdState)
 
 VEH = {"wheelbase": 0.257, "max_steer_deg": 25.0}
 conv = CmdVelConverter(VEH, SpeedModel({}))
@@ -47,17 +47,21 @@ def test_release_after_repeat_stops_quickly():
     assert st.twist(1.5 + REPEAT_HOLD_S + 0.06)[0] == 0.0   # くり返し中に離したら 0.15 秒ほどで止まる
 
 
-def test_steering_ramps_and_is_limited():
+def test_tap_is_small_and_hold_ramps_to_limit():
     st = WasdState(speed=0.15)
-    hist = []
-    hold_key(st, "a", 0.0, 2.0, out=hist)
-    assert 0.0 < hist[2][0] < 0.3                 # 0.1 秒後はまだ少し
-    assert math.isclose(st.steer, STEER_LIMIT)    # いっぱいの 60% で止まる
-    hold_key(st, "A", 2.05, 3.5)                  # Shift でいっぱいまで
-    assert math.isclose(st.steer, 1.0)
+    st.key("a", 0.0)                              # 1 回押し → 10% だけ
+    st.twist(0.05)
+    assert math.isclose(st.steer, STEER_TAP)
     for i in range(20):                           # 離すとまっすぐに戻る
-        st.twist(3.6 + 0.05 * i)
+        st.twist(0.7 + 0.05 * i)
     assert st.steer == 0.0
+    hist = []
+    hold_key(st, "a", 2.0, 4.0, out=hist)         # 押しっぱなし → 少しずつ 60% まで
+    assert math.isclose(st.steer, STEER_LIMIT)
+    hold_key(st, "A", 4.05, 5.5)                  # Shift でいっぱいまで
+    assert math.isclose(st.steer, 1.0)
+    st.key("d", 5.6)                              # 反対を押したら、まずまっすぐ → 右へ 10%
+    assert math.isclose(st.steer, -STEER_TAP)
 
 
 def test_turn_while_driving_keeps_moving():

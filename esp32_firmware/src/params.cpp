@@ -34,7 +34,7 @@ int32_t clampParam(const char* name, int32_t v) {
   if (!strcmp(name, "steer_range_us") || !strcmp(name, "esc_fwd_us") || !strcmp(name, "esc_rev_us"))
     return constrain(v, 0, 700);
   if (!strcmp(name, "esc_mode")) return constrain(v, 0, 2);
-  if (!strcmp(name, "stop_brake_pm")) return constrain(v, 0, 1000);
+  if (!strcmp(name, "stop_brake_pm")) return constrain(v, 0, 600);
   if (!strcmp(name, "stop_brake_ms")) return constrain(v, 0, 2000);
   if (!strcmp(name, "ch_steer") || !strcmp(name, "ch_esc")) return constrain(v, 0, 15);
   return v;

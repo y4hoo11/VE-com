@@ -88,7 +88,7 @@ static void testStopBrake() {
   printf("[stop brake]\n");
   P = Params();
   P.max_thr = 200;
-  P.stop_brake_pm = 300;  // max_thr で 200 に抑えられる
+  P.stop_brake_pm = 400;  // max_thr（200）とは別に 400
   P.stop_brake_ms = 300;
   Drive d;
   d.begin();
@@ -97,7 +97,7 @@ static void testStopBrake() {
   run(d, 20, 0, 0);                   // 止まれ
   CHECK(g_pwm_us[P.ch_esc] < 1500);  // ブレーキ（後退側）
   CHECK(d.appliedThr() == 0);
-  CHECK(g_pwm_us[P.ch_esc] >= 1500 - (P.esc_deadband_us + 200 * (P.esc_rev_us - P.esc_deadband_us) / 1000));  // max_thr まで
+  CHECK(g_pwm_us[P.ch_esc] == 1500 - (P.esc_deadband_us + 400 * (P.esc_rev_us - P.esc_deadband_us) / 1000));  // 400‰
   run(d, 300, 0, 0);
   CHECK(g_pwm_us[P.ch_esc] == 1500);  // 時間が過ぎたら中立
   run(d, 500, 0, 0);
@@ -114,6 +114,12 @@ static void testStopBrake() {
   CHECK(d.reversing());
   run(d, 20, 0, 0);
   CHECK(g_pwm_us[P.ch_esc] == 1500);
+  // 600 より強くはならない
+  P.stop_brake_pm = 1000;
+  run(d, 500, 0, 200);
+  run(d, 20, 0, 0);
+  CHECK(g_pwm_us[P.ch_esc] == 1500 - (P.esc_deadband_us + 600 * (P.esc_rev_us - P.esc_deadband_us) / 1000));
+  run(d, 400, 0, 0);
   // 0 にすると使わない
   P.stop_brake_ms = 0;
   run(d, 500, 0, 200);
