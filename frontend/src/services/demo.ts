@@ -58,6 +58,7 @@ type DemoTask = {
   createdByUser: { username: string };
   progress: number | null;
   histories: DemoHistory[];
+  reissuedFrom?: string; // 再発行で作ったタスクなら、元のタスクの ID（同じタスクからの再発行は1回だけ）
 };
 type DemoLog = { id: string; vehicleId: string | null; level: Level; message: string; details: Record<string, unknown> | null; timestamp: string };
 
@@ -671,9 +672,9 @@ function assignTask(body: Record<string, unknown>, note?: string): Result {
   if (t.status !== 'PENDING') return fail(409, 'このタスクは割り当て待ちではありません');
   if (v.status === 'OFFLINE') return fail(409, 'この車両は通信断のため割り当てられません');
   if (v.status === 'ERROR') return fail(409, 'この車両は異常停止中のため割り当てられません');
-  if (v.taskId || v.mode === 'GOTO') return fail(409, 'この車両は別のタスクを実行中です');
+  if (v.taskId || v.mode === 'GOTO') return fail(409, 'この車両はほかのタスクを持っているため割り当てられません');
   if (v.manual) return fail(409, 'この車両は手動操縦中のため割り当てられません');
-  if (v.battery < ops.battMin) return fail(409, `電池残量が ${ops.battMin}% 未満のため割り当てられません`);
+  if (v.battery < ops.battMin) return fail(409, `この車両は電池残量が「割り当てない電池残量」（${ops.battMin}%）未満のため割り当てられません`);
 
   t.assignedVehicleId = v.id;
   t.progress = 0;
@@ -1010,6 +1011,21 @@ function route(method: string, path: string, params: Record<string, unknown>, bo
       }
       fire('tasks:changed');
       return ok({ ok: true });
+    }
+    case 'POST /tasks/:id/reissue': {
+      const t = tasks.find((x) => x.id === id);
+      if (!t) return fail(404, 'タスクが見つかりません');
+      if (!['FAILED', 'CANCELLED'].includes(t.status)) return fail(409, '失敗・取り消し済みのタスクだけ再発行できます');
+      if (tasks.some((x) => x.reissuedFrom === t.id)) return fail(409, 'このタスクはもう再発行しました');
+      const n = makeTask(t.title, t.startLocation, t.targetLocation, t.priority);
+      n.scheduledAt = t.scheduledAt;
+      n.autoAssign = t.autoAssign;
+      n.createdByUser = { username: 'demo' };
+      n.reissuedFrom = t.id;
+      n.histories = [{ status: 'PENDING', note: `タスク「${t.title}」から再発行しました（操作: demo）`, timestamp: iso() }];
+      tasks.unshift(n);
+      fire('tasks:changed');
+      return ok(n, 201);
     }
     case 'GET /logs':
       return getLogs(params);

@@ -51,3 +51,7 @@ firmware/.pio/
 firmware/.clang_complete
 firmware/.gcc-flags.json
 /generated/prisma
+
+# 変異テスト（StrykerJS）
+backend/reports/
+backend/.stryker-tmp/

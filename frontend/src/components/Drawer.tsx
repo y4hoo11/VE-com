@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { ERR, PHASE, rosModeText, wpByName, type Vehicle } from '../store/data'; // rosModeText を追加 K
 import {
   askCancel,
+  reissueTask,
   askClear,
   askHome,
   closeDrawer,
@@ -292,6 +293,11 @@ function TaskBody({ id }: { id: string }) {
         {active && (
           <Btn size="sm" variant="dangerO" op onClick={() => askCancel(t.id)}>
             中止…
+          </Btn>
+        )}
+        {(t.status === 'FAILED' || t.status === 'CANCELLED') && (
+          <Btn size="sm" op onClick={() => void reissueTask(t.id)}>
+            再発行
           </Btn>
         )}
       </div>

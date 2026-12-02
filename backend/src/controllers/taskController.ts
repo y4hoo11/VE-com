@@ -9,7 +9,7 @@ import { emergencyState } from '../services/emergencyState';
 import { autoDispatchService } from '../services/autoDispatchService';
 import { vehicleBlocker } from '../services/autoDispatchPlan';
 import { requestDispatch } from '../services/dispatchTrigger';
-import { TaskStatus, VehicleStatus, LogLevel } from '@prisma/client';
+import { Prisma, TaskStatus, VehicleStatus, LogLevel } from '@prisma/client';
 import { loadOpsSettings } from './settingsController';
  
 // ヘルパー関数: string | string[] から安全に単一の string を取り出す
@@ -229,7 +229,7 @@ export const deleteTask = async (req: Request, res: Response) => {
         socketService.broadcastVehicleUpdate({ id: outcome.vehicleId, status: VehicleStatus.IDLE });
       }
       if (!mqttService.isConnected()) {
-        warning = 'MQTTブローカーに接続されていないため、中止の命令がまだ車両に届いていません';
+        warning = '車両との通信網につながっていないため、中止の命令がまだ車両に届いていません';
       }
     }
 
@@ -243,6 +243,67 @@ export const deleteTask = async (req: Request, res: Response) => {
     console.error('タスク削除エラー:', error);
     // 内部エラーの詳細はクライアントに返さない
     res.status(500).json({ error: 'タスクの削除に失敗しました' });
+  }
+};
+
+/**
+ * POST /api/tasks/:id/reissue
+ * 失敗・取り消し済みのタスクと同じ中身の新しいタスクを、割り当て待ちで作る。元のタスクは変えない
+ * 同じタスクからの再発行は1回だけ（tasks.reissued_from_task_id が一意）
+ * （spec/dispatch/reissue-task.feature の DISPATCH-120〜125）
+ */
+const REISSUABLE: TaskStatus[] = [TaskStatus.FAILED, TaskStatus.CANCELLED];
+const ALREADY_REISSUED = 'このタスクはもう再発行しました';
+
+export const reissueTask = async (req: Request, res: Response) => {
+  try {
+    const taskId = getStringParam(req.params.id);
+    if (!taskId) return res.status(400).json({ error: 'タスクIDは必須です' });
+    const actor = req.user;
+
+    const source = await prisma.task.findUnique({ where: { id: taskId } });
+    if (!source) return res.status(404).json({ error: 'タスクが見つかりません' });
+    if (!REISSUABLE.includes(source.status)) {
+      return res.status(409).json({ error: '失敗・取り消し済みのタスクだけ再発行できます' });
+    }
+    if (await prisma.task.findUnique({ where: { reissuedFromTaskId: source.id }, select: { id: true } })) {
+      return res.status(409).json({ error: ALREADY_REISSUED });
+    }
+
+    const created = await prisma.$transaction(async (tx) => {
+      const task = await tx.task.create({
+        data: {
+          title: source.title,
+          startLocation: source.startLocation,
+          targetLocation: source.targetLocation,
+          priority: source.priority,
+          scheduledAt: source.scheduledAt,
+          autoAssign: source.autoAssign,
+          createdByUserId: actor?.id ?? null,
+          status: TaskStatus.PENDING,
+          reissuedFromTaskId: source.id,
+        },
+      });
+      await tx.taskHistory.create({
+        data: {
+          taskId: task.id,
+          status: TaskStatus.PENDING,
+          note: `タスク「${source.title}」から再発行しました（操作: ${actor?.username ?? '不明'}）`,
+        },
+      });
+      return task;
+    });
+
+    socketService.broadcastTasksChanged();
+    res.status(201).json(created);
+    requestDispatch('タスクの再発行');
+  } catch (error) {
+    // 2人がほぼ同時に押したとき、上の確かめを両方がすり抜けても、一意の制約で後のほうが断られる
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return res.status(409).json({ error: ALREADY_REISSUED });
+    }
+    console.error('タスク再発行エラー:', error);
+    res.status(500).json({ error: 'タスクの再発行に失敗しました' });
   }
 };
 
@@ -309,7 +370,7 @@ export const assignTask = async (req: Request, res: Response) => {
       return res.status(409).json({ error: `この車両は${ng}のため割り当てられません` });
     }
 
-    // 「別のタスクを実行中」は assignTask の中で確かめるので、ここでは空にして渡す
+    // 「ほかのタスクを持っている」は assignTask の中で確かめるので、ここでは空にして渡す
     const updatedTask = await dispatchService.assignTask(tId, vId, { source: 'manual', check: (fresh) => vehicleBlocker(fresh, blockerCtx([])) });
     res.json(updatedTask);
   } catch (error) {
