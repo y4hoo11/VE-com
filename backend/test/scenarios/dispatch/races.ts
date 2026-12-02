@@ -3,8 +3,8 @@
 // backend がどの行をどの順でロックするか（backend/src を読んで確かめた）：
 //   - 割り当て（src/dispatch/application/assignTask.ts）… 車両の行を SELECT … FOR UPDATE → 最新の車両で確かめ直す → タスクを PENDING のときだけ書き換える
 //   - 取り消し（src/dispatch/application/cancelTask.ts）… 担当の車両があれば車両の行 → タスクの行の順に SELECT … FOR UPDATE（割り当て待ちのタスクはタスクの行だけ）
-//   - 車両からの進捗（taskProgressService.ts）… タスクを読む（ロックしない）→ 終わっていないときだけ書く（UPDATE。行ロックを取る）
-//   - 再発行（taskController.ts の reissueTask）… 再発行済みかを読む（ロックしない）→ 新しいタスクを INSERT（reissued_from_task_id の一意の索引）
+//   - 車両からの進捗（dispatch/application/taskProgress.ts）… タスクを読む（ロックしない）→ 終わっていないときだけ書く（UPDATE。行ロックを取る）
+//   - 再発行（dispatch/application/reissueTask.ts）… 再発行済みかを読む（ロックしない）→ 新しいタスクを INSERT（reissued_from_task_id の一意の索引）
 import type { ApiClient, HeldLock } from '../../support';
 import { lockRow, waitForLockWaiters } from '../../support';
 
@@ -17,7 +17,7 @@ export const SQL = {
   lockVehicle: /FROM vehicles WHERE id = \$1 FOR UPDATE/,
   /** 取り消しがタスクの行をロックする（src/dispatch/outbound/prismaDispatchRepositories.ts） */
   lockTask: /FROM tasks WHERE id = \$1 FOR UPDATE/,
-  /** タスクの行を書き換える（taskProgressService.ts の updateMany など） */
+  /** タスクの行を書き換える（進捗の受信の条件付きの書き換えなど） */
   updateTask: /^UPDATE "public"\."tasks"/,
   /** タスクを作る（再発行） */
   insertTask: /^INSERT INTO "public"\."tasks"/,
