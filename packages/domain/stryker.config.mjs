@@ -3,13 +3,26 @@
 //   - dispatch/assignment.ts … 割り当ての決め方（backend の autoDispatchPlan.ts から移した）
 //   - dispatch/task.ts・vehicle.ts … 取り消しの判断、取り消し・手で終わらせたあとに車両を待機中に戻すか
 //   - dispatch/lifecycle.ts … 編集・状態の手動の変更・再発行・車両からの進捗のルール、優先度の丸め
+//   - safety/emergency.ts … 緊急停止の原因の分類・ラッチと解除・記録からの読み直し（backend の safety/emergencyState.ts から移した）
+//   - fleet-monitoring/vehicleCopy.ts・vehicleRegistration.ts … 車両の状態の写しの更新規則・通信の途切れ・登録の値
+//   - remote-operation/manualDrive.ts・vehicleCommand.ts … 手動操縦の占有・速さ・タイムアウト、単発の命令
 // 使うテストは src の単体テスト（vitest。設定ファイルは無く、既定の *.test.ts）。
 // StrykerJS は backend の devDependencies（ルートの node_modules に入る）を使う。版の固定は backend/package.json
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {
   testRunner: 'vitest',
   plugins: ['@stryker-mutator/vitest-runner'],
-  mutate: ['src/dispatch/assignment.ts', 'src/dispatch/task.ts', 'src/dispatch/vehicle.ts', 'src/dispatch/lifecycle.ts'],
+  mutate: [
+    'src/dispatch/assignment.ts',
+    'src/dispatch/task.ts',
+    'src/dispatch/vehicle.ts',
+    'src/dispatch/lifecycle.ts',
+    'src/safety/emergency.ts',
+    'src/fleet-monitoring/vehicleCopy.ts',
+    'src/fleet-monitoring/vehicleRegistration.ts',
+    'src/remote-operation/manualDrive.ts',
+    'src/remote-operation/vehicleCommand.ts',
+  ],
   coverageAnalysis: 'perTest',
   incremental: true,
   incrementalFile: 'reports/stryker-incremental.json',
