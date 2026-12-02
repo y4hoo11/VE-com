@@ -55,12 +55,13 @@ export function startBackend() {
   socketServer.onConnection(remoteOperation.socketHandlers);
   socketServer.init(httpServer, auth.authenticate);
 
-  // 車両（MQTT の受信）：種類ごとに各コンテキストの入口へ。車両ごとに1列で処理する（shared/mqttInbox.ts）
+  // 車両（MQTT の受信）：種類ごとに各コンテキストの入口へ（shared/mqttInbox.ts）。
+  // 渡し方は入口が決める：緊急停止・経路・障害物の距離は列に入れずすぐ、定期報告は最新の1件だけ、ほかは車両ごとに1列で届いた順に
   const inbox = new MqttInbox(mqttClient);
   const fleet = fleetMonitoring.mqttReceivers;
   inbox.on('telemetry', fleet.telemetry);
   inbox.on('emergency', safety.emergencyReceiver);
-  inbox.on('task', dispatch.taskProgressReceiver); // タスクの進捗は運行管理の入口へ
+  inbox.on('task', { receive: dispatch.taskProgressReceiver }); // タスクの進捗は運行管理の入口へ（列で届いた順に）
   inbox.on('path', fleet.path);
   inbox.on('online', fleet.online);
   inbox.on('clearance', fleet.clearance);

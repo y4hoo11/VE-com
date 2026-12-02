@@ -12,8 +12,6 @@ export interface TelemetryStatusUpdate {
   next: VehicleStatus | undefined;
   /** 通信断から戻した（記録に残す） */
   backOnline: boolean;
-  /** 異常の原因が消えた（車両が異常以外を知らせた）。安全が覚えている原因を忘れる */
-  emergencyCleared: boolean;
 }
 
 /** 定期報告が、異常の原因が消えたこと（異常以外の状態）を知らせているか（ラッチしない異常から自動で戻った） */
@@ -25,7 +23,7 @@ export function telemetryClearsEmergency(sent: unknown): boolean {
  * 定期報告（telemetry）の status から、写しの状態を決める（FLEET-002〜008）。
  *   - 届いた状態があれば、そのまま写す
  *   - 状態の無い報告（ラズパイ）は、通信断のときだけ待機中に戻す。ほかは変えない
- *   - 異常以外が届いたら、異常の原因は消えた（ラッチしない異常から自動で戻った）
+ * 異常の原因が消えたか（異常以外が届いた）は telemetryClearsEmergency（届いたその場で見る）
  * prev は今の写しの状態（未登録なら null）
  */
 export function telemetryStatusUpdate(prev: VehicleStatus | null, sent: unknown): TelemetryStatusUpdate {
@@ -34,16 +32,15 @@ export function telemetryStatusUpdate(prev: VehicleStatus | null, sent: unknown)
   return {
     next: sentStatus ?? (backOnline ? VehicleStatus.IDLE : undefined),
     backOnline,
-    emergencyCleared: telemetryClearsEmergency(sent),
   };
 }
 
 /**
  * 未登録の車両から定期報告が届いて登録するときの状態（FLEET-001・007）。
- * 今のコードは、届いた status を確かめずに使い、無ければ待機中にする（形の違う値は DB が断る）
+ * 今のコードは、届いた status を確かめずに（文字でなくても）使い、無ければ待機中にする（形の違う値は DB が断り、登録されない）
  */
-export function statusForNewVehicle(sent: unknown): string {
-  return (typeof sent === 'string' && sent) || VehicleStatus.IDLE;
+export function statusForNewVehicle(sent: unknown): unknown {
+  return sent || VehicleStatus.IDLE;
 }
 
 /**

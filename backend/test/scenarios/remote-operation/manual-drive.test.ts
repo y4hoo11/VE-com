@@ -72,8 +72,13 @@ test('（今の動き）ほかの人が操縦中の車両は、始められず�
   expect(await firstScreen.emit('manual_drive', { vehicleId: id, linear: 0.1, angular: 0 })).toEqual({ ok: true });
 
   await world.flushCommands(first);
-  // 前のテストの命令が遅れて届くことがあるので、この車両の分だけを見る（16.1）
-  expect(world.vehicles.commandsFor(id)).toEqual([{ action: 'MANUAL_DRIVE', linear: 0.1, angular: 0 }]);
+  // 前のテストの命令が遅れて届くことがあるので、この車両の分だけを見る（16.1）。
+  // 先の人の速さより前には何も送られていない（後の人の速さも 0 も送られていない）。
+  // そのあとには、手動操縦の見回り（0.6 秒速さが途切れたら止める。本物の時計）の止める指示（速さ 0）だけが入りうる
+  const commands = world.vehicles.commandsFor(id);
+  expect(commands[0]).toEqual({ action: 'MANUAL_DRIVE', linear: 0.1, angular: 0 });
+  expect(commands.slice(1).every((c) => c.action === 'MANUAL_DRIVE' && c.linear === 0 && c.angular === 0)).toBe(true);
+  expect(commands.length).toBeLessThanOrEqual(2);
 });
 
 test('（今の動き）同じ利用者でも、別の画面からは操縦できない', async () => {

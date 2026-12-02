@@ -9,13 +9,15 @@
 //   - 本当に backend を再起動したあとの復元 … backend はファイルごとに1つなので、「backend が覚えていない車両」（MQTT で知らせず、DB に記録だけを置いた車両）で代える
 import { expect, test } from 'vitest';
 import { LogLevel, Prisma, VehicleStatus } from '@prisma/client';
-import { eventually, givenVehicle, setupScenario, testDb, type ApiClient, type Screen } from '../../support';
+import { eventually, givenTask, givenVehicle, lockRow, setupScenario, testDb, waitForLockWaiters, type ApiClient, type Screen } from '../../support';
 
 const world = setupScenario();
 
 const REFUSED_COMMAND = { ok: false, error: '異常中の車両には送れません。先に緊急状態を解除してください' };
 const REFUSED_DRIVE = { ok: false, error: '異常中の車両は操縦できません。先に緊急状態を解除してください' };
 const LOOKBACK_MS = 10 * 60 * 1000;
+const STOP_DRIVING = { action: 'MANUAL_DRIVE', linear: 0, angular: 0 };
+const isEqual = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 const vehicle = (id: string) => testDb().vehicle.findUnique({ where: { id } });
 const setPose = (screen: Screen, vehicleId: string) => screen.emit('vehicle_command', { vehicleId, type: 'SET_POSE', x: 1, y: 2, theta: 0 });
@@ -44,13 +46,15 @@ test('（今の動き）Web からの緊急停止は、車両に EMERGENCY_STOP 
   const viewerScreen = await world.openScreen(viewer);
   expect(await viewerScreen.emit('manual_emergency_stop', { vehicleId: id })).toEqual({ ok: true });
 
-  // 緊急停止 → 手動操縦の停止（速さ 0）の順に届く
-  await world.vehicles.waitForCommand(id, (c) => c.action === 'MANUAL_DRIVE' && c.linear === 0);
-  expect(world.vehicles.commandsFor(id)).toEqual([
-    { action: 'MANUAL_DRIVE', linear: 0.2, angular: 0 },
-    { action: 'EMERGENCY_STOP' },
-    { action: 'MANUAL_DRIVE', linear: 0, angular: 0 },
-  ]);
+  // 緊急停止 → 手動操縦の停止（速さ 0）の順に届く。
+  // 緊急停止より前には、手動操縦の見回り（0.6 秒速さが途切れたら止める。本物の時計）の止める指示（速さ 0）が入ることがあるので、それは数えない
+  await eventually(async () => {
+    const commands = world.vehicles.commandsFor(id);
+    const estopAt = commands.findIndex((c) => c.action === 'EMERGENCY_STOP');
+    expect(estopAt).toBeGreaterThan(0);
+    expect(commands.slice(0, estopAt).filter((c) => !isEqual(c, STOP_DRIVING))).toEqual([{ action: 'MANUAL_DRIVE', linear: 0.2, angular: 0 }]);
+    expect(commands.slice(estopAt)).toEqual([{ action: 'EMERGENCY_STOP' }, STOP_DRIVING]);
+  });
   await eventually(async () => {
     const logs = await testDb().vehicleLog.findMany({ where: { vehicleId: id }, orderBy: { id: 'asc' } });
     expect(logs.map((l) => ({ level: l.logLevel, message: l.message }))).toEqual(
@@ -62,6 +66,46 @@ test('（今の動き）Web からの緊急停止は、車両に EMERGENCY_STOP 
     );
     expect(logs).toHaveLength(3);
   });
+});
+
+test('（今の動き）同じ車両の定期報告が DB で待たされていても、車両からの緊急停止はすぐラッチを立てる。経路・障害物の距離はすぐ画面に届く', async () => {
+  const id = 'S-estop-db-busy';
+  const taskX = 'X-estop-db-busy';
+  await givenVehicle({ id });
+  await givenTask({ id: taskX, title: 'タスクX', startLocation: 'Dock-A', targetLocation: 'Dock-B' });
+  const operator = await world.api.loginAs('OPERATOR');
+  const screen = await world.openScreen(operator);
+
+  // テストが車両の行をロックし、定期報告の書き込みを DB で止める（DB が遅い・運行管理が車両の行をロックしている間の代わり）
+  const lock = await lockRow('vehicles', id);
+  await world.vehicles.telemetry(id, { battery: 70 });
+  await waitForLockWaiters(/vehicles/);
+  // 列で待つ定期報告（緊急停止より前の状態。緊急停止が届いたら捨てる）
+  await world.vehicles.telemetry(id, { battery: 69, status: VehicleStatus.RUNNING });
+
+  // 車両から緊急停止が届く → 定期報告を待たずにラッチが立ち、手動の割り当てが緊急停止を理由に断られる
+  await world.vehicles.emergency(id, { code: 'ESTOP_BUTTON', reason: '非常停止ボタン' });
+  await eventually(async () => {
+    const res = await operator.post('/tasks/assign', { taskId: taskX, vehicleId: id });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'この車両は緊急停止の解除待ちのため割り当てられません' });
+  });
+
+  // 経路・障害物の距離は、DB を待たずに画面に届く（ロックはまだ持っている）
+  await world.vehicles.publish(id, 'clearance', { scan8: [1, 1, 1, 1, 1, 1, 1, 1], usFront: 0.5 });
+  expect(await screen.waitForEvent('vehicle:clearance', (p: Record<string, unknown>) => p.id === id)).toEqual({ id, scan8: [1, 1, 1, 1, 1, 1, 1, 1], usFront: 0.5 });
+  await world.vehicles.publish(id, 'path', { points: [[0, 0]], goal: { x: 1, y: 2 } });
+  expect(await screen.waitForEvent('vehicle:path', (p: Record<string, unknown>) => p.id === id)).toEqual({ id, points: [{ x: 0, y: 0 }], goal: { x: 1, y: 2 } });
+  expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE); // DB にはまだ書けていない
+
+  // ロックを放すと、異常停止中になって記録に残る（列で待っていた古い定期報告で上書きしない）
+  await lock.commit();
+  await eventually(async () => expect(await testDb().vehicleLog.count({ where: { vehicleId: id, logLevel: LogLevel.ERROR } })).toBe(1));
+  await screen.waitForEvent('vehicle:update', (p: Record<string, unknown>) => p.id === id && p.status === VehicleStatus.ERROR);
+  const after = await vehicle(id);
+  expect(after).toMatchObject({ status: VehicleStatus.ERROR, batteryLevel: 70 });
+  const task = await testDb().task.findUniqueOrThrow({ where: { id: taskX } });
+  expect(task).toMatchObject({ status: 'PENDING', assignedVehicleId: null });
 });
 
 test.each([['LOCALIZATION_LOST'], ['BLOCKED'], ['US_STOP'], ['COMM_LOST']])(
