@@ -1,5 +1,6 @@
 # 夜間に回す変異テスト（docs/architecture.md の 15章の 7・17章）。マージは止めない。最初は結果を知らせるだけ
-# 前回の結果（stryker-incremental.json）を引き継ぎ、変わったところだけを調べ直す。毎月1日は全部を調べ直す
+# StrykerJS は前回の結果（stryker-incremental.json）を引き継ぎ、変わったところだけを調べ直す。毎月1日は全部を調べ直す
+# mutmut（車両側の Python）は数分で終わるので、毎回全部を調べ直す
 name: 変異テスト
 
 on:
@@ -60,8 +61,7 @@ jobs:
               const total = killed + c("Survived") + c("NoCoverage");
               return `| ${f} | ${total ? ((killed / total) * 100).toFixed(1) : "-"}% | ${c("Survived")} | ${c("NoCoverage")} |`;
             });
-            console.log(["## 変異テスト", "", "| ファイル | 点数 | 生き残り | テストが通らない |", "|---|---|---|---|", ...rows].join("
-"));
+            console.log(["## 変異テスト", "", "| ファイル | 点数 | 生き残り | テストが通らない |", "|---|---|---|---|", ...rows].join("\n"));
           ' >> "$GITHUB_STEP_SUMMARY"
       - name: 結果を残す（次の回で使う）
         if: always()
@@ -75,4 +75,58 @@ jobs:
         with:
           name: stryker-report-${{ matrix.key }}
           path: ${{ matrix.dir }}/reports/mutation/
+          retention-days: 30
+
+  mutmut:
+    name: 変異テスト（mutmut・車両側の Python）
+    runs-on: ubuntu-24.04
+    container: python:3.10-slim # ci.yml の pytest と同じ（ROS 2 Humble と同じ Python 3.10）
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: pip install --disable-pip-version-check -r ci/requirements-mutation.txt
+      # 対象とテストは、各パッケージの setup.cfg の [mutmut] で絞っている（docs/architecture.md の 13章の中心部だけ）
+      - name: 変異テスト（agv_main）
+        working-directory: edge_ai/ros2_ws/src/agv_main
+        run: |
+          mutmut run
+          mutmut results --all true > mutants/results.txt
+      - name: 変異テスト（agv_navigation）
+        if: always()
+        working-directory: edge_ai/ros2_ws/src/agv_navigation
+        run: |
+          PYTHONPATH="$PWD/../agv_main" mutmut run
+          mutmut results --all true > mutants/results.txt
+      - name: 結果の要約を出す（Actions の画面の Summary に出る）
+        if: always()
+        working-directory: edge_ai/ros2_ws/src
+        shell: python
+        run: |
+          # results.txt の行は「    agv_main.safety.x_関数名__mutmut_3: survived」の形
+          import collections, os, pathlib
+          rows = collections.defaultdict(collections.Counter)
+          for p in pathlib.Path(".").glob("*/mutants/results.txt"):
+              for line in p.read_text(encoding="utf-8").splitlines():
+                  name, _, status = line.strip().rpartition(": ")
+                  if name:
+                      rows[name.split(".x")[0].replace(".", "/") + ".py"][status] += 1
+          out = ["## 変異テスト（mutmut）", ""]
+          if not rows:
+              out.append("結果がありません")
+          else:
+              out += ["| ファイル | 点数 | 生き残り | テストが通らない |", "|---|---|---|---|"]
+              for f, c in sorted(rows.items()):
+                  killed = c["killed"] + c["timeout"]
+                  total = killed + c["survived"] + c["no tests"]
+                  score = f"{killed / total * 100:.1f}%" if total else "-"
+                  out.append(f"| {f} | {score} | {c['survived']} | {c['no tests']} |")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as s:
+              s.write("\n".join(out) + "\n")
+      - name: 結果を残す（変異の中身は、手元で mutmut show <名前> で見る）
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: mutmut-report
+          path: |
+            edge_ai/ros2_ws/src/*/mutants/results.txt
+            edge_ai/ros2_ws/src/*/mutants/mutmut-stats.json
           retention-days: 30
