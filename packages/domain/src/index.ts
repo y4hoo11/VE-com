@@ -6,3 +6,4 @@ export const DOMAIN_PACKAGE = '@ve-con/domain';
 export * from './dispatch/task.js';
 export * from './dispatch/vehicle.js';
 export * from './dispatch/assignment.js';
+export * from './dispatch/lifecycle.js';

@@ -2,9 +2,10 @@
 // 運行管理の application が外を呼ぶ口（ポート）。実装は dispatch/outbound/、組み立ては main/dispatch.ts（docs/architecture.md の 11・12章）。
 // application は Prisma・MQTT・Express・socket.io を import しない。ここに書く型も、DB や通信の形ではなく、運行管理の言葉で書く
 //
-// ロックを取る順番（11.1）：**いつも 車両 → タスク**。割り当ても取り消しも、この順番でロックする（デッドロックを避けるため）。
-// 状態を書き換えるときは、**今の状態が from のときだけ**書き換える（changeStatusIf・assignIfPending）。書き換えなかったら false
-import type { PlanTask, PlanVehicle, Point, TaskStatus, VehicleStatus } from '@ve-con/domain';
+// ロックを取る順番（11.1）：**いつも 車両 → タスク**。割り当て・取り消し・状態の手動の変更は、この順番でロックする（デッドロックを避けるため）。
+// 状態を書き換えるときは、**今の状態が from のときだけ**書き換える（changeStatusIf・assignIfPending・updateIf）。書き換えなかったら false（null）。
+// 車両からの進捗はロックしない。「終わっていないときだけ」書く（reportProgressIfUnfinished）
+import type { PlanTask, PlanVehicle, Point, TaskPhase, TaskStatus, VehicleStatus } from '@ve-con/domain';
 import type { UnitOfWork } from '../../shared/application/unitOfWork';
 
 export type { Clock } from '../../shared/application/clock';
@@ -29,6 +30,76 @@ export interface TaskRecord {
   reissuedFromTaskId: string | null;
 }
 
+/** 新しく作るタスク */
+export interface NewTask {
+  title: string;
+  status: TaskStatus;
+  startLocation: string | null;
+  targetLocation: string | null;
+  priority: number;
+  scheduledAt: Date | null;
+  autoAssign: boolean;
+  createdByUserId: string | null;
+  /** 再発行で作るときの元のタスク。同じタスクからは1つしか作れない（作れなければ AlreadyReissuedError） */
+  reissuedFromTaskId?: string;
+}
+
+/** タスクの内容（編集できる項目） */
+export interface TaskContent {
+  title?: string;
+  priority?: number;
+  startLocation?: string | null;
+  targetLocation?: string | null;
+  scheduledAt?: Date | null;
+  autoAssign?: boolean;
+}
+
+/** タスクの書き換え（内容と状態と日時） */
+export interface TaskChange extends TaskContent {
+  status?: TaskStatus;
+  startedAt?: Date;
+  completedAt?: Date;
+}
+
+/** 同じタスクからもう再発行していた（同時に再発行して、先を越された）。出口が投げ、ユースケースが受け止める */
+export class AlreadyReissuedError extends Error {
+  constructor(sourceTaskId: string) {
+    super(`タスク ${sourceTaskId} はもう再発行されています`);
+    this.name = 'AlreadyReissuedError';
+  }
+}
+
+/** 一覧・1件で返すタスク（担当の車両と作成者を付ける。担当の車両の項目は、運行管理は見ないのでそのまま渡す） */
+export interface TaskView extends TaskRecord {
+  assignedVehicle: unknown;
+  createdByUser: { id: string; username: string; email: string } | null;
+}
+
+/** タスクの履歴1件（id は文字列にしたもの） */
+export interface TaskHistoryRecord {
+  id: string;
+  taskId: string;
+  status: TaskStatus;
+  note: string | null;
+  timestamp: Date;
+}
+
+/** 1件で返すタスク（履歴は古い順） */
+export interface TaskDetail extends TaskView {
+  histories: TaskHistoryRecord[];
+}
+
+/** タスク一覧の絞り込みと並び */
+export interface TaskListQuery {
+  /** この状態のものだけ（無ければ全部） */
+  statuses?: readonly TaskStatus[];
+  /** この状態のものを除く */
+  excludeStatus?: TaskStatus;
+  /** newest … 作った日時の新しい順。recentlyFinished … 終わった日時の新しい順（無いものは後）→ 更新の新しい順 */
+  order: 'newest' | 'recentlyFinished';
+  limit?: number;
+}
+
 /** 割り当ての判断に使う車両 */
 export type VehicleRecord = PlanVehicle;
 
@@ -51,13 +122,21 @@ export interface AssignBasis {
 export type TaskHistoryEvent =
   | { kind: 'ASSIGNED'; source: AssignSource; vehicleId: string; basis: AssignBasis | null }
   | { kind: 'CANCELLED'; title: string; actorName: string } // 割り当て待ちを取り消した
-  | { kind: 'ABORTED'; title: string; actorName: string }; // 割り当て済み・実行中を中止した
+  | { kind: 'ABORTED'; title: string; actorName: string } // 割り当て済み・実行中を中止した
+  | { kind: 'CREATED'; userId: string | null }
+  | { kind: 'REISSUED'; sourceTitle: string; actorName: string }
+  | { kind: 'STATUS_CHANGED'; from: TaskStatus; to: TaskStatus; actorId: string } // 手で状態を変えた
+  | { kind: 'EDITED'; fields: string[]; actorId: string } // 内容を編集した（fields … 変えた項目の名前）
+  | { kind: 'PROGRESS'; phase: TaskPhase | null; message: string }; // 車両から進捗が届いた
 
 /** 車両の記録（DB の vehicle_logs。画面のお知らせにも出る）に残す出来事 */
 export type VehicleLogEvent =
   | { kind: 'TASK_ASSIGNED'; title: string; source: AssignSource; basis: AssignBasis | null }
   | { kind: 'TASK_ABORTED'; title: string; actorName: string }
-  | { kind: 'AUTO_ASSIGN_FAILED'; title: string };
+  | { kind: 'AUTO_ASSIGN_FAILED'; title: string }
+  | { kind: 'TASK_PROGRESS'; title: string; status: TaskStatus; phase: TaskPhase | null; message: string }
+  /** タスクでない移動（地点へ移動・ホームへ戻る）が終わった */
+  | { kind: 'MOVE_FINISHED'; command: 'GOTO' | 'RETURN_HOME'; goal: string; result: 'COMPLETED' | 'FAILED'; message: string };
 
 // ---- UnitOfWork の中で使うリポジトリ（トランザクションの中で読み書き・ロックする）----
 
@@ -71,6 +150,12 @@ export interface TaskRepository {
   changeStatusIf(taskId: string, from: TaskStatus, to: TaskStatus, opts?: { completedAt?: Date }): Promise<boolean>;
   /** その車両が受け持っている（割り当て済み・実行中の）タスクの数。exceptTaskId は数えない */
   countActiveForVehicle(vehicleId: string, exceptTaskId?: string): Promise<number>;
+  /** タスクを作る。再発行で、同じタスクからもう作られていたら AlreadyReissuedError を投げる（トランザクションは取り消される） */
+  create(task: NewTask): Promise<TaskRecord>;
+  /** 今の状態が from のときだけ書き換え、書き換えたあとのタスクを返す（書き換えなかったら null） */
+  updateIf(taskId: string, from: TaskStatus, change: TaskChange): Promise<TaskRecord | null>;
+  /** 車両からの進捗。終わっていない（完了・失敗・取り消し済みでない）ときだけ書き換える。ロックは取らない */
+  reportProgressIfUnfinished(taskId: string, change: TaskChange & { status: TaskStatus }): Promise<boolean>;
 }
 
 export interface VehicleRepository {
@@ -104,6 +189,17 @@ export interface DispatchReader {
   vehicles(): Promise<VehicleRecord[]>;
   /** 割り当て済み・実行中のタスクを持っている車両 */
   vehicleIdsWithActiveTasks(): Promise<string[]>;
+  findTask(taskId: string): Promise<TaskRecord | null>;
+  findVehicle(vehicleId: string): Promise<VehicleRecord | null>;
+  /** その車両が受け持っている（割り当て済み・実行中の）タスクの数 */
+  countActiveForVehicle(vehicleId: string): Promise<number>;
+  /** そのユーザーがいるか（作成者に記録してよいか） */
+  userExists(userId: string): Promise<boolean>;
+  /** そのタスクからもう再発行したか */
+  isReissued(sourceTaskId: string): Promise<boolean>;
+  listTasks(query: TaskListQuery): Promise<TaskView[]>;
+  /** タスク1件と履歴（古い順）。無ければ null */
+  taskDetail(taskId: string): Promise<TaskDetail | null>;
 }
 
 /** 自動割り当てが使う設定（設定と承認のコンテキストが持つ値） */

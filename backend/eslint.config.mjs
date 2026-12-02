@@ -18,4 +18,16 @@ export default defineConfig([
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' }],
     },
   },
+  {
+    // application は時計に直接触らない。今の時刻は時計のポート（shared/application/clock.ts）から読む（docs/architecture.md の 11.1。packages/domain と同じ）
+    files: ['src/*/application/**/*.ts'],
+    ignores: ['**/*.test.ts', '**/*.testing.ts'],
+    rules: {
+      'no-restricted-properties': ['error', { object: 'Date', property: 'now', message: 'application は時計のポート（Clock）から今の時刻を読む' }],
+      'no-restricted-syntax': [
+        'error',
+        { selector: "NewExpression[callee.name='Date'][arguments.length=0]", message: 'application は時計のポート（Clock）から今の時刻を読む' },
+      ],
+    },
+  },
 ]);

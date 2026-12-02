@@ -18,3 +18,11 @@ export type VehicleStatus = (typeof VehicleStatus)[keyof typeof VehicleStatus];
 export function shouldReturnToIdle(status: VehicleStatus, otherActiveTasks: number): boolean {
   return otherActiveTasks === 0 && status !== VehicleStatus.ERROR && status !== VehicleStatus.OFFLINE;
 }
+
+/**
+ * タスクを手で完了・失敗にしたあと、車両を待機中に戻すか。ほかに受け持っているタスクがなければ戻す（DISPATCH-103・104）。
+ * 取り消し（shouldReturnToIdle）と違い、車両の状態は見ない（異常停止中・通信断でも戻す。今の動きのまま。docs/architecture.md の 11.1）
+ */
+export function shouldReleaseAfterManualFinish(otherActiveTasks: number): boolean {
+  return otherActiveTasks === 0;
+}

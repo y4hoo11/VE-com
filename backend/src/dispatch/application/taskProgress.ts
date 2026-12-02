@@ -1,0 +1,101 @@
+// dispatch/application/taskProgress.ts
+// 車両からの進捗（MQTT の agv/{id}/task。docs/agv_protocol.md 2-4。spec/dispatch/task-lifecycle.feature の DISPATCH-070〜079・045）。
+// これが無いと、実機のタスクは割り当て済みのまま完了にならない。
+//
+// 2つに分ける。入口（inbound/taskProgressReceiver.ts）が順に呼び、あいだで画面に進捗を知らせる（DB に書く前に、毎回知らせる）：
+//   1. accept … タスクを読み（ロックしない）、受け付けるかを決める（domain の decideProgress）
+//   2. record … 状態か段階が変わったときだけ、「終わっていないときだけ」の条件で書く（読んだあとに取り消されていたら書かない。DISPATCH-045）
+// 同じ内容を何度も書かないための前回の値は、ここがメモリに持つ（再起動すると消え、次の進捗をもう一度書く。docs/architecture.md の 11.1 の表）
+import { decideProgress, isFinishedTask, statusStamps, type TaskPhase, type TaskStatus } from '@ve-con/domain';
+import type { DispatchEvent } from './events';
+import { recordAfterCommit } from './recordVehicleLog';
+import type { Clock, DispatchReader, DispatchUnitOfWork, Logger, TaskRecord, VehicleLog } from './ports';
+
+export interface TaskProgressReport {
+  vehicleId: string;
+  taskId: string;
+  status: TaskStatus;
+  phase: TaskPhase | null;
+  /** 0〜100（無ければ null） */
+  progress: number | null;
+  message: string;
+}
+
+/** タスクでない移動（地点へ移動・ホームへ戻る）の結果。taskId が無いもの */
+export interface MoveResultReport {
+  vehicleId: string;
+  command: 'GOTO' | 'RETURN_HOME';
+  goal: string;
+  result: 'COMPLETED' | 'FAILED';
+  message: string;
+}
+
+export type AcceptProgressResult = { kind: 'ignored' } | { kind: 'accepted'; task: TaskRecord; events: DispatchEvent[] };
+
+export interface TaskProgress {
+  accept(report: TaskProgressReport): Promise<AcceptProgressResult>;
+  /** accept で受け付けたものを書く。task は accept が読んだタスク */
+  record(report: TaskProgressReport, task: TaskRecord): Promise<DispatchEvent[]>;
+  /** タスクでない移動が終わった。DB のタスクとは結び付けず、車両の記録にだけ残す（失敗は画面のお知らせにも出る） */
+  moveFinished(report: MoveResultReport): Promise<void>;
+}
+
+export interface TaskProgressDeps {
+  uow: DispatchUnitOfWork;
+  reader: DispatchReader;
+  vehicleLog: VehicleLog;
+  clock: Clock;
+  logger: Logger;
+}
+
+export function makeTaskProgress({ uow, reader, vehicleLog, clock, logger }: TaskProgressDeps): TaskProgress {
+  // taskId → "status:phase"（同じ内容を何度も DB に書かないため）
+  const lastState = new Map<string, string>();
+
+  return {
+    async accept(report) {
+      const task = await reader.findTask(report.taskId);
+      if (!task) return { kind: 'ignored' }; // DB に無いタスク（テスト用に送ったものなど）は無視
+      const decision = decideProgressFor(task, report.vehicleId);
+      if (decision === 'NOT_ASSIGNED_TO_VEHICLE') logger.warn(`[タスク進捗] ${report.taskId} は ${report.vehicleId} に割り当てられていないため無視しました`);
+      if (decision) return { kind: 'ignored' };
+      const { taskId, vehicleId, status, phase, progress, message } = report;
+      return { kind: 'accepted', task, events: [{ type: 'TaskProgressReported', taskId, vehicleId, status, phase, progress, message }] };
+    },
+
+    async record(report, task) {
+      const { taskId, vehicleId, status, phase, message } = report;
+      const key = `${status}:${phase ?? ''}`;
+      if (lastState.get(taskId) === key) return []; // 状態が変わったときだけ DB に書く
+      lastState.set(taskId, key);
+
+      const written = await uow.run(async ({ tasks, histories }) => {
+        if (!(await tasks.reportProgressIfUnfinished(taskId, { status, ...statusStamps(task, status, clock.now()) }))) return false;
+        await histories.add(taskId, status, { kind: 'PROGRESS', phase, message });
+        return true;
+      });
+      if (!written) {
+        lastState.delete(taskId);
+        return [];
+      }
+      await recordAfterCommit(vehicleLog, logger, vehicleId, { kind: 'TASK_PROGRESS', title: task.title, status, phase, message });
+
+      const events: DispatchEvent[] = [{ type: 'TasksChanged' }];
+      if (isFinishedTask(status)) {
+        lastState.delete(taskId);
+        events.push({ type: 'TaskFinishedByVehicle', taskId, vehicleId }); // 車両が空いたかもしれない
+      }
+      return events;
+    },
+
+    async moveFinished({ vehicleId, command, goal, result, message }) {
+      await vehicleLog.record(vehicleId, { kind: 'MOVE_FINISHED', command, goal, result, message });
+    },
+  };
+}
+
+// 無視する理由（受け付けるなら null）
+function decideProgressFor(task: TaskRecord, vehicleId: string) {
+  const d = decideProgress(task, vehicleId);
+  return d.kind === 'ignore' ? d.code : null;
+}

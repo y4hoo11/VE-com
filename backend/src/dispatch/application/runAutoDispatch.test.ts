@@ -85,3 +85,22 @@ test('ほかのタスクの担当中の車両には、割り当ての書き込�
   w.add(vehicleRecord({ id: 'A' }), taskRecord({ id: 'Y', status: 'ASSIGNED', assignedVehicleId: 'A' }), taskRecord({ id: 'X' }));
   expect(await assignTask({ taskId: 'X', vehicleId: 'A', source: 'manual' })).toEqual({ ok: false, conflict: { code: 'VEHICLE_BLOCKED', blocker: { code: 'BUSY' } } });
 });
+
+test('途中で例外になっても、設定の ON/OFF は先に知らせる', async () => {
+  const { w, run } = setup();
+  w.reader.pendingAutoAssignTasks = async () => Promise.reject(new Error('読めない'));
+  let enabled: boolean | null = null;
+  await expect(run({ onEnabled: (e) => (enabled = e) })).rejects.toThrow('読めない');
+  expect(enabled).toBe(true);
+});
+
+test('割り当てたあと車両の記録に失敗しても、割り当てのイベントは返す', async () => {
+  const { w, assignTask } = setup();
+  w.vehicleLog.record = async () => Promise.reject(new Error('記録の失敗'));
+  w.add(vehicleRecord({ id: 'A' }), taskRecord({ id: 'X' }));
+  const r = await assignTask({ taskId: 'X', vehicleId: 'A', source: 'manual' });
+  if (!r.ok) throw new Error(r.conflict.code);
+  expect(eventTypes(r.events)).toEqual(['VehicleStatusChanged', 'TasksChanged']);
+  expect(w.commands).toEqual([{ vehicleId: 'A', command: 'TASK_ASSIGN', taskId: 'X' }]);
+  expect(w.errors).toHaveLength(1);
+});

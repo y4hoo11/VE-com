@@ -3,7 +3,7 @@
 // ここは application（ユースケース）。ポートを偽物に差し替えた単体テスト（src/dispatch/application/*.test.ts）で調べる。
 //   application は結果を知らせるだけにする（しきい値で止めない。17章）。
 // シナリオのテスト（test/scenarios。本物の DB とブローカー）は、変異ごとに回すと重いので使わない。
-// 層に分けていないところ（taskController.ts・taskProgressService.ts など）は対象にしない。層に分けたら application を足す
+// 運行管理（dispatch）は全部層に分けたので、application のユースケースを全部対象にする（ポート・イベントの型を除く）。ほかのコンテキストは、層に分けたら足す
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {
   testRunner: 'vitest',

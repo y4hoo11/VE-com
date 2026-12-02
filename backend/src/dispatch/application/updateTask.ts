@@ -1,0 +1,88 @@
+// dispatch/application/updateTask.ts
+// 状態の手動の変更と、内容の編集（PATCH /api/tasks/:id。spec/dispatch/task-lifecycle.feature の DISPATCH-100〜111）。
+// 判断は domain の decideTaskEdit（内容を編集できるのは割り当て待ちだけ・手で変えてよい遷移）。
+// 手で完了・失敗にしたら、担当の車両にほかの受け持ちが無ければ待機中に戻す（domain の shouldReleaseAfterManualFinish）。
+//
+// ロックの順番は 車両 → タスク（ports.ts。割り当て・取り消しと同じ）。取り消しと同じく、ロックせずに担当の車両を読み →
+// 車両 → タスクの順にロックし → ロックしたあとのタスクで決め直す。車両を書き換えるのに担当が変わっていたら、何も書かずにやり直す
+import { TaskStatus, VehicleStatus, decideTaskEdit, isFinishedTask, normalizePriority, shouldReleaseAfterManualFinish, statusStamps } from '@ve-con/domain';
+import type { DispatchEvent } from './events';
+import type { Clock, DispatchReader, DispatchUnitOfWork, TaskContent, TaskRecord } from './ports';
+
+const MAX_ATTEMPTS = 5;
+
+export interface UpdateTaskInput {
+  taskId: string;
+  /** 変える内容（指定された項目だけ。項目の並びは履歴に残す順。優先度は丸める前） */
+  content: TaskContent;
+  /** 指定された状態（無ければ変えない） */
+  nextStatus?: TaskStatus;
+  /** 操作した人（履歴に残す） */
+  actorId: string;
+}
+
+export type UpdateTaskResult =
+  | { kind: 'not_found' }
+  | { kind: 'rejected'; code: 'TASK_NOT_EDITABLE' }
+  | { kind: 'rejected'; code: 'BAD_TRANSITION'; from: TaskStatus; to: TaskStatus }
+  | { kind: 'done'; task: TaskRecord; events: DispatchEvent[] };
+
+export type UpdateTask = (input: UpdateTaskInput) => Promise<UpdateTaskResult>;
+
+type TxOutcome = Exclude<UpdateTaskResult, { kind: 'done' }> | { kind: 'retry' } | { kind: 'done'; task: TaskRecord; releasedVehicleId: string | null };
+
+export function makeUpdateTask({ uow, reader, clock }: { uow: DispatchUnitOfWork; reader: DispatchReader; clock: Clock }): UpdateTask {
+  const attempt = ({ taskId, content: raw, nextStatus, actorId }: UpdateTaskInput, lockedVehicleId: string | null) =>
+    uow.run(async ({ tasks, vehicles, histories }): Promise<TxOutcome> => {
+      // 車両 → タスクの順にロックする。自動割り当て・取り消しと同時に起きても、どちらかが終わってから最新の状態で進める
+      if (lockedVehicleId) await vehicles.lock(lockedVehicleId);
+      await tasks.lock(taskId);
+      const task = await tasks.findById(taskId);
+      if (!task) return { kind: 'not_found' };
+      // 優先度は丸める（項目の並びは変えない）
+      const content = raw.priority !== undefined ? { ...raw, priority: normalizePriority(raw.priority) } : raw;
+
+      const contentChange = Object.keys(content).length > 0;
+      const decision = decideTaskEdit(task.status, { contentChange, nextStatus });
+      if (decision.kind === 'reject') return decision.code === 'BAD_TRANSITION' ? { kind: 'rejected', code: decision.code, from: decision.from, to: decision.to } : { kind: 'rejected', code: decision.code };
+
+      const to = decision.statusTo;
+      // 終わらせるなら担当の車両を書き換えるので、ロックした車両と同じでなければやり直す（まだ何も書いていない）
+      const vehicleId = to && isFinishedTask(to) ? task.assignedVehicleId : null;
+      if (vehicleId && vehicleId !== lockedVehicleId) return { kind: 'retry' };
+
+      const updated = await tasks.updateIf(task.id, task.status, { ...content, ...(to ? { status: to, ...statusStamps(task, to, clock.now()) } : {}) });
+      if (!updated) throw new Error(`タスク ${task.id} の状態がロックの中で変わりました`);
+
+      let releasedVehicleId: string | null = null;
+      if (to) {
+        await histories.add(task.id, to, { kind: 'STATUS_CHANGED', from: task.status, to, actorId });
+        if (vehicleId && shouldReleaseAfterManualFinish(await tasks.countActiveForVehicle(vehicleId, task.id))) {
+          const vehicle = await vehicles.findById(vehicleId);
+          if (!vehicle || !(await vehicles.changeStatusIf(vehicleId, vehicle.status, VehicleStatus.IDLE))) {
+            throw new Error(`車両 ${vehicleId} を待機中に戻せませんでした`);
+          }
+          releasedVehicleId = vehicleId;
+        }
+      } else if (contentChange) {
+        await histories.add(task.id, task.status, { kind: 'EDITED', fields: Object.keys(content), actorId });
+      }
+      return { kind: 'done', task: updated, releasedVehicleId };
+    });
+
+  return async (input) => {
+    let outcome: TxOutcome = { kind: 'retry' };
+    for (let i = 0; i < MAX_ATTEMPTS && outcome.kind === 'retry'; i++) {
+      const assignee = await reader.findTaskAssignee(input.taskId);
+      outcome = await attempt(input, assignee?.assignedVehicleId ?? null);
+    }
+    if (outcome.kind === 'retry') throw new Error(`タスク ${input.taskId} の担当の車両が変わり続けたため、更新できませんでした`);
+    if (outcome.kind !== 'done') return outcome;
+
+    const events: DispatchEvent[] = [{ type: 'TasksChanged' }];
+    if (outcome.releasedVehicleId) events.push({ type: 'VehicleStatusChanged', vehicleId: outcome.releasedVehicleId, status: VehicleStatus.IDLE, emergencyReasonCleared: false });
+    // 内容の変更（予定日時・自動割り当ての対象）や、車両が空いたとき。自動割り当てをやり直す
+    events.push({ type: 'TaskUpdated', taskId: input.taskId });
+    return { kind: 'done', task: outcome.task, events };
+  };
+}

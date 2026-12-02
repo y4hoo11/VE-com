@@ -4,5 +4,6 @@ import type { Logger } from '../application/logger';
 
 export const consoleLogger: Logger = {
   info: (message, ...details) => console.log(message, ...details),
+  warn: (message, ...details) => console.warn(message, ...details),
   error: (message, ...details) => console.error(message, ...details),
 };

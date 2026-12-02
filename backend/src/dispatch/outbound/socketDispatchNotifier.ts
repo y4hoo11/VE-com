@@ -1,13 +1,15 @@
 // dispatch/outbound/socketDispatchNotifier.ts
 // 運行管理のドメインイベントを、画面への知らせ（Socket.IO）に直す。
-// VehicleFreed（自動割り当てのやり直し）は画面には送らない。main/dispatch.ts が自動割り当ての見回りにつなぐ
+// VehicleFreed・TaskCreated など（自動割り当てのやり直し）は画面には送らない。main/dispatch.ts が自動割り当ての見回りにつなぐ
 import type { VehicleStatus } from '@prisma/client';
+import type { TaskProgressPayload } from '../../shared/types';
 import type { DispatchEvent } from '../application/events';
 
 /** 画面へ送る口（shared/socketService.ts の socketService が満たす） */
 export interface ScreenBroadcaster {
   broadcastTasksChanged(): void;
   broadcastVehicleUpdate(update: { id: string; status: VehicleStatus; emergencyReason?: string | null }): void;
+  broadcastTaskProgress(payload: TaskProgressPayload): void;
 }
 
 export class SocketDispatchNotifier {
@@ -24,7 +26,17 @@ export class SocketDispatchNotifier {
           event.emergencyReasonCleared ? { id: event.vehicleId, status: event.status, emergencyReason: null } : { id: event.vehicleId, status: event.status },
         );
         return;
+      case 'TaskProgressReported': {
+        // 進捗バー用。DB に書く前に毎回送る
+        const { taskId, vehicleId, status, phase, progress, message } = event;
+        this.screen.broadcastTaskProgress({ taskId, vehicleId, status, phase, progress, message });
+        return;
+      }
       case 'VehicleFreed':
+      case 'TaskCreated':
+      case 'TaskReissued':
+      case 'TaskUpdated':
+      case 'TaskFinishedByVehicle':
         return;
     }
   }

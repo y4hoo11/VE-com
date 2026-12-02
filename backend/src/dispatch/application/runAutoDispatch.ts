@@ -26,7 +26,10 @@ export interface AutoDispatchRun {
   events: DispatchEvent[];
 }
 
-export type RunAutoDispatch = () => Promise<AutoDispatchRun>;
+/**
+ * onEnabled … 設定「自動割り当て」を読んだらすぐ呼ぶ（途中で例外になっても、ON/OFF の表示を新しい値にするため）
+ */
+export type RunAutoDispatch = (observer?: { onEnabled(enabled: boolean): void }) => Promise<AutoDispatchRun>;
 
 export interface RunAutoDispatchDeps {
   reader: DispatchReader;
@@ -44,8 +47,10 @@ export function makeRunAutoDispatch(deps: RunAutoDispatchDeps): RunAutoDispatch 
   const { reader, settings, conditions, waypoints, commands, vehicleLog, clock, logger, assignTask } = deps;
   const idle = (enabled: boolean, waiting = new Map<string, AutoWaitingReason>()): AutoDispatchRun => ({ enabled, assigned: 0, waiting, again: false, events: [] });
 
-  return async () => {
-    if (!(await settings.autoDispatchEnabled())) return idle(false);
+  return async (observer) => {
+    const enabled = await settings.autoDispatchEnabled();
+    observer?.onEnabled(enabled);
+    if (!enabled) return idle(false);
 
     const tasks = await reader.pendingAutoAssignTasks();
     if (tasks.length === 0) return idle(true);

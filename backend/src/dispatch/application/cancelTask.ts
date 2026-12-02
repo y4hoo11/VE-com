@@ -7,7 +7,8 @@
 // その間に別の車両へ割り当てられていたら（割り当て待ちだったタスクに自動割り当てが先に書き込んだなど）、何も書かずにやり直す
 import { TaskStatus, VehicleStatus, decideCancel, shouldReturnToIdle } from '@ve-con/domain';
 import type { DispatchEvent } from './events';
-import type { Clock, DispatchReader, DispatchUnitOfWork, VehicleCommands, VehicleLog } from './ports';
+import type { Clock, DispatchReader, DispatchUnitOfWork, Logger, VehicleCommands, VehicleLog } from './ports';
+import { recordAfterCommit } from './recordVehicleLog';
 
 // やり直す回数の上限。超えるのは、取り消しのたびに担当の車両が変わり続けるときだけ
 const MAX_ATTEMPTS = 5;
@@ -38,6 +39,7 @@ export interface CancelTaskDeps {
   commands: VehicleCommands;
   vehicleLog: VehicleLog;
   clock: Clock;
+  logger: Logger;
 }
 
 type TxOutcome =
@@ -46,7 +48,7 @@ type TxOutcome =
   | { kind: 'retry' }
   | { kind: 'done'; decision: 'cancel' | 'abort'; title: string; vehicleId: string | null; released: boolean };
 
-export function makeCancelTask({ uow, reader, commands, vehicleLog, clock }: CancelTaskDeps): CancelTask {
+export function makeCancelTask({ uow, reader, commands, vehicleLog, clock, logger }: CancelTaskDeps): CancelTask {
   const attempt = (taskId: string, actorName: string, lockedVehicleId: string | null) =>
     uow.run(async ({ tasks, vehicles, histories }): Promise<TxOutcome> => {
       // 車両 → タスクの順にロックする。自動割り当てと同時に起きても、どちらかが終わってから最新の状態で進める
@@ -97,7 +99,7 @@ export function makeCancelTask({ uow, reader, commands, vehicleLog, clock }: Can
     let connected = true;
     if (outcome.vehicleId) {
       commands.cancelTask(outcome.vehicleId, taskId);
-      await vehicleLog.record(outcome.vehicleId, { kind: 'TASK_ABORTED', title: outcome.title, actorName });
+      await recordAfterCommit(vehicleLog, logger, outcome.vehicleId, { kind: 'TASK_ABORTED', title: outcome.title, actorName });
       if (outcome.released) events.push({ type: 'VehicleStatusChanged', vehicleId: outcome.vehicleId, status: VehicleStatus.IDLE, emergencyReasonCleared: false });
       connected = commands.isConnected();
     }

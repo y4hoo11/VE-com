@@ -7,7 +7,7 @@ import { FakeWorld, NOW, eventTypes, taskRecord, vehicleRecord } from './fakes.t
 
 const setup = () => {
   const w = new FakeWorld();
-  const cancelTask = makeCancelTask({ uow: w.uow, reader: w.reader, commands: w.vehicleCommands, vehicleLog: w.vehicleLog, clock: w.clock });
+  const cancelTask = makeCancelTask({ uow: w.uow, reader: w.reader, commands: w.vehicleCommands, vehicleLog: w.vehicleLog, clock: w.clock, logger: w.logger });
   return { w, cancelTask };
 };
 
@@ -75,4 +75,28 @@ test('ロックする前に別の車両へ割り当てられていたら、そ�
   // 1回目はタスクだけ（何も書かずにやり直す）、2回目は 車両 → タスク
   expect(w.locks).toEqual(['task:X', 'vehicle:A', 'task:X']);
   expect(w.histories.map((h) => h.event.kind)).toEqual(['ABORTED']);
+});
+
+test('担当の車両が変わり続けたら、5回で諦めて例外にする（入口が 500 を返す）。何も書かない', async () => {
+  const { w, cancelTask } = setup();
+  w.add(vehicleRecord({ id: 'A' }), vehicleRecord({ id: 'B' }), taskRecord({ id: 'X', status: 'ASSIGNED', assignedVehicleId: 'A' }));
+  // 担当を読んだあと・ロックする前に、毎回ちがう車両の担当に変わる
+  w.everyTx = () => {
+    const t = w.tasks.get('X')!;
+    w.tasks.set('X', { ...t, assignedVehicleId: t.assignedVehicleId === 'A' ? 'B' : 'A' });
+  };
+  await expect(cancelTask({ taskId: 'X', actorName: 'オペ' })).rejects.toThrow('変わり続けた');
+  expect(w.locks.filter((l) => l.startsWith('vehicle:'))).toHaveLength(5);
+  expect(w.histories).toEqual([]);
+  expect(w.commands).toEqual([]);
+});
+
+test('中止したあと車両の記録に失敗しても、イベントは返す（失敗は開発者向けの記録に残す）', async () => {
+  const { w, cancelTask: cancel } = setup();
+  w.vehicleLog.record = async () => Promise.reject(new Error('記録の失敗'));
+  w.add(vehicleRecord({ id: 'A', status: 'RUNNING' }), taskRecord({ id: 'X', status: 'ASSIGNED', assignedVehicleId: 'A' }));
+  const r = await cancel({ taskId: 'X', actorName: 'オペ' });
+  if (r.kind !== 'done') throw new Error(r.kind);
+  expect(eventTypes(r.events)).toEqual(['VehicleStatusChanged', 'TasksChanged', 'VehicleFreed']);
+  expect(w.errors).toHaveLength(1);
 });

@@ -5,6 +5,7 @@
 // 「タスクが割り当て待ちのまま」「車両がほかのタスクを持っていない」ときだけ書き換える。間に合わなかったら conflict を返す
 import { VehicleStatus, TaskStatus, type VehicleBlocker } from '@ve-con/domain';
 import type { DispatchEvent } from './events';
+import { recordAfterCommit } from './recordVehicleLog';
 import type { AssignBasis, AssignSource, DispatchUnitOfWork, Logger, TaskRecord, VehicleCommands, VehicleLog, VehicleRecord } from './ports';
 
 /** 割り当てられなかった理由（ほかの割り当て・取り消し・車両の状態の変化と同時に起きた） */
@@ -68,7 +69,7 @@ export function makeAssignTask({ uow, commands, vehicleLog, logger }: AssignTask
 
     // 車両に割り当ての命令を送る（11.1：送れなかったときの手当てはまだ無い。outbox などは別の PR）
     commands.assignTask(vehicleId, { taskId: task.id, title: task.title, startLocation: task.startLocation, targetLocation: task.targetLocation });
-    await vehicleLog.record(vehicleId, { kind: 'TASK_ASSIGNED', title: task.title, source, basis: basis ?? null });
+    await recordAfterCommit(vehicleLog, logger, vehicleId, { kind: 'TASK_ASSIGNED', title: task.title, source, basis: basis ?? null });
 
     return {
       ok: true,

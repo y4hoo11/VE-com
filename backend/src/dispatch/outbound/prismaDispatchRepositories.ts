@@ -3,12 +3,29 @@
 //   - dispatchRepositories(tx) … UnitOfWork（shared/outbound/prismaUnitOfWork.ts）がトランザクションの中で作る
 //   - PrismaDispatchReader … トランザクションの外で読む
 // 履歴の文は、今は今までと同じ文にして保存する（dispatch/wording.ts。コードで保存する形への移行は別の PR。docs/architecture.md の 11.4）
-import { TaskStatus, type Prisma, type PrismaClient } from '@prisma/client';
-import { ACTIVE_TASK_STATUSES } from '@ve-con/domain';
-import type { AutoAssignTask, DispatchReader, DispatchRepositories, TaskRecord, VehicleRecord } from '../application/ports';
+import { Prisma, TaskStatus, type PrismaClient } from '@prisma/client';
+import { ACTIVE_TASK_STATUSES, FINISHED_TASK_STATUSES } from '@ve-con/domain';
+import {
+  AlreadyReissuedError,
+  type AutoAssignTask,
+  type DispatchReader,
+  type DispatchRepositories,
+  type TaskDetail,
+  type TaskListQuery,
+  type TaskRecord,
+  type TaskView,
+  type VehicleRecord,
+} from '../application/ports';
 import { taskHistoryNote } from '../wording';
 
 const ACTIVE = [...ACTIVE_TASK_STATUSES];
+const FINISHED = [...FINISHED_TASK_STATUSES];
+
+// 一覧・1件で、タスクに付けるもの（担当の車両と作成者）
+const TASK_VIEW_INCLUDE = {
+  assignedVehicle: true,
+  createdByUser: { select: { id: true, username: true, email: true } },
+} as const;
 
 // 割り当ての判断に使う車両の項目
 const VEHICLE_FIELDS = { id: true, status: true, batteryLevel: true, currentX: true, currentY: true, currentMapId: true, lastHeartbeat: true } as const;
@@ -38,6 +55,24 @@ export function dispatchRepositories(tx: Prisma.TransactionClient): DispatchRepo
         return r.count > 0;
       },
       countActiveForVehicle: (vehicleId, exceptTaskId) => countActive(tx, vehicleId, exceptTaskId),
+      async create(task) {
+        try {
+          return await tx.task.create({ data: task });
+        } catch (e) {
+          // 同じタスクからの再発行は1回だけ（tasks.reissued_from_task_id が一意）。先を越されたら断る
+          if (task.reissuedFromTaskId && e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new AlreadyReissuedError(task.reissuedFromTaskId);
+          throw e;
+        }
+      },
+      async updateIf(taskId, from, change) {
+        const r = await tx.task.updateMany({ where: { id: taskId, status: from }, data: change });
+        return r.count > 0 ? tx.task.findUnique({ where: { id: taskId } }) : null;
+      },
+      async reportProgressIfUnfinished(taskId, change) {
+        // ロックしない。読み込んだあとに取り消されていたら書かない（終わっていないときだけ書く。DISPATCH-045）
+        const r = await tx.task.updateMany({ where: { id: taskId, status: { notIn: FINISHED } }, data: change });
+        return r.count > 0;
+      },
     },
     vehicles: {
       async lock(vehicleId) {
@@ -88,5 +123,43 @@ export class PrismaDispatchReader implements DispatchReader {
       select: { assignedVehicleId: true },
     });
     return rows.map((r) => r.assignedVehicleId!);
+  }
+
+  findTask(taskId: string): Promise<TaskRecord | null> {
+    return this.prisma.task.findUnique({ where: { id: taskId } });
+  }
+
+  findVehicle(vehicleId: string): Promise<VehicleRecord | null> {
+    return this.prisma.vehicle.findUnique({ where: { id: vehicleId }, select: VEHICLE_FIELDS });
+  }
+
+  countActiveForVehicle(vehicleId: string) {
+    return countActive(this.prisma, vehicleId);
+  }
+
+  async userExists(userId: string) {
+    return (await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true } })) !== null;
+  }
+
+  async isReissued(sourceTaskId: string) {
+    return (await this.prisma.task.findUnique({ where: { reissuedFromTaskId: sourceTaskId }, select: { id: true } })) !== null;
+  }
+
+  listTasks(q: TaskListQuery): Promise<TaskView[]> {
+    const where = q.statuses ? { status: { in: [...q.statuses] } } : q.excludeStatus ? { status: { not: q.excludeStatus } } : undefined;
+    const orderBy =
+      q.order === 'recentlyFinished'
+        ? [{ completedAt: { sort: 'desc' as const, nulls: 'last' as const } }, { updatedAt: 'desc' as const }]
+        : [{ createdAt: 'desc' as const }];
+    return this.prisma.task.findMany({ where, orderBy, ...(q.limit !== undefined ? { take: q.limit } : {}), include: TASK_VIEW_INCLUDE });
+  }
+
+  async taskDetail(taskId: string): Promise<TaskDetail | null> {
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      include: { ...TASK_VIEW_INCLUDE, histories: { orderBy: { timestamp: 'asc' } } },
+    });
+    // 履歴の id は BigInt なので文字列にする
+    return task && { ...task, histories: task.histories.map((h) => ({ ...h, id: h.id.toString() })) };
   }
 }

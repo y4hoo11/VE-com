@@ -3,5 +3,6 @@
 // 車両の記録・タスクの履歴（DB に残し、画面で見るもの）は、これではなく各コンテキストのポートを使う
 export interface Logger {
   info(message: string, ...details: unknown[]): void;
+  warn(message: string, ...details: unknown[]): void;
   error(message: string, ...details: unknown[]): void;
 }

@@ -43,6 +43,7 @@ export function startBackend() {
 
   // 通信サービスの初期化
   socketService.init(httpServer);
+  mqttService.onTaskProgress(dispatch.taskProgressReceiver); // agv/{id}/task は運行管理の入口へ
   mqttService.init();
   heartbeatService.start();
   dispatch.scheduler.start();

@@ -4,6 +4,7 @@
 // 本番のビルドには入れない（tsconfig.json の exclude）
 import type { TaskStatus, VehicleStatus } from '@ve-con/domain';
 import type { DispatchEvent } from './events';
+import { AlreadyReissuedError } from './ports';
 import type {
   DispatchReader,
   DispatchRepositories,
@@ -60,6 +61,10 @@ export class FakeWorld {
   autoEnabled = true;
   /** トランザクションの中で、最初に何かを読む前に呼ぶ（同時に起きた操作を差し込む） */
   beforeTx: (() => void) | null = null;
+  /** beforeTx と同じだが、毎回呼ぶ */
+  everyTx: (() => void) | null = null;
+  users = new Set<string>();
+  private seq = 0;
   /** 書き込みを失敗させる */
   failWrites = false;
 
@@ -73,6 +78,10 @@ export class FakeWorld {
 
   private activeCount(vehicleId: string, except?: string) {
     return [...this.tasks.values()].filter((t) => t.assignedVehicleId === vehicleId && t.id !== except && (t.status === 'ASSIGNED' || t.status === 'IN_PROGRESS')).length;
+  }
+
+  private findReissue(sourceId: string) {
+    return [...this.tasks.values()].find((t) => t.reissuedFromTaskId === sourceId) ?? null;
   }
 
   private repos(): DispatchRepositories {
@@ -98,6 +107,28 @@ export class FakeWorld {
           return true;
         },
         countActiveForVehicle: async (vehicleId, except) => this.activeCount(vehicleId, except),
+        create: async (t) => {
+          write();
+          if (t.reissuedFromTaskId && this.findReissue(t.reissuedFromTaskId)) throw new AlreadyReissuedError(t.reissuedFromTaskId);
+          const created = taskRecord({ ...t, id: `new-${++this.seq}`, reissuedFromTaskId: t.reissuedFromTaskId ?? null, createdAt: NOW, updatedAt: NOW });
+          this.tasks.set(created.id, created);
+          return { ...created };
+        },
+        updateIf: async (id, from, change) => {
+          const t = this.tasks.get(id);
+          if (!t || t.status !== from) return null;
+          write();
+          const next = { ...t, ...change };
+          this.tasks.set(id, next);
+          return { ...next };
+        },
+        reportProgressIfUnfinished: async (id, change) => {
+          const t = this.tasks.get(id);
+          if (!t || ['COMPLETED', 'FAILED', 'CANCELLED'].includes(t.status)) return false;
+          write();
+          this.tasks.set(id, { ...t, ...change });
+          return true;
+        },
       },
       vehicles: {
         lock: async (id) => {
@@ -125,6 +156,7 @@ export class FakeWorld {
       const hook = this.beforeTx;
       this.beforeTx = null;
       hook?.();
+      this.everyTx?.();
       try {
         return await work(this.repos());
       } catch (e) {
@@ -141,6 +173,13 @@ export class FakeWorld {
     pendingAutoAssignTasks: async () => [...this.tasks.values()].filter((t) => t.status === 'PENDING' && t.autoAssign),
     vehicles: async () => [...this.vehicles.values()],
     vehicleIdsWithActiveTasks: async () => [...this.vehicles.keys()].filter((id) => this.activeCount(id) > 0),
+    findTask: async (id) => (this.tasks.has(id) ? { ...this.tasks.get(id)! } : null),
+    findVehicle: async (id) => (this.vehicles.has(id) ? { ...this.vehicles.get(id)! } : null),
+    countActiveForVehicle: async (id) => this.activeCount(id),
+    userExists: async (id) => this.users.has(id),
+    isReissued: async (id) => this.findReissue(id) !== null,
+    listTasks: async () => [],
+    taskDetail: async () => null,
   };
 
   settings: DispatchSettings = {
@@ -164,7 +203,8 @@ export class FakeWorld {
   vehicleLog: VehicleLog = { record: async (vehicleId, event) => void this.logs.push({ vehicleId, event }) };
 
   clock = { now: () => NOW };
-  logger = { info: () => {}, error: () => {} };
+  errors: string[] = [];
+  logger = { info: () => {}, warn: () => {}, error: (m: string) => void this.errors.push(m) };
 }
 
 export const eventTypes = (events: DispatchEvent[]) => events.map((e) => e.type);
