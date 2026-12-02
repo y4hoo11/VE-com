@@ -46,16 +46,16 @@ enum SettingCategory {
 }
 
 model User {
-  id           String           @id @default(uuid())
-  username     String           @unique
-  email        String           @unique
-  passwordHash String           @map("password_hash")
-  role         Role             @default(OPERATOR)
-  createdAt    DateTime         @default(now()) @map("created_at")
-  updatedAt    DateTime         @updatedAt @map("updated_at")
+  id           String   @id @default(uuid())
+  username     String   @unique
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         Role     @default(OPERATOR)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
-  createdTasks   Task[]           @relation("UserCreatedTasks")
-  systemSettings SystemSetting[]  @relation("UserUpdatedSettings")
+  createdTasks   Task[]                 @relation("UserCreatedTasks")
+  systemSettings SystemSetting[]        @relation("UserUpdatedSettings")
   changeRequests SettingChangeRequest[] @relation("UserChangeRequests")
   changeReviews  SettingChangeReview[]
 
@@ -87,25 +87,29 @@ model Vehicle {
 
 // タスクモデル
 model Task {
-  id                String     @id @default(uuid())
-  title             String
-  status            TaskStatus @default(PENDING)
-  priority          Int        @default(3) // 1: Low ~ 5: High
-  assignedVehicleId String?    @map("assigned_vehicle_id")
-  startLocation     String?    @map("start_location")
-  targetLocation    String?    @map("target_location")
-  createdByUserId   String?    @map("created_by_user_id")
-  scheduledAt       DateTime?  @map("scheduled_at") // 予定日時。自動割り当てはこの時刻になってから
+  id                 String     @id @default(uuid())
+  title              String
+  status             TaskStatus @default(PENDING)
+  priority           Int        @default(3) // 1: Low ~ 5: High
+  assignedVehicleId  String?    @map("assigned_vehicle_id")
+  startLocation      String?    @map("start_location")
+  targetLocation     String?    @map("target_location")
+  createdByUserId    String?    @map("created_by_user_id")
+  scheduledAt        DateTime?  @map("scheduled_at") // 予定日時。自動割り当てはこの時刻になってから
   // false = 自動割り当ての対象にしない（人が割り当てる）
-  autoAssign        Boolean    @default(true) @map("auto_assign")
-  startedAt         DateTime?  @map("started_at")
-  completedAt       DateTime?  @map("completed_at")
-  createdAt         DateTime   @default(now()) @map("created_at")
-  updatedAt         DateTime   @updatedAt @map("updated_at")
+  autoAssign         Boolean    @default(true) @map("auto_assign")
+  startedAt          DateTime?  @map("started_at")
+  completedAt        DateTime?  @map("completed_at")
+  createdAt          DateTime   @default(now()) @map("created_at")
+  updatedAt          DateTime   @updatedAt @map("updated_at")
+  // 再発行で作ったタスクなら、元のタスク。一意なので、同じタスクからの再発行は1回だけ（spec/dispatch/reissue-task.feature の DISPATCH-124・125）
+  reissuedFromTaskId String?    @unique @map("reissued_from_task_id")
 
   assignedVehicle Vehicle?      @relation(fields: [assignedVehicleId], references: [id], onDelete: SetNull)
   createdByUser   User?         @relation("UserCreatedTasks", fields: [createdByUserId], references: [id], onDelete: SetNull)
   histories       TaskHistory[]
+  reissuedFrom    Task?         @relation("TaskReissue", fields: [reissuedFromTaskId], references: [id], onDelete: SetNull)
+  reissuedAs      Task?         @relation("TaskReissue")
 
   @@map("tasks")
 }
