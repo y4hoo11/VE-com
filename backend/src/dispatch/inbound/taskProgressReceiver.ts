@@ -2,7 +2,7 @@
 // 車両からの進捗（MQTT の agv/{id}/task）の受け取り口。形は docs/agv_protocol.md 2-4:
 //   {"taskId":"…","status":"IN_PROGRESS","phase":"TO_START","progress":35,"message":"…"}
 //   taskId が null のときは、タスクではない単発の移動（GOTO / RETURN_HOME）の結果（command・goal が付く）
-// MQTT の受信（今は shared/mqttService.ts）は、ここを呼ぶだけ（main/server.ts でつなぐ）。
+// MQTT の受信（shared/mqttInbox.ts。車両ごとに1列）は、ここを呼ぶだけ（main/server.ts でつなぐ）。
 // 受け取る（形を確かめて運行管理の型に直す）→ ユースケースを呼ぶ → イベントを送る。判断は持たない
 import { TaskStatus, isTaskPhase } from '@ve-con/domain';
 import type { DispatchEventPublisher } from '../application/events';

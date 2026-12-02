@@ -1,0 +1,54 @@
+// remote-operation/application/ports.ts
+// 遠隔操作（手動操縦・単発の命令）の application が外を呼ぶ口（ポート）。実装は remote-operation/outbound/、組み立ては main/remoteOperation.ts。
+// application は Prisma・MQTT・socket.io を import しない（docs/architecture.md の 11・12章）。
+// 遠隔操作は車両の状態を書き換えない（読むだけ。写しを書くのは車両の状態監視と安全）
+import type { DriveRefusal, DriveSession, VehicleCommand, VehicleStatus } from '@ve-con/domain';
+
+export type { Clock } from '../../shared/application/clock';
+
+export interface RemoteVehicles {
+  /** 車両の状態。未登録なら null */
+  findStatus(vehicleId: string): Promise<VehicleStatus | null>;
+  /** 受け持っている（割り当て済み・実行中の）タスクの数 */
+  countActiveTasks(vehicleId: string): Promise<number>;
+}
+
+/** 操縦中の人（車両ごと。今はメモリ。docs/architecture.md の 11.1 の表） */
+export interface DriveSessionStore {
+  get(vehicleId: string): DriveSession | undefined;
+  set(session: DriveSession): void;
+  delete(vehicleId: string): void;
+  all(): DriveSession[];
+}
+
+/** 車両への命令（MQTT の送信）。送るだけで、届いたかは待たない */
+export interface RemoteCommands {
+  isConnected(): boolean;
+  manualDrive(vehicleId: string, linear: number, angular: number): void;
+  send(vehicleId: string, command: VehicleCommand): void;
+}
+
+/** 異常停止中でも立て直しの操作（現在地の設定・手動操縦）を許すか（安全のコンテキスト。main/ で渡す） */
+export interface EmergencyRecovery {
+  allowsRecovery(vehicleId: string): Promise<boolean>;
+}
+
+/** 車両の記録に残す出来事（文は remote-operation/wording.ts） */
+export type RemoteLogEvent =
+  | { kind: 'DRIVE_STARTED'; actorName: string }
+  /** reason … 操縦をやめた理由（「操縦をやめる」を押したときは無し） */
+  | { kind: 'DRIVE_ENDED'; actorName: string; reason: DriveEndReason | null }
+  | { kind: 'COMMAND_SENT'; command: VehicleCommand; actorName: string };
+
+/** 操縦が終わった理由（押した「やめる」以外） */
+export type DriveEndReason =
+  | { code: 'EMERGENCY_STOP' }
+  | { code: 'SCREEN_DISCONNECTED' }
+  | { code: 'IDLE_TIMEOUT' }
+  /** 操縦の途中で、操縦できない状態になった */
+  | { code: 'REFUSED'; refusal: DriveRefusal };
+
+/** 車両の記録（書いて、すぐ画面に知らせる） */
+export interface RemoteVehicleLog {
+  record(vehicleId: string, event: RemoteLogEvent): Promise<void>;
+}

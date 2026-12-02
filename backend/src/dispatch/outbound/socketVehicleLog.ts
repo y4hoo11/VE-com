@@ -1,5 +1,5 @@
 // dispatch/outbound/socketVehicleLog.ts
-// 車両の記録のポート（VehicleLog）の実装。DB（vehicle_logs）に保存して、画面に新着の記録として知らせる（socketService.recordLog）。
+// 車両の記録のポート（VehicleLog）の実装。DB（vehicle_logs）に保存して、画面に新着の記録として知らせる（main/dispatch.ts が渡す shared の recordVehicleLog）。
 // 文は今までと同じもの（dispatch/wording.ts）
 import type { LogLevel } from '@prisma/client';
 import type { VehicleLog } from '../application/ports';

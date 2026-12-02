@@ -1,7 +1,7 @@
 // 画面の代わりに、backend の Socket.IO につなぐ（frontend と同じく、ログインのトークンを auth に入れる）。
 //   - 画面からの命令（manual_emergency_stop・manual_drive_start など）を送り、返事（ack）を受け取る
 //   - backend が画面へ送る知らせ（task:progress・tasks:changed など）を、届いた順に捕まえる
-// 命令と知らせの名前と形は backend/src/shared/socketService.ts に合わせる
+// 命令と知らせの名前と形は 各コンテキストの inbound/socketHandlers.ts と outbound の notifier に合わせる
 import { io, type Socket } from 'socket.io-client';
 import { vi } from 'vitest';
 
@@ -10,7 +10,7 @@ export interface ScreenEvent {
   payload: unknown;
 }
 
-/** 画面からの命令への返事（socketService.ts の Ack） */
+/** 画面からの命令への返事（shared/socketServer.ts の Ack） */
 export interface ScreenAck {
   ok: boolean;
   error?: string;

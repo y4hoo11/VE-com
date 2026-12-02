@@ -3,13 +3,13 @@ import { Router } from 'express';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { Role } from '@prisma/client';
-import { getVehicles, getVehicleById, createVehicle, updateVehicle, deleteVehicle, setVehicleTestOnline } from '../fleet-monitoring/agvController';
-import { getLogs } from '../fleet-monitoring/logController';
-import { login } from '../auth/authController';
+import { makeLogin } from '../auth/authController';
 import { getSettings, getChangeRequests, createChangeRequest, reviewChangeRequest, withdrawChangeRequest, applyChangeRequest, directChange } from '../settings/changeRequestController';
 import { getUsers, createUser, updateUser, deleteUser, getMe, changeMyPassword } from '../auth/userController';
 import { requireAuth, requireRole } from '../auth/middleware/auth';
 import { dispatch } from './dispatch';
+import { fleetMonitoring } from './fleetMonitoring';
+import { remoteOperation } from './remoteOperation';
 
 const router = Router();
 
@@ -25,7 +25,8 @@ const SERVER_INFO = (() => {
 })();
 
 // 認証API（ログイン前に使うので、ここだけはトークン不要）
-router.post('/login', login);
+// 手動操縦中の利用者は、別の端末からログインできない（遠隔操作に問い合わせる）
+router.post('/login', makeLogin(remoteOperation.isUserDriving));
 
 // ↓ これより下のAPIはすべてログイン必須
 router.use(requireAuth);
@@ -40,13 +41,14 @@ router.post('/users', requireRole(Role.ADMIN), createUser);
 router.patch('/users/:id', requireRole(Role.ADMIN), updateUser);
 router.delete('/users/:id', requireRole(Role.ADMIN), deleteUser);
 
-// 車両API
-router.get('/vehicles', getVehicles);
-router.get('/vehicles/:id', getVehicleById);
-router.post('/vehicles', requireRole(Role.ADMIN), createVehicle);
-router.patch('/vehicles/:id', requireRole(Role.ADMIN), updateVehicle);
-router.delete('/vehicles/:id', requireRole(Role.ADMIN), deleteVehicle);
-router.post('/vehicles/:id/test-online', requireRole(Role.ADMIN), setVehicleTestOnline); // 【仮】テスト用
+// 車両API（登録・編集・削除は ADMIN のみ）
+const vehicles = fleetMonitoring.httpHandlers;
+router.get('/vehicles', vehicles.list);
+router.get('/vehicles/:id', vehicles.detail);
+router.post('/vehicles', requireRole(Role.ADMIN), vehicles.create);
+router.patch('/vehicles/:id', requireRole(Role.ADMIN), vehicles.update);
+router.delete('/vehicles/:id', requireRole(Role.ADMIN), vehicles.remove);
+router.post('/vehicles/:id/test-online', requireRole(Role.ADMIN), vehicles.testOnline); // 【仮】テスト用
 
 // タスクAPI（読むのは全員、作成・割り当て・編集・中止は ADMIN と OPERATOR。VIEWER は見るだけ）
 const canOperate = requireRole(Role.ADMIN, Role.OPERATOR);
@@ -64,7 +66,7 @@ router.get('/dispatch/auto', dispatch.autoDispatchHandlers.status);
 router.post('/dispatch/auto/run', canOperate, dispatch.autoDispatchHandlers.runNow);
 
 // ログAPI
-router.get('/logs', getLogs);
+router.get('/logs', vehicles.logs);
 
 // 設定API（読むのは全員。変更はサイン付きで、申請・承認を通すか、管理者が L1・L2 を直接変更する）
 router.get('/settings', getSettings);

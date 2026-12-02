@@ -3,7 +3,7 @@
 import type { Request, Response } from 'express';
 import type { CancelTask } from '../application/cancelTask';
 import type { DispatchEventPublisher } from '../application/events';
-import { getStringParam } from './httpParams';
+import { getStringParam } from '../../shared/httpParams';
 import { presentCancelTask } from './presenters';
 
 export function makeCancelTaskHandler(deps: { cancelTask: CancelTask; events: DispatchEventPublisher }) {

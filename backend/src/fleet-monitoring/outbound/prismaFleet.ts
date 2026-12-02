@@ -1,0 +1,154 @@
+// fleet-monitoring/outbound/prismaFleet.ts
+// 車両の状態監視のポートの Prisma での実装：トランザクションの中のリポジトリ（fleetRepositories）、外で読み書きする口、車両の記録の一覧
+import { LogLevel, Prisma, TaskStatus, VehicleStatus, type PrismaClient } from '@prisma/client';
+import type {
+  FleetRepositories,
+  FleetVehicles,
+  TelemetryChange,
+  TelemetryNewVehicle,
+  VehicleLogQuery,
+  VehicleLogReader,
+} from '../application/ports';
+
+type Db = PrismaClient | Prisma.TransactionClient;
+const ACTIVE = [TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS];
+
+const countActiveTasks = (db: Db, vehicleId: string) =>
+  db.task.count({ where: { assignedVehicleId: vehicleId, status: { in: ACTIVE } } });
+
+export function fleetRepositories(tx: Prisma.TransactionClient): FleetRepositories {
+  return {
+    vehicles: {
+      async lock(vehicleId) {
+        const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM vehicles WHERE id = ${vehicleId} FOR UPDATE`;
+        return rows.length > 0;
+      },
+      async findStatus(vehicleId) {
+        const v = await tx.vehicle.findUnique({ where: { id: vehicleId }, select: { status: true } });
+        return v?.status ?? null;
+      },
+      upsertFromTelemetry(vehicleId: string, change: TelemetryChange, create: TelemetryNewVehicle) {
+        // 前の shared/mqttService.ts と同じ書き方（届いた値を確かめずに使う項目もそのまま。形の違う値は DB が断る）
+        return tx.vehicle.upsert({
+          where: { id: vehicleId },
+          update: {
+            batteryLevel: change.batteryLevel,
+            status: change.status,
+            currentX: change.currentX,
+            currentY: change.currentY,
+            currentTheta: change.currentTheta,
+            currentMapId: change.currentMapId as string | undefined,
+            lastHeartbeat: change.lastHeartbeat,
+          },
+          create: {
+            id: vehicleId,
+            name: create.name as string,
+            batteryLevel: create.batteryLevel,
+            status: create.status as VehicleStatus,
+            currentX: create.currentX as number,
+            currentY: create.currentY as number,
+            currentTheta: create.currentTheta as number,
+            currentMapId: create.currentMapId as string | null,
+            lastHeartbeat: create.lastHeartbeat,
+          },
+        });
+      },
+      countActiveTasks: (vehicleId) => countActiveTasks(tx, vehicleId),
+      async delete(vehicleId) {
+        await tx.vehicle.delete({ where: { id: vehicleId } });
+      },
+    },
+  };
+}
+
+/** 通信の途切れを見張る条件（前の fleet-monitoring/heartbeatService.ts と同じ） */
+const staleWhere = (deadline: Date, excluded: readonly string[]): Prisma.VehicleWhereInput => ({
+  status: { in: [VehicleStatus.IDLE, VehicleStatus.RUNNING, VehicleStatus.CHARGING] },
+  id: { notIn: [...excluded] },
+  OR: [{ lastHeartbeat: null }, { lastHeartbeat: { lt: deadline } }],
+});
+
+export class PrismaFleetVehicles implements FleetVehicles {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  findById(vehicleId: string) {
+    return this.prisma.vehicle.findUnique({ where: { id: vehicleId } });
+  }
+
+  async exists(vehicleId: string) {
+    return (await this.prisma.vehicle.findUnique({ where: { id: vehicleId }, select: { id: true } })) !== null;
+  }
+
+  list() {
+    return this.prisma.vehicle.findMany({ orderBy: { id: 'asc' } });
+  }
+
+  async detail(vehicleId: string) {
+    const vehicle = await this.prisma.vehicle.findUnique({
+      where: { id: vehicleId },
+      include: { tasks: { take: 10, orderBy: { createdAt: 'desc' } } },
+    });
+    if (!vehicle) return null;
+    // BigInt を文字列にして JSON にできる形にする（前の agvController.ts と同じ）
+    return JSON.parse(JSON.stringify(vehicle, (_, value) => (typeof value === 'bigint' ? value.toString() : value)));
+  }
+
+  async findStale(deadline: Date, excluded: readonly string[]) {
+    const rows = await this.prisma.vehicle.findMany({ where: staleWhere(deadline, excluded), select: { id: true } });
+    return rows.map((r) => r.id);
+  }
+
+  async markOfflineIfStale(vehicleId: string, deadline: Date, excluded: readonly string[]) {
+    const r = await this.prisma.vehicle.updateMany({ where: { AND: [{ id: vehicleId }, staleWhere(deadline, excluded)] }, data: { status: VehicleStatus.OFFLINE } });
+    return r.count > 0;
+  }
+
+  async markOfflineUnless(vehicleId: string, keep: readonly VehicleStatus[]) {
+    const r = await this.prisma.vehicle.updateMany({ where: { id: vehicleId, status: { notIn: [...keep] } }, data: { status: VehicleStatus.OFFLINE } });
+    return r.count > 0;
+  }
+
+  create(vehicle: { id: string; name: string; status: VehicleStatus; cameraUrl: string | null | undefined; camera2Url: string | null | undefined }) {
+    return this.prisma.vehicle.create({ data: vehicle });
+  }
+
+  update(vehicleId: string, change: { name: string; cameraUrl: string | null | undefined; camera2Url: string | null | undefined }) {
+    return this.prisma.vehicle.update({ where: { id: vehicleId }, data: change });
+  }
+
+  async changeStatusIf(vehicleId: string, from: VehicleStatus, change: { status: VehicleStatus; lastHeartbeat?: Date }) {
+    const r = await this.prisma.vehicle.updateMany({ where: { id: vehicleId, status: from }, data: change });
+    if (r.count === 0) return null;
+    return this.prisma.vehicle.findUnique({ where: { id: vehicleId } });
+  }
+}
+
+export class PrismaVehicleLogReader implements VehicleLogReader {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async list(query: VehicleLogQuery) {
+    const { vehicleId, levels, from, to, q, limit, offset } = query;
+    const where = {
+      ...(vehicleId ? { vehicleId } : {}),
+      ...(levels.length ? { logLevel: { in: levels as LogLevel[] } } : {}),
+      ...(from || to ? { timestamp: { ...(from ? { gte: from } : {}), ...(to ? { lt: to } : {}) } } : {}),
+      ...(q ? { message: { contains: q, mode: 'insensitive' as const } } : {}),
+    };
+    const [logs, total] = await Promise.all([
+      this.prisma.vehicleLog.findMany({ where, orderBy: [{ timestamp: 'desc' }, { id: 'desc' }], take: limit, skip: offset }),
+      this.prisma.vehicleLog.count({ where }),
+    ]);
+    // id は BigInt のため、そのままでは JSON にできないので文字列に変換
+    return {
+      logs: logs.map((log) => ({
+        id: log.id.toString(),
+        vehicleId: log.vehicleId,
+        level: log.logLevel,
+        message: log.message,
+        details: log.details,
+        timestamp: log.timestamp.toISOString(),
+      })),
+      total,
+    };
+  }
+}

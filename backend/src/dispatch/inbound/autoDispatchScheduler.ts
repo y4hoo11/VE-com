@@ -1,6 +1,6 @@
 // dispatch/inbound/autoDispatchScheduler.ts
 // 自動割り当てを、いつ走らせるか（入口。外から始まる処理として、タイマーときっかけを受ける）。
-//   いつ … 数秒ごとの見回り ＋ kick()（運行管理の中のきっかけはドメインイベントから main/dispatch.ts が呼ぶ。ほかのコンテキストからは dispatch/dispatchTrigger.ts の requestDispatch から）
+//   いつ … 数秒ごとの見回り ＋ kick()（運行管理の中のきっかけはドメインイベントから main/dispatch.ts が呼ぶ。ほかのコンテキストからは、そのイベントを onRequest で購読して。main/dispatch.ts）
 //   何を … ユースケース runAutoDispatch（dispatch/application/runAutoDispatch.ts）
 // 同時に2つ走らないよう、1つずつ順番に動かす（走っている間に頼まれたら、終わってからもう1回）。
 // 割り当てていない理由は、ここがメモリに持つ（再起動すると消え、次の見回りで作り直す。docs/architecture.md の 11.1 の表）。
@@ -14,7 +14,7 @@ export interface AutoDispatchSchedulerDeps {
   events: DispatchEventPublisher;
   clock: Clock;
   intervalMs: number;
-  /** きっかけ（requestDispatch）を受け取る口を登録する */
+  /** ほかのコンテキストからのきっかけを受け取る口を登録する（見回りを始めるときに1回呼ぶ） */
   onRequest: (listener: (reason: string) => void) => void;
 }
 

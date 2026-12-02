@@ -1,11 +1,11 @@
 // 車両の代わりに、本物のブローカー（globalSetup.ts が立てた Mosquitto）につなぐ。
 //   - 車両からのメッセージ（agv/{id}/telemetry・task・emergency・online・path・clearance・map）を publish する
 //   - backend が車両へ送った命令（agv/{id}/command）と、使う地図（agv/config/map）を subscribe して捕まえる
-// トピックとメッセージの形は docs/agv_protocol.md と backend/src/shared/mqttService.ts に合わせる
+// トピックとメッセージの形は docs/agv_protocol.md と backend/src/main/server.ts（MQTT の受信の登録）に合わせる
 import mqtt, { type MqttClient } from 'mqtt';
 import { inject, vi } from 'vitest';
 
-/** 車両から backend へのトピック（mqttService.ts の TOPICS） */
+/** 車両から backend へのトピック（main/server.ts で受信を登録している種類） */
 export type VehicleTopic = 'telemetry' | 'emergency' | 'task' | 'path' | 'online' | 'clearance' | 'map';
 
 export interface CapturedCommand {
