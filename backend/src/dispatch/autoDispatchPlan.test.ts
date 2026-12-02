@@ -148,3 +148,18 @@ test('手動の割り当て（auto なし）では、走行中・充電中・別
   assert.equal(vehicleBlocker(veh('charging', 0, 0, { status: VehicleStatus.CHARGING, batteryLevel: 25 }), c), null);
   assert.equal(vehicleBlocker(veh('other-map', 0, 0, { currentMapId: 'warehouse_a' }), c), null);
 });
+
+test('DISPATCH-053 自動割り当てなら避ける車両でも、手動なら割り当てられる', () => {
+  // シナリオの Examples（車両は電池80%、タスクなし）。どれも自動割り当てでは避け、手動では止めない
+  const c = ctx({ movingVehicleIds: new Set(['goto']) });
+  const cases: PlanVehicle[] = [
+    veh('goto', 0, 0, { status: VehicleStatus.RUNNING }), // 作業中（地点へ移動などの途中）
+    veh('charging', 0, 0, { status: VehicleStatus.CHARGING, batteryLevel: 25 }), // 充電場所で待機、電池 25%（バッテリー警告 30% 未満）
+    veh('other-map', 0, 0, { currentMapId: 'warehouse_a' }), // 別の地図にいる
+    veh('quiet', 0, 0, { lastHeartbeat: new Date(NOW.getTime() - 4000) }), // 最後の定期報告から 4 秒（まだ通信断ではない）
+  ];
+  for (const v of cases) {
+    assert.notEqual(vehicleBlocker(v, c, c), null, `${v.id} は自動割り当てでは避ける`);
+    assert.equal(vehicleBlocker(v, c), null, `${v.id} は手動なら割り当てられる`);
+  }
+});
