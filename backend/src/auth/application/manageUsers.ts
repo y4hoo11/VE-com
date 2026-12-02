@@ -1,0 +1,116 @@
+// auth/application/manageUsers.ts
+// 利用者の管理（一覧・追加・変更・削除。管理者だけ。役割は入口の HTTP のルートで確かめる）と、自分の情報・パスワードの変更。前は auth/userController.ts。
+// 管理者が1人もいなくなる操作は断る（誰も管理できなくなるため）
+import { isRole, isValidPassword, readEmail, readUsername } from './userInput';
+import type { AuthNotifier, Passwords, PublicUser, Role, UserChange, Users, DuplicateField } from './ports';
+
+export type UserRefusal =
+  | 'INVALID_USERNAME'
+  | 'INVALID_EMAIL'
+  | 'INVALID_ROLE'
+  | 'INVALID_PASSWORD'
+  | 'USER_NOT_FOUND'
+  | 'OWN_ROLE'
+  | 'LAST_ADMIN_ROLE'
+  | 'LAST_ADMIN_DELETE'
+  | 'DELETE_SELF'
+  | 'CURRENT_PASSWORD_REQUIRED'
+  | 'SAME_PASSWORD'
+  | 'WRONG_CURRENT_PASSWORD';
+
+export type UserResult<T> = { kind: 'refused'; reason: UserRefusal } | { kind: 'duplicate'; field: DuplicateField } | { kind: 'done'; value: T };
+
+const refused = (reason: UserRefusal) => ({ kind: 'refused', reason }) as const;
+
+type UserBody = { username?: unknown; email?: unknown; role?: unknown; password?: unknown };
+
+export function makeManageUsers(deps: { users: Users; passwords: Passwords; notifier: AuthNotifier }) {
+  const { users, passwords, notifier } = deps;
+
+  const isLastAdmin = async (userId: string) => {
+    const admins = await users.adminIds();
+    return admins.length === 1 && admins[0] === userId;
+  };
+
+  return {
+    list: (): Promise<PublicUser[]> => users.list(),
+
+    async create(body: UserBody): Promise<UserResult<PublicUser>> {
+      const username = readUsername(body.username);
+      const email = readEmail(body.email);
+      if (!username) return refused('INVALID_USERNAME');
+      if (!email) return refused('INVALID_EMAIL');
+      if (!isRole(body.role)) return refused('INVALID_ROLE');
+      if (!isValidPassword(body.password)) return refused('INVALID_PASSWORD');
+      const result = await users.create({ username, email, role: body.role, passwordHash: await passwords.hash(body.password) });
+      if (result.kind === 'duplicate') return result;
+      notifier.usersChanged();
+      return { kind: 'done', value: result.user };
+    },
+
+    /** password を入れると、その利用者のパスワードを再設定する（忘れたとき用）。役割が変わったら、その人の画面を再接続させる */
+    async update(actorId: string | undefined, id: string, body: UserBody): Promise<UserResult<PublicUser>> {
+      const change: UserChange = {};
+      if (body.username !== undefined) {
+        const username = readUsername(body.username);
+        if (!username) return refused('INVALID_USERNAME');
+        change.username = username;
+      }
+      if (body.email !== undefined) {
+        const email = readEmail(body.email);
+        if (!email) return refused('INVALID_EMAIL');
+        change.email = email;
+      }
+      if (body.role !== undefined) {
+        if (!isRole(body.role)) return refused('INVALID_ROLE');
+        change.role = body.role;
+      }
+      if (body.password !== undefined && body.password !== '') {
+        if (!isValidPassword(body.password)) return refused('INVALID_PASSWORD');
+        change.passwordHash = await passwords.hash(body.password);
+      }
+
+      const currentRole: Role | null = await users.findRole(id);
+      if (!currentRole) return refused('USER_NOT_FOUND');
+      const roleChanged = change.role !== undefined && change.role !== currentRole;
+      if (roleChanged && id === actorId) return refused('OWN_ROLE');
+      if (roleChanged && currentRole === 'ADMIN' && (await isLastAdmin(id))) return refused('LAST_ADMIN_ROLE');
+
+      const result = await users.update(id, change);
+      if (result.kind === 'duplicate') return result;
+      notifier.usersChanged();
+      if (roleChanged) notifier.disconnectUser(id);
+      return { kind: 'done', value: result.user };
+    },
+
+    /** 作成したタスク・変更した設定は残る（作成者・変更者の欄が空になる）。ログイン中なら、すぐにログイン画面へ戻す */
+    async remove(actorId: string | undefined, id: string): Promise<UserResult<null>> {
+      if (id === actorId) return refused('DELETE_SELF');
+      const role = await users.findRole(id);
+      if (!role) return refused('USER_NOT_FOUND');
+      if (role === 'ADMIN' && (await isLastAdmin(id))) return refused('LAST_ADMIN_DELETE');
+      await users.delete(id);
+      notifier.usersChanged();
+      notifier.disconnectUser(id);
+      return { kind: 'done', value: null };
+    },
+
+    /** ログイン中の利用者（メールアドレス・登録日も含む） */
+    me: (id: string): Promise<PublicUser | null> => users.findPublic(id),
+
+    /** 本人が自分のパスワードを変える */
+    async changeMyPassword(id: string, body: { currentPassword?: unknown; newPassword?: unknown }): Promise<UserResult<null>> {
+      const { currentPassword, newPassword } = body;
+      if (typeof currentPassword !== 'string' || !currentPassword) return refused('CURRENT_PASSWORD_REQUIRED');
+      if (!isValidPassword(newPassword)) return refused('INVALID_PASSWORD');
+      if (newPassword === currentPassword) return refused('SAME_PASSWORD');
+      const user = await users.findCredentialsById(id);
+      if (!user) return refused('USER_NOT_FOUND');
+      if (!(await passwords.matches(currentPassword, user.passwordHash))) return refused('WRONG_CURRENT_PASSWORD');
+      await users.setPasswordHash(user.id, await passwords.hash(newPassword));
+      return { kind: 'done', value: null };
+    },
+  };
+}
+
+export type ManageUsers = ReturnType<typeof makeManageUsers>;

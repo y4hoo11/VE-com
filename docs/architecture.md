@@ -20,11 +20,18 @@
 | **車両の状態監視**（fleet-monitoring） | telemetry の受信、ハートビートとオフラインの判定、車両の状態の写し、やりかけの移動、車両の登録、車両の記録の一覧 | 支援 | `packages/domain/src/fleet-monitoring/`、backend の `fleet-monitoring/`（`application/`・`inbound/`・`outbound/` に分けた。12章）、frontend の `features/fleet-monitoring/` |
 | **遠隔操作**（remote-operation） | 手動操縦（占有・タイムアウト・速さの上限）、一時停止・地点への移動・位置合わせなどの単発の命令 | 支援 | `packages/domain/src/remote-operation/`、backend の `remote-operation/`（`application/`・`inbound/`・`outbound/` に分けた。12章） |
 | **車両制御**（vehicle-control） | タスクの進め方（phase）、安全ガード、自己位置、走行 | **中核**。車両の状態遷移の本体はここにある | `edge_ai/ros2_ws/src/*`、`esp32_firmware/` |
-| **設定と承認**（settings） | 設定項目の一覧、値のチェック、変更の申請、承認の数のルール | 支援 | backend の `settings/`（`changeRequestController.ts`・`settingsController.ts`）、frontend の `features/settings/`・`shared/store/data.ts`・`shared/api/demo.ts` |
-| **地図**（map） | 地図、地点、地点名 → 座標 | 支援 | `edge_ai/ros2_ws/src/agv_navigation/maps`・`config`、backend の `map/waypointService.ts`、frontend の `features/map/`・`shared/store/map.ts`（ルートの `map/` は生成スクリプトと写し） |
-| **認証**（auth） | ログイン、セッション、利用者 | 汎用。DDD を重く当てはめない | backend の `auth/`（`authController.ts`・`userController.ts`・`middleware/auth.ts`・`loginSessions.ts`・`config/auth.ts`）、frontend の `features/auth/` |
+| **設定と承認**（settings） | 設定項目の一覧、値のチェック、変更の申請、承認の数のルール | 支援 | `packages/domain/src/settings/`、backend の `settings/`（`application/`・`inbound/`・`outbound/` に分けた。12章）、frontend の `features/settings/`・`shared/store/data.ts`・`shared/api/demo.ts` |
+| **地図**（map） | 地図、地点、地点名 → 座標 | 支援 | `edge_ai/ros2_ws/src/agv_navigation/maps`・`config`、`packages/domain/src/map/`、backend の `map/`（`application/`・`inbound/`・`outbound/` に分けた。12章）、frontend の `features/map/`・`shared/store/map.ts`（ルートの `map/` は生成スクリプトと写し） |
+| **認証**（auth） | ログイン、セッション、利用者 | 汎用。DDD を重く当てはめない | backend の `auth/`（`application/`・`inbound/`・`outbound/` に分けた。domain は作らない。12章）、frontend の `features/auth/` |
 
-**役割による許可（だれが何をしてよいか）は、認証ではなく各コンテキストのルールとして書く。** 例：「L3 の設定は管理者でも申請と2人の承認が必要」は設定と承認のルール、「閲覧者は車両を操作できない」は遠隔操作のルール。今は route・service・socket に散らばっている。
+**役割による許可（だれが何をしてよいか）は、認証ではなく各コンテキストのルールとして書く。** 例：「L3 の設定は管理者でも申請と2人の承認が必要」は設定と承認のルール、「閲覧者は車両を操作できない」は遠隔操作のルール。
+
+今の置き方（backend）：
+
+- **役割で中身が変わるルール**は、各コンテキストの domain・application に置いた（例：L3 は直接変えられない `canChangeDirectly`、申請の一覧を全部見られるのは管理者だけ `seesAllChangeRequests`、自分の申請は承認できない `decideReview`。最後の管理者は消せない は認証の `manageUsers.ts`）
+- **「この操作を呼べる役割」の一覧**（HTTP のルートごと）は、今は `main/routes.ts` に並べ、認証の `requireRole`（`auth/inbound/middleware.ts`）が「並べた役割に入っているか」だけを見る。ユースケースより前に 403 を返す（前と同じ順番。ユースケースに移すと、入力のチェックの 400 と 403 の順番が変わる操作がある）。一覧を1か所で読めるので、まず全部のルートをここにそろえた
+- Socket.IO で受ける命令の役割（遠隔操作・安全）は、各コンテキストの入口と domain にある（`remote-operation/inbound/socketHandlers.ts` など）
+- 一覧を各コンテキストの domain に移すのは、frontend と共有するとき（12.1。画面のボタンを出すかと同じ表を使う）にまとめて行う
 
 ### 10.1 コンテキストの関係
 
@@ -93,7 +100,7 @@ MQTT と Socket.IO は、受信が入口、送信が出口と、両方に出て�
 - 図の矢印は、入口と出口から内側への依存だけを描いている。外側には、ほかに**起動**と**契約**（contracts）がある
 - **起動**だけは全部に依存してよい（組み立てる役なので）。ここに業務のルールは書かない
 - **contracts** は、入口と出口が MQTT の形を確かめるために使う。domain と application は contracts を知らない（入口で domain の型に直す）
-- テストは外側に置く
+- テストは、コードから見て一番外側（何に頼ってもよいが、コードはテストに頼らない）。置き場所は、単体テスト（domain・application・入口・出口）は確かめるファイルの隣に `*.test.ts`、外から確かめるシナリオのテストは `backend/test/scenarios/<コンテキスト>/`（12章・16.1）
 
 | 層 | 置くもの | 置かないもの | テスト |
 |---|---|---|---|
@@ -145,18 +152,18 @@ MQTT と Socket.IO は、受信が入口、送信が出口と、両方に出て�
   列の1件ごとに**時間切れ（10秒）**がある：返ってこない処理は待たずに次へ進む（その処理は止めずに走らせたまま。記録に残す）。
   列の長さに**上限は付けない**：定期報告は最新の1件だけになり、緊急停止・障害物の距離・経路は列に入らないので、たまりうるのは数の少ないもの（進捗・接続状態・地図）だけで、これは捨ててはいけないため（上限で捨てると記録が抜ける）。時間切れがあるので、列は止まり続けない
 - 緊急停止のラッチは、ログではなく専用のテーブルに持つ
-- 通知（Socket.IO）は、ユースケースが返す**ドメインイベント**（`dispatch/application/events.ts`）を、入口が受け取って publish し、`main/dispatch.ts` で組み立てた購読者が送る（画面への知らせは `dispatch/outbound/socketDispatchNotifier.ts`。タスクを作った・再発行した・変えた、車両が空いた、車両からの進捗でタスクが終わったら、自動割り当てをやり直す）。運行管理の中は全部この形。ほかのコンテキストからのきっかけもイベントにした（前の `dispatchTrigger.ts` は消した）：車両の状態監視の `VehicleStatusReported`（定期報告で状態が変わった）、遠隔操作の `ManualDriveEnded`（手動操縦が終わった）、設定と承認の `SettingsChanged`（`settings/events.ts`。設定と承認はまだ層に分けていないので、controller が publish する）。`main/dispatch.ts` が自動割り当ての見回りを始めるときに購読する。安全・車両の状態監視・遠隔操作も同じ形（`*/application/events.ts`。購読者は `main/<コンテキスト>.ts`。コンテキストをまたぐ購読（Web からの緊急停止で手動操縦を止める）は `main/remoteOperation.ts`）
+- 通知（Socket.IO）は、ユースケースが返す**ドメインイベント**（`dispatch/application/events.ts`）を、入口が受け取って publish し、`main/dispatch.ts` で組み立てた購読者が送る（画面への知らせは `dispatch/outbound/socketDispatchNotifier.ts`。タスクを作った・再発行した・変えた、車両が空いた、車両からの進捗でタスクが終わったら、自動割り当てをやり直す）。運行管理の中は全部この形。ほかのコンテキストからのきっかけもイベントにした（前の `dispatchTrigger.ts` は消した）：車両の状態監視の `VehicleStatusReported`（定期報告で状態が変わった）、遠隔操作の `ManualDriveEnded`（手動操縦が終わった）、設定と承認の `SettingsChanged`（`settings/application/events.ts`。購読者は `main/settings.ts`（画面）・`main/map.ts`（地図を配る `ActiveMapChanged`）・`main/dispatch.ts`）。`main/dispatch.ts` が自動割り当ての見回りを始めるときに購読する。安全・車両の状態監視・遠隔操作も同じ形（`*/application/events.ts`。購読者は `main/<コンテキスト>.ts`。コンテキストをまたぐ購読（Web からの緊急停止で手動操縦を止める）は `main/remoteOperation.ts`）
 - **backend は1つだけ動かす。** 次の状態をメモリに持っているので、2つ動かすと食い違う。再起動すると消える（緊急停止のラッチだけは、ログから一部を戻している）
 
   | 状態 | 場所 | 再起動したとき |
   |---|---|---|
-  | ログインの番号（後からのログインで前を無効にする） | `auth/loginSessions.ts` | 消える。次のリクエストのトークンを今のログインとして覚え直す |
+  | ログインの番号（後からのログインで前を無効にする） | `auth/outbound/inMemoryLoginSessions.ts` | 消える。次のリクエストのトークンを今のログインとして覚え直す |
   | 手動操縦の占有 | `remote-operation/outbound/inMemoryDriveSessions.ts` | 消える |
   | やりかけの移動（地点へ移動など） | `fleet-monitoring/outbound/inMemoryStores.ts` の `InMemoryPendingMoves`（`main/shared.ts` で1つ作り、安全と運行管理も読む） | 消える |
   | 進捗の前回の値（同じ内容を何度も書かないため） | `dispatch/application/taskProgress.ts` | 消える。次の進捗をもう一度書く |
   | 自動割り当ての待ちの理由 | `dispatch/inbound/autoDispatchScheduler.ts` | 消える。次の見回りで作り直す |
   | 緊急停止のラッチ | `safety/outbound/inMemoryEmergencyCauses.ts`（覚え方は `safety/application/emergencyLatch.ts`） | ログの文字列から一部を戻す（上の表の問題。#63 で SAFETY-001〜004 が @ready になった：再起動しても時間がたっても、解除されるまで覚えておく） |
-  | 地点の一覧 | `map/waypointService.ts` | ファイルから読み直す |
+  | 地点の一覧 | `map/outbound/yamlWaypointFiles.ts` | ファイルから読み直す |
   | 【仮】テスト用に手動でオンラインにした車両 | `fleet-monitoring/outbound/inMemoryStores.ts` の `InMemoryTestOnline` | 消える。その車両は telemetry が無ければオフラインになる |
   | MQTT の受信の列（まだ処理していないメッセージ） | `shared/mqttInbox.ts`・`shared/keyedSerialQueue.ts` | 消える（たまっていた分は処理されない） |
 
@@ -166,7 +173,7 @@ MQTT と Socket.IO は、受信が入口、送信が出口と、両方に出て�
 
 ### 11.2 依存の向きのチェックは段階的に入れる
 
-前のコードには、循環依存（`mqttService` ↔ `socketService`）と、逆向きの依存（services が controllers を import する）があった（backend の既知の違反は、安全・車両の状態監視・遠隔操作を層に分けたときに 0 件になった）。dependency-cruiser を入れた初日に全部を止めると何も通らないので、**今ある違反を一覧として登録し、新しい違反だけを止める**。違反の一覧は、作り直しが進むたびに減らす。
+前のコードには、循環依存（`mqttService` ↔ `socketService`）と、逆向きの依存（services が controllers を import する）があった（backend の既知の違反は、安全・車両の状態監視・遠隔操作を層に分けたときに 0 件になった。controller のファイルが無くなったので、ファイル名で逆向きを見る仮のルール `services-not-to-controllers` は消した）。dependency-cruiser を入れた初日に全部を止めると何も通らないので、**今ある違反を一覧として登録し、新しい違反だけを止める**。違反の一覧は、作り直しが進むたびに減らす。
 
 依存のルールは2つに分ける。
 
@@ -223,8 +230,8 @@ packages/
     safety/            … emergency.ts（緊急停止の原因の分類、ラッチと解除のルール、記録からの読み直し）
     fleet-monitoring/  … vehicleCopy.ts（車両の状態の写しの更新規則、通信の途切れ）, vehicleRegistration.ts
     remote-operation/  … manualDrive.ts（占有・速さ・タイムアウト）, vehicleCommand.ts（単発の命令）
-    settings/          … settingItems.ts, validation.ts, approvals.ts
-    map/
+    settings/          … settingItems.ts（設定項目の一覧・今の値の読み方）, validation.ts（値のチェック）, approvals.ts（承認の数・申請のルール）
+    map/               … mapId.ts（地図の名前）, waypoints.ts（地点の読み方と引き方）
   contracts/           … spec/contracts/ から生成した型と実行時のチェック（案。まだ決めていない）
 backend/src/
   dispatch/
@@ -256,7 +263,7 @@ frontend/src/
   shared/ui/           … ボタンなどの共通部品、デザイントークン
 ```
 
-**今の姿：運行管理（dispatch）・安全（safety）・車両の状態監視（fleet-monitoring）・遠隔操作（remote-operation）は層に分けた（12.0）。** 設定と承認・地図・認証はファイルをコンテキストのフォルダへ移しただけで、層のフォルダは無い（frontend の model・ui もまだ）。
+**今の姿：backend は全部のコンテキスト（運行管理・安全・車両の状態監視・遠隔操作・設定と承認・地図・認証）を層に分けた（12.0）。** frontend の model・ui はまだ。
 
 層に分けたところ（ファイルごとの役割は、各ファイルの先頭のコメント）：
 
@@ -264,7 +271,7 @@ frontend/src/
 |---|---|---|
 | domain | `packages/domain/src/dispatch/` | `task.ts`（タスクの状態、取り消しの判断 `decideCancel`）、`vehicle.ts`（車両の状態、取り消し・手で終わらせたあと待機中に戻すか）、`assignment.ts`（割り当ての決め方。理由はコードで返す）、`lifecycle.ts`（優先度の丸め、状態が変わったときの日時、手で変えてよい遷移と編集できる状態 `decideTaskEdit`、再発行 `decideReissue`、進捗を受け付けるか `decideProgress`）。単体テストは隣の `*.test.ts` |
 | application | `backend/src/dispatch/application/` | `ports.ts`（ポート。ロックの順番もここに書く）、`events.ts`（ドメインイベント）、`assignTask.ts`（割り当ての書き込み。手動と自動の両方）、`assignTaskManually.ts`（手動の割り当て）、`runAutoDispatch.ts`（自動割り当てを1回）、`cancelTask.ts`（取り消し）、`createTask.ts`（作成）、`updateTask.ts`（編集・状態の手動の変更）、`reissueTask.ts`（再発行）、`taskProgress.ts`（車両からの進捗）、`taskQueries.ts`（一覧・1件）、`recordVehicleLog.ts`（コミット後の車両の記録）。単体テストは隣の `*.test.ts`、ポートの偽物は `fakes.testing.ts` |
-| 出口 | `backend/src/dispatch/outbound/` | `prismaDispatchRepositories.ts`（リポジトリと、トランザクションの外で読む口）、`prismaDispatchSettings.ts`・`autoDispatchSetting.ts`（設定）、`mqttVehicleCommands.ts`（命令。QoS 1）、`socketVehicleLog.ts`（車両の記録）、`socketDispatchNotifier.ts`（イベント → 画面への知らせ）、`otherContexts.ts`（ほかのコンテキストのメモリの状態・地点） |
+| 出口 | `backend/src/dispatch/outbound/` | `prismaDispatchRepositories.ts`（リポジトリと、トランザクションの外で読む口）、`mqttVehicleCommands.ts`（命令。QoS 1）、`socketVehicleLog.ts`（車両の記録）、`socketDispatchNotifier.ts`（イベント → 画面への知らせ）、`otherContexts.ts`（ほかのコンテキストのメモリの状態・地点・設定の値〈`makeDispatchSettings`〉） |
 | 入口 | `backend/src/dispatch/inbound/` | `taskHandlers.ts`（GET/POST /api/tasks・GET/PATCH /api/tasks/:id・POST /api/tasks/assign・POST /api/tasks/:id/reissue）、`cancelTaskHandler.ts`（DELETE /api/tasks/:id）、`autoDispatchHandlers.ts`（GET /api/dispatch/auto・POST /api/dispatch/auto/run）、`taskProgressReceiver.ts`（MQTT の agv/{id}/task。`shared/mqttInbox.ts` は、`main/server.ts` が登録したこの口を、車両ごとに1列で呼ぶだけ）、`autoDispatchScheduler.ts`（見回りのタイマーときっかけ、待ちの理由を持つ）、`presenters.ts`（出し方の関数）。HTTP の値を読む `httpParams.ts` は `shared/` に移した |
 | 起動 | `backend/src/main/dispatch.ts` | 運行管理を組み立てる（出口をポートに差し、ユースケース・入口・イベントの購読者を作る）。`routes.ts`・`server.ts` はこれを使う |
 | domain（安全） | `packages/domain/src/safety/` | `emergency.ts`（自動で戻る原因の一覧 `RECOVERABLE_EMERGENCY_CODES`、原因を足す・解除で残す・ラッチがあるか・立て直しを許すか、記録からの読み直し `restoreEmergencyCauses`、解除してよいか `decideRelease`、一時停止のままにするか）。backend の今の分類のまま（frontend との食い違いは 12.1） |
@@ -275,11 +282,16 @@ frontend/src/
 | 出口・入口（車両の状態監視） | `fleet-monitoring/outbound/`・`fleet-monitoring/inbound/` | 出口：`prismaFleet.ts`、`fleetVehicleLog.ts`、`inMemoryStores.ts`（やりかけの移動・テスト用のオンライン）、`socketFleetNotifier.ts`。入口：`mqttReceivers.ts`（telemetry・online・path・clearance・map）、`offlineWatcher.ts`（1秒ごとの見回り）、`httpHandlers.ts`（/api/vehicles・/api/logs）、`presenters.ts` |
 | domain（遠隔操作） | `packages/domain/src/remote-operation/` | `manualDrive.ts`（速さの上限、占有 `occupiedBy`、操縦してよいか `decideDrive`、タイムアウト `decideDriveTimeout`）、`vehicleCommand.ts`（命令を読む `readVehicleCommand`、送ってよいか `decideVehicleCommand`） |
 | application・出口・入口（遠隔操作） | `backend/src/remote-operation/` | application：`manualDrive.ts`（手動操縦。時計のポートでタイムアウトを決める）、`sendVehicleCommand.ts`、`ports.ts`・`events.ts`。出口：`mqttRemoteCommands.ts`（QoS 0 のまま）、`prismaRemoteVehicles.ts`、`inMemoryDriveSessions.ts`、`remoteVehicleLog.ts`。入口：`socketHandlers.ts`（vehicle_command・manual_drive_start・manual_drive・manual_drive_end・切断）、`manualDriveWatcher.ts`（0.2 秒ごとの見回り）、`presenters.ts` |
-| 起動（3つ） | `backend/src/main/` | `safety.ts`・`fleetMonitoring.ts`・`remoteOperation.ts`（組み立て）、`shared.ts`（分け合う出口：車両の記録の書き手・やりかけの移動）、`eventBus.ts`。`server.ts` が Socket.IO の命令と MQTT の受信を各コンテキストの入口につなぐ |
+| 起動（安全・車両の状態監視・遠隔操作） | `backend/src/main/` | `safety.ts`・`fleetMonitoring.ts`・`remoteOperation.ts`（組み立て）、`shared.ts`（分け合う出口：車両の記録の書き手・やりかけの移動）、`eventBus.ts`。`server.ts` が Socket.IO の命令と MQTT の受信を各コンテキストの入口につなぐ |
+| domain（設定と承認） | `packages/domain/src/settings/` | `settingItems.ts`（設定項目の一覧 `SETTING_ITEMS`・今の値 `settingValues`・電池のしきい値 `opsSettings`・使う地図・自動割り当ての ON/OFF）、`validation.ts`（値のチェック。電池の順番は今の値を引数で受ける）、`approvals.ts`（承認の数 `approvalsNeeded`、申請・承認・取り下げ・反映・直接の変更の判断、申請の状態の名前）。backend の今の中身のまま（frontend との食い違いは 12.1） |
+| application・出口・入口（設定と承認） | `backend/src/settings/` | application：`settingsQueries.ts`（今の値・申請の一覧。ほかのコンテキストの問い合わせ口）、`submitChangeRequest.ts`・`reviewChangeRequest.ts`・`withdrawChangeRequest.ts`・`applyChangeRequest.ts`・`changeSettingDirectly.ts`、`settingChanges.ts`（値のチェックと書いたあとのイベント）、`ports.ts`・`events.ts`。出口：`prismaSettings.ts`（DB のキーの表もここ）、`socketSettingsNotifier.ts`。入口：`httpHandlers.ts`（/api/settings・/api/change-requests）、`presenters.ts`。文は `wording.ts` |
+| domain・application・出口・入口（地図） | `packages/domain/src/map/`・`backend/src/map/` | domain：`mapId.ts`・`waypoints.ts`。application：`waypointQueries.ts`（地点名 → 座標。運行管理が使う）、`distributeActiveMap.ts`（使う地図を配る）。出口：`yamlWaypointFiles.ts`（地点のファイルの読み込みと読み直し）、`mqttMapPublisher.ts`（QoS 1・retain）。入口：`activeMapPublishing.ts`（MQTT につながるたびに配る） |
+| application・出口・入口（認証） | `backend/src/auth/` | 汎用なので domain は作らない（10章）。application：`login.ts`（ログイン・トークンの確認 `makeAuthenticate`）、`manageUsers.ts`、`userInput.ts`（利用者の値のルール）、`ports.ts`。出口：`prismaUsers.ts`、`bcryptPasswords.ts`、`jwtTokens.ts`、`inMemoryLoginSessions.ts`、`authConfig.ts`。入口：`httpHandlers.ts`、`middleware.ts`（`requireAuth`・`requireRole`）。文は `wording.ts` |
+| 起動（設定と承認・地図・認証） | `backend/src/main/` | `settings.ts`・`map.ts`・`auth.ts`。向きは 設定と承認 ← 地図 ← 運行管理（設定の値・地点を関数で渡す）、遠隔操作 ← 認証（手動操縦中か） |
 | 共通 | `backend/src/shared/` | `application/`：`unitOfWork.ts`・`clock.ts`・`logger.ts`・`vehicleLog.ts`（ポート）。`outbound/`：`prismaUnitOfWork.ts`・`systemClock.ts`・`consoleLogger.ts`・`prismaVehicleLogWriter.ts`（実装。車両の記録の画面への知らせ log:new もここ）。`socketServer.ts`（Socket.IO のサーバーと認証。確かめ方は main/ から渡す）、`mqttInbox.ts`・`keyedSerialQueue.ts`（MQTT の受信。車両ごとに1列）、`systemStatus.ts`（接続状態の知らせ）、`httpParams.ts`。全コンテキストで使う |
 
 - **言葉の表は仮置き**：domain と application はコードで返し、`backend/src/dispatch/wording.ts` が今までと同じ日本語の文にする（応答・履歴・車両の記録）。frontend へ移すのは、応答と DB の形が変わるので別の PR（11章・12.0）
-- 層に分けていないもの：設定と承認（`settings/`。きっかけはイベント `settings/events.ts` にした）・地図（`map/`。使う地図の配信は `map/activeMap.ts` に移した）・認証（`auth/`。手動操縦中かは `main/routes.ts` から `makeLogin` に渡す）
+- 層に分けていないもの：backend には無い（frontend の model・ui はまだ）
 - 全コンテキストにまたがるものは `shared/` に置く：backend は通信の土台（`socketServer.ts`・`mqttInbox.ts`）と共通のポート・出口だけ（前の `mqttService.ts`・`socketService.ts` は各コンテキストへ分けた。依存のチェックの既知の違反は 0 件）。frontend は `shared/store/`（`store.ts`・`data.ts`・`map.ts`）・`shared/api/demo.ts`・`shared/ui/ui.tsx` を仮置きしている（frontend の shared はコンテキストを使っていない）
 - frontend の `Drawer.tsx`（車両・タスク・記録のパネル）は、車両の詳細のページが使うので `features/fleet-monitoring/` に置いた
 - テストの置き場所：シナリオのテストは `backend/test/scenarios/<コンテキスト>/`（今は `dispatch/` の5つの feature の `@done` を、DISPATCH-020 を除いて全部）。単体テストは、確かめるファイルの隣に `*.test.ts` で置く。domain の単体テストは `packages/domain`（`npm test -w @ve-con/domain`）、application の単体テストは `application/` の隣。時間が条件の DISPATCH-020（3秒ごとの見回り）は、見回りのタイマーを偽物にした `dispatch/inbound/autoDispatchScheduler.test.ts` で確かめている（16.1 の「時計」）
@@ -295,16 +307,18 @@ frontend/src/
   - **かかった時間**：AI（1つのエージェント）で約20分（2026-12-02 の 10:41〜11:01。domain の lifecycle.ts、application の6つのユースケース、入口・出口、組み立て、MQTT の受け取り口、単体テスト、PR #70 のレビューの指摘の直し（手動の変更のロックの順番とそのシナリオのテスト、TASK_ASSIGN を QoS 0 に戻す、依存のチェックを許す先だけにする、application の時計の ESLint、記録の失敗でイベントを落とさない など）、文書）。そのうちシナリオのテスト（1回 約20秒。最後に3回くり返す）を回して待つ時間が約3分。見積もり（1〜2 時間）よりかなり短かった
 - **安全・車両の状態監視・遠隔操作も層に分けた（2026-12-02。済み）。** shared に仮置きしていた `mqttService.ts`・`socketService.ts` をほどき、通信の土台だけを shared に残した。先に、今の動きを外から固定するシナリオのテスト（`backend/test/scenarios/fleet-monitoring/`・`safety/`・`remote-operation/`・`settings/`。FLEET の @未確認 のシナリオと「（今の動き）」）を書いてコミットし、それを変えずに通しながら分けた
   - **かかった時間**：AI（1つのエージェント）で約1時間（2026-12-02 の 11:05〜11:20 ごろに今の動きのテストを書き始め、使える量の上限で止まって、14:41〜15:25 に残りのテスト・domain・application・入口・出口・組み立て・単体テスト・#63 の取り込み・文書）。そのうちシナリオのテスト（1回 約25秒。最後に3回くり返す）と変異テスト（domain・backend で約5分）を回して待つ時間が約15分。止まっていた時間は入れていない。見積もり（安全と状態監視でそれぞれ 1〜2 時間、遠隔操作で 30 分〜1 時間）よりかなり短かった
-- そのあとの順番（案）：設定と承認 → 地図 → 認証 → 画面（frontend の model と ui）
+- **設定と承認・地図・認証も層に分けた（2026-12-02。済み）。backend の全部のコンテキストが層に分かれた。** 人間の方針で、今の動きを固定するテストを先に書くのは後回しにし、構成をそろえることを優先した（今あるシナリオのテストを変えずに全部通した。設定と承認の申請・承認・取り下げ・反映、利用者の管理は、外から固定するテストがまだ無い）。domain と application の単体テストは主な分かれ道だけ足した
+  - **かかった時間**：AI（1つのエージェント）で約25分（2026-12-02 の 15:24〜15:50。読み始め・domain・application・出口・入口・組み立て・単体テスト・文書・確かめ）。そのうちシナリオのテスト（1回 1〜2.5 分。最後に2回くり返す）を回して待つ時間が約7分。見積もり（それぞれ 30 分〜1 時間）より短かった
+- そのあとの順番（案）：画面（frontend の model と ui）
 - 文言をコードで返す・保存する形（11章・11.4）に移すのは、応答と DB の形が変わるので、層に分けるのとは別の PR にする
 
 ### 12.1 frontend と共有するもの・しないもの
 
 今は同じルールが複数の場所にあり、しかも中身が食い違っている。
 
-- 設定項目の一覧（ラベル・ランク・範囲）が `changeRequestController.ts` と `frontend/src/shared/store/data.ts` の両方にある
-- 値のチェックが3か所にある（backend の `checkValue`、frontend の `valueError`、デモの `checkValue`）。画面の入力チェック（`valueError`）には「割り当てない残量はバッテリー警告のしきい値より小さい」の確認がない
-- 承認の数のルールが `approvalsNeeded`（backend）と `needApprovals`（frontend）の両方にある
+- 設定項目の一覧（ラベル・ランク・範囲）が `packages/domain/src/settings/settingItems.ts`（backend が使う）と `frontend/src/shared/store/data.ts` の両方にある
+- 値のチェックが3か所にある（backend の `checkSettingValue`（domain）、frontend の `valueError`、デモの `checkValue`）。画面の入力チェック（`valueError`）には「割り当てない残量はバッテリー警告のしきい値より小さい」の確認がない
+- 承認の数のルールが `approvalsNeeded`（domain。backend が使う）と `needApprovals`（frontend）の両方にある
 - 緊急停止の原因の分類が3か所にある。backend（`packages/domain/src/safety/emergency.ts` の `RECOVERABLE_EMERGENCY_CODES`。frontend はまだ使っていない）と frontend の `VehicleDetail.tsx` の `RECOVERABLE` は「自動で戻る原因」の一覧で、frontend の `data.ts` の `LATCHED` は反対の「ラッチする原因」の一覧
 
 方針：
@@ -342,7 +356,7 @@ frontend/src/
 手順：
 
 1. **ポートを足す**：application が外に頼みたいことを、`application/ports.ts` に interface で書く。名前と型は業務の言葉で（Prisma の型・トピック名・HTTP の形を出さない）。状態を書き換える口は「今の状態が from のときだけ」の形にし、書き換えたかを boolean で返す。トランザクションの中で使う口は `DispatchRepositories` に足し、外で読む口は `DispatchReader` などに足す。時計・開発者向けの記録・UnitOfWork は `shared/application/` のものを使う
-2. **出口で実装する**：`outbound/` にポートの実装を書く。トランザクションの中のものは `tx`（`Prisma.TransactionClient`）を受け取って作る（`dispatchRepositories(tx)` の形）。ほかのコンテキストの service を読むのは出口だけ（`otherContexts.ts`）。設定と承認のような controller の関数が要るときは、出口で import せずに `main/` から関数で渡す（`services-not-to-controllers` に当たらないように）
+2. **出口で実装する**：`outbound/` にポートの実装を書く。トランザクションの中のものは `tx`（`Prisma.TransactionClient`）を受け取って作る（`dispatchRepositories(tx)` の形）。ほかのコンテキストの service を読むのは出口だけ（`otherContexts.ts`）。ほかのコンテキストの口が要るとき（運行管理が設定の値・地点を読むなど）は、出口で import せずに `main/` から関数で渡す（`makeDispatchSettings`・`makeWaypoints`）
 3. **ユースケースを書く**：`make<操作>(deps)` で、依存をポートだけで受け取る。ロックは決めた順番（dispatch は 車両 → タスク）で取り、ロックしたあとに読み直してから domain を呼ぶ。画面には直接知らせず、`DispatchEvent` を返す。文は作らない（コードと値で返す）
 4. **入口を書く**：ハンドラーは判断を持たない。応答の形は presenter（純粋な関数）で作る。応答の形と文を変えないときは、前の文を `wording.ts` に移して使う
 5. **組み立てる**：`main/<コンテキスト>.ts` で出口をポートに差し、`routes.ts`・`server.ts` から使う

@@ -6,6 +6,8 @@
 //   - safety/emergency.ts … 緊急停止の原因の分類・ラッチと解除・記録からの読み直し（backend の safety/emergencyState.ts から移した）
 //   - fleet-monitoring/vehicleCopy.ts・vehicleRegistration.ts … 車両の状態の写しの更新規則・通信の途切れ・登録の値
 //   - remote-operation/manualDrive.ts・vehicleCommand.ts … 手動操縦の占有・速さ・タイムアウト、単発の命令
+//   - settings/settingItems.ts・validation.ts・approvals.ts … 設定項目の一覧・値のチェック・承認の数と申請のルール（backend の settings/changeRequestController.ts から移した）
+//   - map/mapId.ts・waypoints.ts … 地図の名前、地点の読み方と引き方（backend の map/activeMap.ts・waypointService.ts から移した）
 // 使うテストは src の単体テスト（vitest。設定ファイルは無く、既定の *.test.ts）。
 // StrykerJS は backend の devDependencies（ルートの node_modules に入る）を使う。版の固定は backend/package.json
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
@@ -22,6 +24,11 @@ export default {
     'src/fleet-monitoring/vehicleRegistration.ts',
     'src/remote-operation/manualDrive.ts',
     'src/remote-operation/vehicleCommand.ts',
+    'src/settings/settingItems.ts',
+    'src/settings/validation.ts',
+    'src/settings/approvals.ts',
+    'src/map/mapId.ts',
+    'src/map/waypoints.ts',
   ],
   coverageAnalysis: 'perTest',
   incremental: true,

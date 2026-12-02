@@ -11,8 +11,8 @@ import { mqttClient } from '../shared/config/mqtt';
 import { socketServer } from '../shared/socketServer';
 import { MqttInbox } from '../shared/mqttInbox';
 import { startSystemStatus } from '../shared/systemStatus';
-import { authenticate } from '../auth/middleware/auth';
-import { startActiveMapPublishing } from '../map/activeMap';
+import { auth } from './auth';
+import { map } from './map';
 import { dispatch } from './dispatch';
 import { safety } from './safety';
 import { fleetMonitoring } from './fleetMonitoring';
@@ -33,13 +33,16 @@ export function startBackend() {
     res.send('AGV Dispatch Server is running!');
   });
 
-  // ヘルスチェックエンドポイント (DB疎通確認)
+  // ヘルスチェックエンドポイント (DB疎通確認)。
+  // つながらないときも、例外の中身は返さない（つなぎ先などが漏れるため。docs/architecture.md の 11.3）。中身は開発者向けの記録に残す
   app.get('/api/health', async (req, res) => {
+    const mqtt = () => (mqttClient.connected ? 'connected' : 'disconnected');
     try {
       await prisma.$queryRaw`SELECT 1`;
-      res.json({ status: 'ok', database: 'connected', mqtt: mqttClient.connected ? 'connected' : 'disconnected' });
+      res.json({ status: 'ok', database: 'connected', mqtt: mqtt() });
     } catch (error) {
-      res.status(500).json({ status: 'error', database: 'disconnected', error });
+      console.error('[health] DB につながりません:', error);
+      res.status(500).json({ status: 'error', database: 'disconnected', mqtt: mqtt() });
     }
   });
 
@@ -50,7 +53,7 @@ export function startBackend() {
   startSystemStatus(mqttClient);
   socketServer.onConnection(safety.socketHandlers);
   socketServer.onConnection(remoteOperation.socketHandlers);
-  socketServer.init(httpServer, authenticate);
+  socketServer.init(httpServer, auth.authenticate);
 
   // 車両（MQTT の受信）：種類ごとに各コンテキストの入口へ（shared/mqttInbox.ts）。
   // 渡し方は入口が決める：緊急停止・経路・障害物の距離は列に入れずすぐ、定期報告は最新の1件だけ、ほかは車両ごとに1列で届いた順に
@@ -65,7 +68,7 @@ export function startBackend() {
   inbox.on('map', fleet.map);
   inbox.init();
   // 購読のあとに、使う地図を配る（シナリオのテストは、地図が届いたことで購読が済んだと判断する）
-  startActiveMapPublishing();
+  map.startPublishing();
 
   // 見回り
   fleetMonitoring.offlineWatcher.start();
