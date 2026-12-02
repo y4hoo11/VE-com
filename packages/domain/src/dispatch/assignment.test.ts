@@ -163,7 +163,7 @@ test('DISPATCH-053 自動割り当てなら避ける車両でも、手動なら�
     veh('quiet', 0, 0, { lastHeartbeat: new Date(NOW.getTime() - 4000) }), // 最後の定期報告から 4 秒（まだ通信断ではない）
   ];
   for (const v of cases) {
-    assert.notEqual(vehicleBlocker(v, c, c), null, `${v.id} は自動割り当てでは避ける`);
-    assert.equal(vehicleBlocker(v, c), null, `${v.id} は手動なら割り当てられる`);
+    expect(vehicleBlocker(v, c, c), `${v.id} は自動割り当てでは避ける`).not.toBeNull();
+    expect(vehicleBlocker(v, c), `${v.id} は手動なら割り当てられる`).toBeNull();
   }
 });
