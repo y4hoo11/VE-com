@@ -30,6 +30,9 @@ updates:
       - dependency-name: numpy
         update-types: [version-update:semver-major]
       - dependency-name: hypothesis
+      # mutmut はメジャー版で設定（setup.cfg の [mutmut]）の書き方が変わるので、メジャー版は手で上げる
+      - dependency-name: mutmut
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: github-actions
     directory: /

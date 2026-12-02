@@ -42,6 +42,8 @@ __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+# mutmut（変異テスト）が作る、変異を入れた写しと結果
+edge_ai/ros2_ws/src/*/mutants/
 
 # ==========================================
 # 2. Hardware / Firmware (firmware/)
