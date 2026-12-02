@@ -247,6 +247,8 @@ frontend/src/
   - 今は中心部にも、ファイルの読み込み（`waypoints.py`、`aruco_core.py`、`sim_world.py`）や `time.time()`（`mission.py`、`sim_world.py`）がある。`mission.py` はすでに `now` を引数で受け取れる形になっているので、呼ぶ側から必ず渡すようにする。ファイルの読み込みはノード側に移す
   - パッケージをまたぐ依存（`agv_main.ros_utils`）があり、テストは `sys.path` を書き換えて読み込んでいる。作り直しのときに整理する
   - 変異テストは mutmut。ただし画像処理（`aruco_core.py`）は、変えても結果が変わらない変異が多く出るので、変異テストの対象から外し、決まった画像を使った例のテストで確かめる
+  - `sim_world.py`（シミュレーター）も変異テストの対象から外す。実機の代わりに動く試験用の部品で、車両の判断や安全には効かない。乱数・スレッド・時計を使うので、変異の判定も安定しない
+  - mutmut の対象とテストは、パッケージごとの `setup.cfg` の `[mutmut]` に書く（`agv_main`：`safety.py`・`robot_core.py`・`drive_model.py`・`protocol.py`、`agv_navigation`：`mission.py`・`waypoints.py`）。`agv_navigation` は `agv_main` を読むので、`PYTHONPATH="$PWD/../agv_main" mutmut run` で回す
 - **ESP32（C++）**：`test_host/` でパソコン上のテストができている。実機に依存しない部分を増やす。変異テストは準備が重いので後回しにするが、**ESP32 は安全の最後の層（緊急停止、watchdog）なので、その代わりに `@安全` のシナリオをすべてテスト（または `@実機` の記録）で確かめることを必須にする**
 - **安全の上限**（案。まだ決めていない）：手動操縦の速さの上限は、今 backend（`manualDriveService.ts`）と ROS（`mission.yaml`）の両方にあり、値は一致している（0.3 m/s、1.0 rad/s）。車両側を正とし、backend の値は使い勝手のための重ねがけと位置づける案
 - 層の分け方を無理に TypeScript とそろえる必要はない。そろえるのは **仕様の書き方（`.feature`・状態遷移表・ID）** の方
@@ -267,12 +269,13 @@ frontend/src/
 - **Vitest に移す理由**：StrykerJS には `node:test` 専用のランナーがない（追加の PR は未マージ）。Tap Runner で動かすことはできるが、カバレッジがテストファイル単位で遅い。Command Runner ではカバレッジ分析が効かない。Vitest ならテスト単位のカバレッジ分析が使える
 - **Vitest と StrykerJS は、バージョンを固定する。** Vitest 4・5 との組み合わせで、変異の判定を誤る問題が残っている（StrykerJS の issue #6073・#6213・#6192 など）。Windows でも問題が報告されている（#6329・#6295）。今は Vitest 4.1.12・StrykerJS 10.1.1 に固定している（設定は `backend/stryker.config.mjs`。対象のファイルは、シナリオが `@done` になった部分から広げる）。Vitest のメジャー版を上げるのは、StrykerJS の対応を確かめてからにする。Vitest の `isolate` は既定（true）のまま使い、ブラウザーモードは使わない。変異テストは CI（Linux）で回す
 - **Python のバージョン**：車両側の Docker は ROS 2 Humble（Python 3.10）。手元では 3.13 で動かしている人がいるので、テストは Python 3.10 のコンテナで回す。最新の Hypothesis（6.170 以降）は Python 3.11 以上が必要なので、6.168.x 以下に固定する
-- **mutmut**：3.9.0 から Windows でも動くが、遅く、出たばかりなので、Docker か WSL（Linux）で動かす。`setup.cfg` の `[mutmut]` で、対象を中心部のファイルに絞る
+- **mutmut**：3.9.0 から Windows でも動くが、遅く、出たばかりなので、Docker か WSL（Linux）で動かす。`setup.cfg` の `[mutmut]` で、対象を中心部のファイルに絞る（13章）。版は 3.9.0 に固定している（`ci/requirements-mutation.txt`。pytest などは `ci/requirements-ros-test.txt` と同じ版）。2026-12-02 に Python 3.10 のコンテナで全部を回して、約2分（変異は約2,900）
+- **開発用のコンテナ**：`.devcontainer/`（Node 24、Python 3.10 と pytest・mutmut）。Docker は docker-outside-of-docker（手元の Docker を使う。docker-in-docker より軽く、特権のコンテナがいらない）。Testcontainers が立てたコンテナには `host.docker.internal` でつなぐ。PostgreSQL と Mosquitto は、今までどおり手元で `docker compose up -d postgres mosquitto` で立て、コンテナからは `host.docker.internal` でつなぐ。ROS 2 の開発コンテナ（`docker-compose.yml` の `ros2_dev`）とは別物で、`docker-compose.yml` は使わない。`node_modules` は Docker のボリュームに置き、手元（Windows）のものと混ぜない
 - **Mull**：Clang/LLVM のプラグインなので、今の `test_host/run.sh`（g++）のままでは使えない。Linux で clang++ に替えれば使える見込み（未検証）
 - **変異テストの範囲**：StrykerJS の incremental モード（前回の結果のファイルと比べ、変わったところだけを調べ直す）を使う。結果のファイルは CI で引き継ぎ、月に1回は全部を調べ直す
 - **CI の既製の仕組み**：PR の題名のチェックは既製の Action、ライブラリの更新は Dependabot を使う（15章）。どれも版を固定する
 - **dependency-cruiser**：`paths` を書いてある tsconfig（frontend は `tsconfig.app.json`）を指定し、ワークスペースごとに実行する
-- **開発環境**：Linux が前提の道具（mutmut、スクリーンショット、Python 3.10 の pytest）は、CI と Docker で動かす。手元の Windows で動かすことは必須にしない。手元でも動かしたい人のために、開発用のコンテナ（devcontainer）を用意する
+- **開発環境**：Linux が前提の道具（mutmut、スクリーンショット、Python 3.10 の pytest）は、CI と Docker で動かす。手元の Windows で動かすことは必須にしない。手元でも動かしたい人のために、開発用のコンテナ（devcontainer。`.devcontainer/`）を用意した
 - **Gherkin**：英語のキーワードで中身が日本語の書き方は、Gherkin の標準の書き方で、`@cucumber/gherkin` でそのまま読める
 
 ## 付記1. 用語集とデータ辞書の使い方（README の 8.1）
@@ -311,7 +314,7 @@ frontend/src/
 
 **夜間に回すチェック**（時間がかかるもの。マージは止めない）
 
-7. 変異テスト（StrykerJS と mutmut）。最初は結果を知らせるだけで、数字を見てから AI が止める下限を決める
+7. 変異テスト（StrykerJS と mutmut。`.github/workflows/mutation.yml`）。最初は結果を知らせるだけで、数字を見てから AI が止める下限を決める。ファイルごとの点数を Actions の Summary に出し、結果を artifact に30日残す。mutmut は Python 3.10 のコンテナで、毎回全部を回す
 8. MQTT を立てて回すテスト、約束（contracts）のテスト
 
 依存しているライブラリの更新は、Dependabot が PR を出す。題名の頭には `chore(deps)` を付ける設定にする（題名のチェックを通すため）。

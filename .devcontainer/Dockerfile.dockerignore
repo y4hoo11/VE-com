@@ -1,0 +1,4 @@
+# イメージを作るときに送るのは ci/ の requirements だけ（node_modules などを送らない）
+*
+!ci/requirements-ros-test.txt
+!ci/requirements-mutation.txt
