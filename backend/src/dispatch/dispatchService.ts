@@ -38,7 +38,7 @@ class DispatchService {
       const busy = await tx.task.count({
         where: { assignedVehicleId: vehicleId, status: { in: [TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS] } },
       });
-      if (busy > 0) throw new AssignConflictError('この車両はほかのタスクを持っているため割り当てられません');
+      if (busy > 0) throw new AssignConflictError('この車両はほかのタスクの担当中のため割り当てられません');
 
       // まだ PENDING のときだけ（その間に中止・ほかの車両へ割り当てられていたら 0 件）
       const r = await tx.task.updateMany({

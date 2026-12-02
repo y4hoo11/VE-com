@@ -261,8 +261,8 @@ test.each([
     await givenTask({ id: taskY, startLocation: DOCK_A, targetLocation: DOCK_B, autoAssign: false });
     const res = await operator.post('/tasks/assign', { taskId: taskY, vehicleId });
     expect(res.status).toBe(409);
-    // 文言は DISPATCH-051 の「この車両は<理由>のため割り当てられません」（理由: ほかのタスクを持っている）
-    expect(res.body).toEqual({ error: 'この車両はほかのタスクを持っているのため割り当てられません' });
+    // 文言は DISPATCH-051 の「この車両は<理由>のため割り当てられません」（理由: ほかのタスクの担当中）
+    expect(res.body).toEqual({ error: 'この車両はほかのタスクの担当中のため割り当てられません' });
   }
   // タスクYは車両Aに割り当てられず、車両AはタスクXだけを持ったままである
   expect((await testDb().task.findUniqueOrThrow({ where: { id: taskY } })).status).toBe(TaskStatus.PENDING);

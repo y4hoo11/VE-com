@@ -64,8 +64,8 @@ export interface PlanResult {
 export function vehicleBlocker(v: PlanVehicle, ctx: BlockerContext, auto?: PlanContext): string | null {
   if (v.status === VehicleStatus.OFFLINE) return '通信断';
   if (v.status === VehicleStatus.ERROR) return '異常停止中';
-  if (ctx.emergencyVehicleIds.has(v.id)) return '緊急停止が解除されていない';
-  if (ctx.busyVehicleIds.has(v.id)) return 'ほかのタスクを持っている';
+  if (ctx.emergencyVehicleIds.has(v.id)) return '緊急停止の解除待ち';
+  if (ctx.busyVehicleIds.has(v.id)) return 'ほかのタスクの担当中';
   if (ctx.manualVehicleIds.has(v.id)) return '手動操縦中';
   if (v.batteryLevel < ctx.battMin) return `電池残量が「割り当てない電池残量」（${ctx.battMin}%）未満`;
   if (!auto) return null;

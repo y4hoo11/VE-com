@@ -370,7 +370,7 @@ export const assignTask = async (req: Request, res: Response) => {
       return res.status(409).json({ error: `この車両は${ng}のため割り当てられません` });
     }
 
-    // 「ほかのタスクを持っている」は assignTask の中で確かめるので、ここでは空にして渡す
+    // 「ほかのタスクの担当中」は assignTask の中で確かめるので、ここでは空にして渡す
     const updatedTask = await dispatchService.assignTask(tId, vId, { source: 'manual', check: (fresh) => vehicleBlocker(fresh, blockerCtx([])) });
     res.json(updatedTask);
   } catch (error) {

@@ -21,7 +21,7 @@ const rows: Row[] = [
   { state: '異常停止中', reason: '異常停止中', key: 'error', given: (id) => givenVehicle({ id, status: VehicleStatus.ERROR }) },
   {
     state: '解除待ちの緊急停止がある',
-    reason: '緊急停止が解除されていない',
+    reason: '緊急停止の解除待ち',
     key: 'estop',
     // 画面から緊急停止を押した直後（車両から異常停止中が返ってくる前。車両の状態はまだ待機中）
     given: async (id, operator) => {
@@ -34,7 +34,7 @@ const rows: Row[] = [
   },
   {
     state: '割り当て済みのタスクを持っている',
-    reason: 'ほかのタスクを持っている',
+    reason: 'ほかのタスクの担当中',
     key: 'busy',
     given: async (id) => {
       await givenVehicle({ id });
