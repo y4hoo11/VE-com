@@ -33,13 +33,16 @@ export function startBackend() {
     res.send('AGV Dispatch Server is running!');
   });
 
-  // ヘルスチェックエンドポイント (DB疎通確認)
+  // ヘルスチェックエンドポイント (DB疎通確認)。
+  // つながらないときも、例外の中身は返さない（つなぎ先などが漏れるため。docs/architecture.md の 11.3）。中身は開発者向けの記録に残す
   app.get('/api/health', async (req, res) => {
+    const mqtt = () => (mqttClient.connected ? 'connected' : 'disconnected');
     try {
       await prisma.$queryRaw`SELECT 1`;
-      res.json({ status: 'ok', database: 'connected', mqtt: mqttClient.connected ? 'connected' : 'disconnected' });
+      res.json({ status: 'ok', database: 'connected', mqtt: mqtt() });
     } catch (error) {
-      res.status(500).json({ status: 'error', database: 'disconnected', error });
+      console.error('[health] DB につながりません:', error);
+      res.status(500).json({ status: 'error', database: 'disconnected', mqtt: mqtt() });
     }
   });
 
