@@ -1,4 +1,5 @@
-// auth/config/auth.ts
+// auth/outbound/authConfig.ts
+// 認証の設定（前は auth/config/auth.ts）。トークンの署名とパスワードのハッシュの出口が使う
 import dotenv from 'dotenv';
 
 dotenv.config();

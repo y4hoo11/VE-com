@@ -1,0 +1,42 @@
+// settings/validation.ts
+// 設定の値のチェック（backend の settings/changeRequestController.ts の checkValue から、今のまま移した）。何にも依存しない。
+// 理由はコードで返す（文は backend の settings/wording.ts）。
+// 電池の2つ（battWarn・battMin）は「割り当てない残量 < 警告する残量」を保つので、今の運行の設定が要る。
+// 要るときだけ読めばよいように、2段に分ける：checkSettingValue が NEEDS_OPS を返したら、今の値を読んで checkBatteryOrder を呼ぶ
+import { isMapId } from '../map/mapId.js';
+import { SETTING_ITEMS, type OpsSettings, type SettingItem, type SettingKey } from './settingItems.js';
+
+export const SETTING_VALUE_MAX = 500;
+
+export type SettingValueRefusal =
+  | { code: 'VALUE_EMPTY' }
+  | { code: 'VALUE_TOO_LONG'; max: number }
+  | { code: 'INVALID_MAP_ID' }
+  | { code: 'INVALID_AUTO_DISPATCH' }
+  | { code: 'NOT_A_NUMBER'; label: string; int: boolean }
+  | { code: 'OUT_OF_RANGE'; label: string; min: number; max: number }
+  | { code: 'BATTERY_ORDER' };
+
+export type SettingValueCheck = { ok: true } | { ok: false; refusal: SettingValueRefusal } | { ok: 'NEEDS_OPS'; key: 'battWarn' | 'battMin'; value: number };
+
+/** 値が範囲内か確かめる（電池の順番のほかは、今の設定を読まずに決まる） */
+export function checkSettingValue(key: SettingKey, raw: string): SettingValueCheck {
+  const item: SettingItem = SETTING_ITEMS[key];
+  if (!raw) return { ok: false, refusal: { code: 'VALUE_EMPTY' } };
+  if (raw.length > SETTING_VALUE_MAX) return { ok: false, refusal: { code: 'VALUE_TOO_LONG', max: SETTING_VALUE_MAX } };
+  if (key === 'map' && !isMapId(raw)) return { ok: false, refusal: { code: 'INVALID_MAP_ID' } };
+  if (key === 'autoDispatch' && raw !== 'ON' && raw !== 'OFF') return { ok: false, refusal: { code: 'INVALID_AUTO_DISPATCH' } };
+  if (!item.num) return { ok: true };
+  const n = Number(raw);
+  if (!Number.isFinite(n) || (item.num.int && !Number.isInteger(n))) return { ok: false, refusal: { code: 'NOT_A_NUMBER', label: item.label, int: !!item.num.int } };
+  if (n < item.num.min || n > item.num.max) return { ok: false, refusal: { code: 'OUT_OF_RANGE', label: item.label, min: item.num.min, max: item.num.max } };
+  if (key === 'battWarn' || key === 'battMin') return { ok: 'NEEDS_OPS', key, value: n };
+  return { ok: true };
+}
+
+/** 電池の2つ：変えたあとも「割り当てない残量 < 警告する残量」になるか。ならなければ理由 */
+export function checkBatteryOrder(key: 'battWarn' | 'battMin', value: number, ops: OpsSettings): SettingValueRefusal | null {
+  const warn = key === 'battWarn' ? value : ops.battWarn;
+  const min = key === 'battMin' ? value : ops.battMin;
+  return min >= warn ? { code: 'BATTERY_ORDER' } : null;
+}

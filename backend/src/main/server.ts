@@ -11,8 +11,8 @@ import { mqttClient } from '../shared/config/mqtt';
 import { socketServer } from '../shared/socketServer';
 import { MqttInbox } from '../shared/mqttInbox';
 import { startSystemStatus } from '../shared/systemStatus';
-import { authenticate } from '../auth/middleware/auth';
-import { startActiveMapPublishing } from '../map/activeMap';
+import { auth } from './auth';
+import { map } from './map';
 import { dispatch } from './dispatch';
 import { safety } from './safety';
 import { fleetMonitoring } from './fleetMonitoring';
@@ -50,7 +50,7 @@ export function startBackend() {
   startSystemStatus(mqttClient);
   socketServer.onConnection(safety.socketHandlers);
   socketServer.onConnection(remoteOperation.socketHandlers);
-  socketServer.init(httpServer, authenticate);
+  socketServer.init(httpServer, auth.authenticate);
 
   // 車両（MQTT の受信）：種類ごとに各コンテキストの入口へ。車両ごとに1列で処理する（shared/mqttInbox.ts）
   const inbox = new MqttInbox(mqttClient);
@@ -64,7 +64,7 @@ export function startBackend() {
   inbox.on('map', fleet.map);
   inbox.init();
   // 購読のあとに、使う地図を配る（シナリオのテストは、地図が届いたことで購読が済んだと判断する）
-  startActiveMapPublishing();
+  map.startPublishing();
 
   // 見回り
   fleetMonitoring.offlineWatcher.start();

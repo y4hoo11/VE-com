@@ -18,3 +18,12 @@ export * from './fleet-monitoring/vehicleRegistration.js';
 // 遠隔操作（remote-operation）
 export * from './remote-operation/manualDrive.js';
 export * from './remote-operation/vehicleCommand.js';
+
+// 地図（map）
+export * from './map/mapId.js';
+export * from './map/waypoints.js';
+
+// 設定と承認（settings）
+export * from './settings/settingItems.js';
+export * from './settings/validation.js';
+export * from './settings/approvals.js';

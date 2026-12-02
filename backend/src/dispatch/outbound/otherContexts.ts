@@ -1,10 +1,10 @@
 // dispatch/outbound/otherContexts.ts
 // ほかのコンテキストが持っているものを、運行管理のポートの形で読む口。
 //   - VehicleConditions … 手動操縦中（遠隔操作）、解除が必要な緊急停止（安全）、タスクでない移動の途中（車両の状態監視）
+//   - DispatchSettings … 自動割り当ての ON/OFF・電池のしきい値・使う地図（設定と承認）
 //   - Waypoints … 地点名 → 座標（地図）
-// 安全・状態監視・遠隔操作の問い合わせ口は main/dispatch.ts から関数で渡す（運行管理から、そのコンテキストを import しない）
-import type { VehicleConditions, Waypoints } from '../application/ports';
-import { waypointService } from '../../map/waypointService';
+// 相手の問い合わせ口は main/dispatch.ts から関数で渡す（運行管理から、そのコンテキストを import しない）
+import type { DispatchSettings, VehicleConditions, Waypoints } from '../application/ports';
 
 export function makeVehicleConditions(q: {
   isManualDriving: (vehicleId: string) => boolean;
@@ -20,6 +20,21 @@ export function makeVehicleConditions(q: {
   };
 }
 
-export const waypoints: Waypoints = {
-  find: (mapId, name) => waypointService.find(mapId, name),
-};
+export function makeDispatchSettings(q: {
+  autoDispatchEnabled: () => Promise<boolean>;
+  ops: () => Promise<{ battMin: number; battWarn: number }>;
+  activeMapId: () => Promise<string>;
+}): DispatchSettings {
+  return {
+    autoDispatchEnabled: q.autoDispatchEnabled,
+    async batteryThresholds() {
+      const { battMin, battWarn } = await q.ops();
+      return { battMin, battWarn };
+    },
+    activeMapId: q.activeMapId,
+  };
+}
+
+export function makeWaypoints(find: (mapId: string, name: string | null) => { x: number; y: number } | null): Waypoints {
+  return { find };
+}

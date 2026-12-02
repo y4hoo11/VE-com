@@ -1,0 +1,98 @@
+// settings/application/ports.ts
+// 設定と承認の application が外を呼ぶ口（ポート）。実装は settings/outbound/、組み立ては main/settings.ts（docs/architecture.md の 11・12章）。
+// application は Prisma・Express・socket.io を import しない。
+// ロック：申請の承認・取り下げは、読んでから条件を付けずに書く（前の changeRequestController.ts と同じ。同時に操作されたときの扱いは変えていない）
+import type { ChangeRequestStatus, ReviewDecision, SettingKey, StoredSettings } from '@ve-con/domain';
+import type { UnitOfWork } from '../../shared/application/unitOfWork';
+
+export type { Clock } from '../../shared/application/clock';
+
+/** 保存されている設定の値を読む口（system_settings） */
+export interface SettingsStore {
+  /** 申請できる全項目のうち、保存されているもの */
+  readStored(): Promise<StoredSettings>;
+}
+
+/** 申請への回答（承認・不承認）。画面に返す項目 */
+export interface ChangeReviewRecord {
+  id: bigint;
+  requestId: string;
+  userId: string | null;
+  reviewerName: string;
+  decision: ReviewDecision;
+  comment: string | null;
+  createdAt: Date;
+}
+
+/** 設定変更の申請（回答を古い順に付ける）。画面に返す項目 */
+export interface ChangeRequestRecord {
+  id: string;
+  settingKey: string;
+  settingLabel: string;
+  rank: number;
+  currentValue: string;
+  requestedValue: string;
+  reason: string;
+  effect: string | null;
+  safetyRule: string | null;
+  pledgedAt: Date | null;
+  status: ChangeRequestStatus;
+  direct: boolean;
+  requestedByUserId: string | null;
+  requestedByName: string;
+  appliedValue: string | null;
+  appliedByName: string | null;
+  signature: string | null;
+  appliedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  reviews: ChangeReviewRecord[];
+}
+
+/** 新しく作る申請（直接の変更は、反映済みの記録として作る） */
+export interface NewChangeRequest {
+  settingKey: SettingKey;
+  settingLabel: string;
+  rank: number;
+  currentValue: string;
+  requestedValue: string;
+  reason: string;
+  effect: string | null;
+  safetyRule: string | null;
+  pledgedAt: Date | null;
+  requestedByUserId: string;
+  requestedByName: string;
+  applied?: { direct: true; appliedValue: string; appliedByName: string; signature: string; appliedAt: Date };
+}
+
+/** 申請を読み書きする口（トランザクションの外） */
+export interface ChangeRequests {
+  /** 新しい順に最大 limit 件。requestedBy を渡すと、その人の申請だけ */
+  list(filter: { requestedBy?: string; limit: number }): Promise<ChangeRequestRecord[]>;
+  find(id: string): Promise<ChangeRequestRecord | null>;
+  /** その項目に処理中（承認待ち・承認済み）の申請があるか */
+  hasOpen(key: SettingKey): Promise<boolean>;
+  create(data: NewChangeRequest): Promise<ChangeRequestRecord>;
+  /** 回答を足し、申請の状態を変える（1つのトランザクション） */
+  addReview(id: string, review: { userId: string; reviewerName: string; decision: ReviewDecision; comment: string | null }, status: ChangeRequestStatus): Promise<void>;
+  /** 取り下げる */
+  withdraw(id: string): Promise<void>;
+}
+
+/** 設定を書き換えるトランザクションの中で使う口 */
+export interface SettingsRepositories {
+  /** 設定の値を書く（無ければ作る） */
+  writeSetting(key: SettingKey, value: string, userId: string): Promise<void>;
+  /** 申請を反映済みにする */
+  markApplied(id: string, applied: { appliedValue: string; appliedByName: string; signature: string; appliedAt: Date }): Promise<void>;
+  createChangeRequest(data: NewChangeRequest): Promise<ChangeRequestRecord>;
+}
+
+export type SettingsUnitOfWork = UnitOfWork<SettingsRepositories>;
+
+/** 操作した利用者（入口が認証から受け取ったもの） */
+export interface Actor {
+  id: string;
+  username: string;
+  role: string;
+}

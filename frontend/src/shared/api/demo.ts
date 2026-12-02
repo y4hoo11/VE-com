@@ -696,7 +696,7 @@ function readTask(body: Record<string, unknown>) {
 }
 
 // ---------------------------------------------------------------
-// 設定変更の申請（backend/src/settings/changeRequestController.ts と同じ決まり）
+// 設定変更の申請（backend の settings（packages/domain/src/settings/ と backend/src/settings/application/）と同じ決まり）
 // ---------------------------------------------------------------
 type DemoReview = { reviewerName: string; decision: 'APPROVE' | 'REJECT'; comment: string | null; createdAt: string };
 type DemoReq = {

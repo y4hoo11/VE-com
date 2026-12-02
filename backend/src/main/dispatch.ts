@@ -4,12 +4,9 @@ import { prisma } from '../shared/config/database';
 import { mqttClient } from '../shared/config/mqtt';
 import { socketServer } from '../shared/socketServer';
 import { recordVehicleLog } from '../shared/outbound/prismaVehicleLogWriter';
-import { DEFAULT_MAP_ID, MAP_SETTING_KEY } from '../map/activeMap';
 import { PrismaUnitOfWork } from '../shared/outbound/prismaUnitOfWork';
 import { systemClock } from '../shared/outbound/systemClock';
 import { consoleLogger } from '../shared/outbound/consoleLogger';
-import { loadOpsSettings } from '../settings/settingsController';
-import { settingsEvents } from '../settings/events';
 import type { DispatchEvent, DispatchEventPublisher } from '../dispatch/application/events';
 import { makeAssignTask } from '../dispatch/application/assignTask';
 import { makeCancelTask } from '../dispatch/application/cancelTask';
@@ -21,11 +18,10 @@ import { makeTaskProgress } from '../dispatch/application/taskProgress';
 import { makeTaskQueries } from '../dispatch/application/taskQueries';
 import { makeUpdateTask } from '../dispatch/application/updateTask';
 import { dispatchRepositories, PrismaDispatchReader } from '../dispatch/outbound/prismaDispatchRepositories';
-import { PrismaDispatchSettings } from '../dispatch/outbound/prismaDispatchSettings';
 import { MqttVehicleCommands } from '../dispatch/outbound/mqttVehicleCommands';
 import { SocketVehicleLog } from '../dispatch/outbound/socketVehicleLog';
 import { SocketDispatchNotifier } from '../dispatch/outbound/socketDispatchNotifier';
-import { makeVehicleConditions, waypoints } from '../dispatch/outbound/otherContexts';
+import { makeDispatchSettings, makeVehicleConditions, makeWaypoints } from '../dispatch/outbound/otherContexts';
 import { AutoDispatchScheduler } from '../dispatch/inbound/autoDispatchScheduler';
 import { makeCancelTaskHandler } from '../dispatch/inbound/cancelTaskHandler';
 import { makeAutoDispatchHandlers } from '../dispatch/inbound/autoDispatchHandlers';
@@ -37,6 +33,8 @@ import { vehicleLogWriter } from './shared';
 import { safety } from './safety';
 import { fleetMonitoring } from './fleetMonitoring';
 import { remoteOperation } from './remoteOperation';
+import { settings as settingsContext } from './settings';
+import { map } from './map';
 
 const AUTO_DISPATCH_INTERVAL_MS = Number(process.env.AUTO_DISPATCH_INTERVAL_MS) || 3000;
 
@@ -44,7 +42,12 @@ function createDispatch() {
   // ---- 出口 ----
   const uow = new PrismaUnitOfWork(prisma, dispatchRepositories);
   const reader = new PrismaDispatchReader(prisma);
-  const settings = new PrismaDispatchSettings(prisma, { loadBatteryThresholds: loadOpsSettings, mapSettingKey: MAP_SETTING_KEY, defaultMapId: DEFAULT_MAP_ID });
+  const settings = makeDispatchSettings({
+    autoDispatchEnabled: () => settingsContext.queries.autoDispatchEnabled(),
+    ops: () => settingsContext.queries.ops(),
+    activeMapId: () => settingsContext.queries.activeMapId(),
+  });
+  const waypoints = makeWaypoints((mapId, name) => map.waypoints.find(mapId, name));
   const commands = new MqttVehicleCommands(mqttClient);
   const vehicleLog = new SocketVehicleLog((vehicleId, level: LogLevel, message) => recordVehicleLog(vehicleLogWriter, { vehicleId, level, message }));
   const notifier = new SocketDispatchNotifier({
@@ -88,7 +91,7 @@ function createDispatch() {
     remoteOperation.events.subscribe((e) => {
       if (e.type === 'ManualDriveEnded') kick('手動操縦の終了');
     });
-    settingsEvents.subscribe((e) => {
+    settingsContext.events.subscribe((e) => {
       if (e.type === 'SettingsChanged') kick('設定の変更');
     });
   };

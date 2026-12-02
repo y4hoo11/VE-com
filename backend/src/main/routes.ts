@@ -2,14 +2,10 @@
 import { Router } from 'express';
 import { readFileSync } from 'fs';
 import path from 'path';
-import { Role } from '@prisma/client';
-import { makeLogin } from '../auth/authController';
-import { getSettings, getChangeRequests, createChangeRequest, reviewChangeRequest, withdrawChangeRequest, applyChangeRequest, directChange } from '../settings/changeRequestController';
-import { getUsers, createUser, updateUser, deleteUser, getMe, changeMyPassword } from '../auth/userController';
-import { requireAuth, requireRole } from '../auth/middleware/auth';
+import { auth } from './auth';
 import { dispatch } from './dispatch';
 import { fleetMonitoring } from './fleetMonitoring';
-import { remoteOperation } from './remoteOperation';
+import { settings } from './settings';
 
 const router = Router();
 
@@ -24,34 +20,40 @@ const SERVER_INFO = (() => {
   return { version, node: process.version, startedAt: new Date().toISOString() };
 })();
 
+// 役割による許可（だれがどの操作を呼べるか）は、各コンテキストのルール（docs/architecture.md の 10章）。
+// 今はここに並べ、auth の requireRole が「並べた役割に入っているか」だけを見る（ユースケースより前に 403 を返す）。
+// 役割で中身が変わるルール（申請の一覧は管理者だけ全部、L3 は管理者でも承認が要る など）は、各コンテキストの domain・application にある
+const { requireAuth, requireRole } = auth;
+const users = auth.httpHandlers;
+
 // 認証API（ログイン前に使うので、ここだけはトークン不要）
-// 手動操縦中の利用者は、別の端末からログインできない（遠隔操作に問い合わせる）
-router.post('/login', makeLogin(remoteOperation.isUserDriving));
+// 手動操縦中の利用者は、別の端末からログインできない（遠隔操作に問い合わせる。main/auth.ts）
+router.post('/login', users.login);
 
 // ↓ これより下のAPIはすべてログイン必須
 router.use(requireAuth);
 
-router.get('/me', getMe);
+router.get('/me', users.me);
 router.get('/version', (_req, res) => res.json(SERVER_INFO)); // サーバーの版・Node.js の版・起動した日時
-router.put('/me/password', changeMyPassword); // 自分のパスワードの変更
+router.put('/me/password', users.changeMyPassword); // 自分のパスワードの変更
 
 // ユーザー管理API（ADMIN のみ）
-router.get('/users', requireRole(Role.ADMIN), getUsers);
-router.post('/users', requireRole(Role.ADMIN), createUser);
-router.patch('/users/:id', requireRole(Role.ADMIN), updateUser);
-router.delete('/users/:id', requireRole(Role.ADMIN), deleteUser);
+router.get('/users', requireRole('ADMIN'), users.list);
+router.post('/users', requireRole('ADMIN'), users.create);
+router.patch('/users/:id', requireRole('ADMIN'), users.update);
+router.delete('/users/:id', requireRole('ADMIN'), users.remove);
 
 // 車両API（登録・編集・削除は ADMIN のみ）
 const vehicles = fleetMonitoring.httpHandlers;
 router.get('/vehicles', vehicles.list);
 router.get('/vehicles/:id', vehicles.detail);
-router.post('/vehicles', requireRole(Role.ADMIN), vehicles.create);
-router.patch('/vehicles/:id', requireRole(Role.ADMIN), vehicles.update);
-router.delete('/vehicles/:id', requireRole(Role.ADMIN), vehicles.remove);
-router.post('/vehicles/:id/test-online', requireRole(Role.ADMIN), vehicles.testOnline); // 【仮】テスト用
+router.post('/vehicles', requireRole('ADMIN'), vehicles.create);
+router.patch('/vehicles/:id', requireRole('ADMIN'), vehicles.update);
+router.delete('/vehicles/:id', requireRole('ADMIN'), vehicles.remove);
+router.post('/vehicles/:id/test-online', requireRole('ADMIN'), vehicles.testOnline); // 【仮】テスト用
 
 // タスクAPI（読むのは全員、作成・割り当て・編集・中止は ADMIN と OPERATOR。VIEWER は見るだけ）
-const canOperate = requireRole(Role.ADMIN, Role.OPERATOR);
+const canOperate = requireRole('ADMIN', 'OPERATOR');
 const tasks = dispatch.taskHandlers;
 router.get('/tasks', tasks.list);
 router.post('/tasks', canOperate, tasks.create);
@@ -69,14 +71,15 @@ router.post('/dispatch/auto/run', canOperate, dispatch.autoDispatchHandlers.runN
 router.get('/logs', vehicles.logs);
 
 // 設定API（読むのは全員。変更はサイン付きで、申請・承認を通すか、管理者が L1・L2 を直接変更する）
-router.get('/settings', getSettings);
-router.post('/settings/direct', requireRole(Role.ADMIN), directChange);
+const settingsApi = settings.httpHandlers;
+router.get('/settings', settingsApi.getSettings);
+router.post('/settings/direct', requireRole('ADMIN'), settingsApi.direct);
 
 // 設定変更の申請API（申請は ADMIN と OPERATOR、承認・変更は ADMIN）
-router.get('/change-requests', getChangeRequests);
-router.post('/change-requests', canOperate, createChangeRequest);
-router.post('/change-requests/:id/review', requireRole(Role.ADMIN), reviewChangeRequest);
-router.post('/change-requests/:id/withdraw', canOperate, withdrawChangeRequest);
-router.post('/change-requests/:id/apply', requireRole(Role.ADMIN), applyChangeRequest);
+router.get('/change-requests', settingsApi.list);
+router.post('/change-requests', canOperate, settingsApi.submit);
+router.post('/change-requests/:id/review', requireRole('ADMIN'), settingsApi.review);
+router.post('/change-requests/:id/withdraw', canOperate, settingsApi.withdraw);
+router.post('/change-requests/:id/apply', requireRole('ADMIN'), settingsApi.apply);
 
 export default router;

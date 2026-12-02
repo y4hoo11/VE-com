@@ -1,0 +1,92 @@
+// auth/application/ports.ts
+// 認証の application が外を呼ぶ口（ポート）。実装は auth/outbound/、組み立ては main/auth.ts（docs/architecture.md の 11・12章）。
+// 認証は汎用のコンテキストなので、DDD を重く当てはめない（10章）：domain は作らず、利用者の値のルールは application の userInput.ts に置く
+
+/** 役割。名前は Prisma の enum Role と同じ文字列（auth/outbound/roles.test.ts で一致を確かめる） */
+export type Role = 'ADMIN' | 'OPERATOR' | 'VIEWER';
+
+/** 認証したあとの利用者（HTTP の req.user・Socket.IO の利用者） */
+export interface AuthUser {
+  id: string;
+  username: string;
+  role: Role;
+}
+
+/** 画面に返す利用者の項目（パスワードのハッシュは返さない） */
+export interface PublicUser {
+  id: string;
+  username: string;
+  email: string;
+  role: Role;
+  createdAt: Date;
+}
+
+export interface UserChange {
+  username?: string;
+  email?: string;
+  role?: Role;
+  passwordHash?: string;
+}
+
+/** ユーザー名・メールアドレスが、ほかの利用者とかぶった */
+export type DuplicateField = 'username' | 'email';
+export type UserWriteResult = { kind: 'done'; user: PublicUser } | { kind: 'duplicate'; field: DuplicateField };
+
+/** 利用者を読み書きする口（users） */
+export interface Users {
+  /** ログインに使う：ユーザー名で探し、パスワードのハッシュも返す */
+  findCredentialsByUsername(username: string): Promise<(AuthUser & { passwordHash: string }) | null>;
+  findCredentialsById(id: string): Promise<(AuthUser & { passwordHash: string }) | null>;
+  /** 認証に使う：今も DB にいるか、最新のユーザー名・役割 */
+  findAuthUser(id: string): Promise<AuthUser | null>;
+  findPublic(id: string): Promise<PublicUser | null>;
+  findRole(id: string): Promise<Role | null>;
+  /** 登録した順 */
+  list(): Promise<PublicUser[]>;
+  adminIds(): Promise<string[]>;
+  create(data: { username: string; email: string; role: Role; passwordHash: string }): Promise<UserWriteResult>;
+  update(id: string, change: UserChange): Promise<UserWriteResult>;
+  setPasswordHash(id: string, passwordHash: string): Promise<void>;
+  delete(id: string): Promise<void>;
+}
+
+/** パスワードのハッシュ */
+export interface Passwords {
+  hash(password: string): Promise<string>;
+  /** 照合する。hash が無い（利用者がいない）ときも、同じ時間をかけて false を返す */
+  matches(password: string, hash: string | null): Promise<boolean>;
+}
+
+/** トークンの中身 */
+export interface TokenClaims {
+  userId: string;
+  username: string;
+  role: Role;
+  /** ログインの番号（後からログインすると、前の番号は無効になる） */
+  sid?: string;
+}
+
+/** トークン（JWT）を出す・読む口 */
+export interface Tokens {
+  issue(claims: TokenClaims & { sid: string }): string;
+  /** 不正・期限切れなら null */
+  read(token: string): TokenClaims | null;
+}
+
+/** ログインの番号（同時にログインできるのは1端末だけ。サーバーのメモリに持つ） */
+export interface LoginSessions {
+  /** ログインした：新しい番号を作り、これまでのログインを無効にする */
+  start(userId: string): string;
+  /** このトークンは、そのユーザーの「いまのログイン」のものか */
+  isCurrent(userId: string, sid: string | undefined): boolean;
+}
+
+/** 画面への知らせ（Socket.IO） */
+export interface AuthNotifier {
+  /** 利用者の一覧が変わった */
+  usersChanged(): void;
+  /** 前の端末に知らせてから切る（後から別の端末でログインした） */
+  replaceSession(userId: string): void;
+  /** その利用者のリアルタイム接続を切る（削除・役割の変更のあと。画面は最新の役割で再接続する） */
+  disconnectUser(userId: string): void;
+}

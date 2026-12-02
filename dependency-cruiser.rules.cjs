@@ -2,8 +2,7 @@
 // 今ある違反は、各ワークスペースの .dependency-cruiser-known-violations.json に登録してあり、新しい違反だけを止める。
 // 違反の一覧は作り直しが進むたびに減らす（npm run depcruise:baseline で作り直す。増やしてはいけない）。
 //
-// 層のフォルダ（domain / application / inbound / outbound）は、層に分けるときに作る（docs/architecture.md の 12.0。今はコンテキストのフォルダと main/・shared/ だけ）。
-// それまでは、原則のルールは対象のファイルが無いので何も止めない。
+// 層のフォルダ（domain / application / inbound / outbound）：backend は全部のコンテキストを層に分けた（docs/architecture.md の 12章）。frontend はまだ（features の model・ui）。
 module.exports = [
   // ---- 原則のルール（architecture 11章・11.2）----
   {
@@ -60,12 +59,5 @@ module.exports = [
     severity: 'error',
     from: {},
     to: { circular: true },
-  },
-  {
-    name: 'services-not-to-controllers',
-    comment: 'controller（HTTP の入口）でないファイルが controller を import する逆向きの依存。コンテキストのフォルダへ移したので、ファイル名で見る（層に分けて inbound/ に入れたら application-only-to-allowed が同じ役をするので消す）',
-    severity: 'error',
-    from: { pathNot: ['Controller\\.ts$', '(^|/)main/'] },
-    to: { path: 'Controller\\.ts$' },
   },
 ];

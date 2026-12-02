@@ -1,0 +1,49 @@
+// main/settings.ts
+// 設定と承認（settings）を組み立てる（DI）。出口の実装をポートに差し、ユースケースと入口を作る。業務のルールは書かない（docs/architecture.md の 11・12章）。
+// 設定の値を読む口（queries）は、ほかのコンテキスト（運行管理・地図）の組み立てに関数で渡す
+import { prisma } from '../shared/config/database';
+import { socketServer } from '../shared/socketServer';
+import { PrismaUnitOfWork } from '../shared/outbound/prismaUnitOfWork';
+import { systemClock } from '../shared/outbound/systemClock';
+import type { SettingsEvent } from '../settings/application/events';
+import { makeSettingsQueries } from '../settings/application/settingsQueries';
+import { makeSubmitChangeRequest } from '../settings/application/submitChangeRequest';
+import { makeReviewChangeRequest } from '../settings/application/reviewChangeRequest';
+import { makeWithdrawChangeRequest } from '../settings/application/withdrawChangeRequest';
+import { makeApplyChangeRequest } from '../settings/application/applyChangeRequest';
+import { makeChangeSettingDirectly } from '../settings/application/changeSettingDirectly';
+import { PrismaChangeRequests, PrismaSettingsStore, settingsRepositories } from '../settings/outbound/prismaSettings';
+import { makeSocketSettingsNotifier } from '../settings/outbound/socketSettingsNotifier';
+import { makeSettingsHttpHandlers } from '../settings/inbound/httpHandlers';
+import { makeEventBus } from './eventBus';
+
+function createSettings() {
+  // ---- 出口 ----
+  const uow = new PrismaUnitOfWork(prisma, settingsRepositories);
+  const store = new PrismaSettingsStore(prisma);
+  const requests = new PrismaChangeRequests(prisma);
+  const clock = systemClock;
+
+  // ---- イベント：画面に知らせる（＋ main/map.ts が地図を配り、main/dispatch.ts が自動割り当てをやり直す） ----
+  const events = makeEventBus<SettingsEvent>();
+  events.subscribe(makeSocketSettingsNotifier((event, payload) => socketServer.broadcast(event, payload)));
+
+  // ---- ユースケース ----
+  const queries = makeSettingsQueries({ store, requests });
+
+  return {
+    events,
+    /** 設定の値を読む口（ほかのコンテキストの問い合わせ口） */
+    queries,
+    httpHandlers: makeSettingsHttpHandlers({
+      queries,
+      submit: makeSubmitChangeRequest({ store, requests, events, clock }),
+      review: makeReviewChangeRequest({ requests, events }),
+      withdraw: makeWithdrawChangeRequest({ requests, events }),
+      apply: makeApplyChangeRequest({ uow, store, requests, events, clock }),
+      direct: makeChangeSettingDirectly({ uow, store, requests, events, clock }),
+    }),
+  };
+}
+
+export const settings = createSettings();

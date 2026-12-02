@@ -1,0 +1,84 @@
+// settings/wording.ts
+// 【仮置き】設定と承認の言葉の表。domain と application はコードで返し、ここで今までと同じ日本語の文にする（HTTP の応答）。
+// frontend で文にする形へ移すのは、応答と DB の形が変わるので別の PR（docs/architecture.md の 11章・12.3。dispatch/wording.ts と同じ）
+import type { SettingValueRefusal } from '@ve-con/domain';
+import type { SettingsRefusal, SettingsRefusalCode } from './application/settingChanges';
+
+/** HTTP の操作（同じ理由でも、操作によって文が違うものがある） */
+export type SettingsOperation = 'submit' | 'review' | 'withdraw' | 'apply' | 'direct';
+
+export function settingValueMessage(r: SettingValueRefusal): string {
+  switch (r.code) {
+    case 'VALUE_EMPTY':
+      return '希望する値を入力してください';
+    case 'VALUE_TOO_LONG':
+      return `内容が長すぎます（${r.max}文字まで）`;
+    case 'INVALID_MAP_ID':
+      return '地図の名前は英数字・「_」「-」で入力してください（例: warehouse_a）';
+    case 'INVALID_AUTO_DISPATCH':
+      return '自動割り当ては ON か OFF です';
+    case 'NOT_A_NUMBER':
+      return `${r.label}は${r.int ? '整数' : '数値'}で入力してください`;
+    case 'OUT_OF_RANGE':
+      return `${r.label}は ${r.min}〜${r.max} の範囲で入力してください`;
+    case 'BATTERY_ORDER':
+      return '「割り当てない残量」は「警告する残量」より小さくしてください';
+  }
+}
+
+const REFUSALS: Record<SettingsRefusalCode, { status: number; error: string }> = {
+  UNKNOWN_ITEM: { status: 400, error: 'この項目は変更できません' },
+  NOT_FOUND: { status: 404, error: '申請が見つかりません' },
+  SAME_AS_CURRENT: { status: 400, error: '現在の値と同じです' },
+  OPEN_REQUEST_EXISTS: { status: 409, error: 'この項目には処理中の申請があります。先に申請を処理してください' },
+  SIGNATURE_MISMATCH: { status: 400, error: 'サインには、あなたのユーザー名を入力してください' },
+  NEEDS_APPROVAL: { status: 403, error: 'L3 の項目は、管理者でも申請と2人の承認が必要です' },
+  REASON_REQUIRED: { status: 400, error: '理由を入力してください' },
+  EFFECT_REQUIRED: { status: 400, error: 'それがもたらす効果を入力してください' },
+  SAFETY_RULE_REQUIRED: { status: 400, error: '安全に関するルール案を入力してください' },
+  PLEDGE_REQUIRED: { status: 400, error: '誓約の3項目すべてに同意してください' },
+  DECISION_REQUIRED: { status: 400, error: '承認か不承認かを指定してください' },
+  REJECT_COMMENT_REQUIRED: { status: 400, error: '不承認の理由を入力してください' },
+  NOT_PENDING: { status: 409, error: 'この申請は承認待ちではありません' },
+  OWN_REQUEST: { status: 403, error: '自分の申請は承認・不承認できません' },
+  ALREADY_REVIEWED: { status: 409, error: 'この申請にはすでに回答しています' },
+  NOT_OWN_REQUEST: { status: 403, error: '自分の申請だけ取り下げられます' },
+  NOT_APPROVED: { status: 409, error: '承認がそろった申請だけ変更できます' },
+  NOT_APPROVER: { status: 403, error: 'この申請を承認した管理者だけが変更できます' },
+};
+
+/** 操作ごとに文が違うもの */
+const BY_OPERATION: Partial<Record<SettingsOperation, Partial<Record<SettingsRefusalCode, string>>>> = {
+  submit: {
+    UNKNOWN_ITEM: 'この項目は申請できません',
+    OPEN_REQUEST_EXISTS: 'この項目には、処理中の申請がすでにあります',
+  },
+  withdraw: {
+    NOT_PENDING: '承認待ちの申請だけ取り下げられます',
+  },
+};
+
+/** 断ったときの HTTP の応答（状態コードと文） */
+export function settingsRefusalResponse(op: SettingsOperation, refusal: SettingsRefusal): { status: number; error: string } {
+  if (refusal.code === 'INVALID_VALUE') {
+    const message = settingValueMessage(refusal.refusal);
+    // 反映のときは、申請のあとに条件が変わったことを添えて 409
+    return op === 'apply' ? { status: 409, error: `${message}（申請のあとに条件が変わりました）` } : { status: 400, error: message };
+  }
+  const base = REFUSALS[refusal.code];
+  return { status: base.status, error: BY_OPERATION[op]?.[refusal.code] ?? base.error };
+}
+
+/** 直接の変更で、理由が空のときに記録する理由 */
+export const DIRECT_CHANGE_DEFAULT_REASON = '管理者による直接の変更';
+
+/** 想定外の失敗（500）の文と、開発者向けの記録の見出し */
+export const SETTINGS_HTTP_FAILURES = {
+  settings: { error: '設定の取得に失敗しました', log: '設定の取得エラー:' },
+  list: { error: '申請の取得に失敗しました', log: '申請の取得エラー:' },
+  submit: { error: '申請の送信に失敗しました', log: '申請の作成エラー:' },
+  review: { error: '承認・不承認の処理に失敗しました', log: '承認の処理エラー:' },
+  withdraw: { error: '申請の取り下げに失敗しました', log: '申請の取り下げエラー:' },
+  apply: { error: '設定の変更に失敗しました', log: '設定の変更エラー:' },
+  direct: { error: '設定の変更に失敗しました', log: '設定の直接変更エラー:' },
+};
