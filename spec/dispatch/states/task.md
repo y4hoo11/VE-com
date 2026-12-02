@@ -29,8 +29,8 @@
 | タスク | 自動割り当て | 手動の割り当て | 取り消し | 車両から実行中の知らせ | 車両から完了の知らせ | 車両から失敗の知らせ | 車両から中止の知らせ | 手動で状態を変える | 内容の編集 | 担当車両が通信断になる | 受け取りが確かめられない | 再発行 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 割り当て待ち | →割り当て済み [DISPATCH-001] | →割り当て済み [DISPATCH-050] / 拒否 [DISPATCH-051] | →取り消し済み [DISPATCH-030] | 無視 | 無視 | 無視 | 無視 | 拒否 [DISPATCH-100] | →割り当て待ち [DISPATCH-110] | 無視 | 起きないはず | 拒否 [DISPATCH-121] |
-| 割り当て済み | 起きないはず | 拒否 [DISPATCH-052] | →取り消し済み [DISPATCH-031] | →実行中 [DISPATCH-070] | →完了 [DISPATCH-071] | →失敗 [DISPATCH-072] | →取り消し済み [DISPATCH-073] | →実行中 [DISPATCH-101] / →失敗 [DISPATCH-104] / 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | ？？？ | →割り当て待ち [DISPATCH-027] | 拒否 [DISPATCH-121] |
-| 実行中 | 起きないはず | 拒否 [DISPATCH-052] | →取り消し済み [DISPATCH-031] | →実行中 [DISPATCH-074] / →実行中 [DISPATCH-079] | →完了 [DISPATCH-071] | →失敗 [DISPATCH-072] | →取り消し済み [DISPATCH-073] | →完了 [DISPATCH-103] / →失敗 [DISPATCH-104] / 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | ？？？ | 起きないはず | 拒否 [DISPATCH-121] |
+| 割り当て済み | 起きないはず | 拒否 [DISPATCH-052] | →取り消し済み [DISPATCH-031] | →実行中 [DISPATCH-070] | →完了 [DISPATCH-071] | →失敗 [DISPATCH-072] | →取り消し済み [DISPATCH-073] | →実行中 [DISPATCH-101] / →失敗 [DISPATCH-104] / 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | 割り当て済みのまま [DISPATCH-080] | →割り当て待ち [DISPATCH-027] | 拒否 [DISPATCH-121] |
+| 実行中 | 起きないはず | 拒否 [DISPATCH-052] | →取り消し済み [DISPATCH-031] | →実行中 [DISPATCH-074] / →実行中 [DISPATCH-079] | →完了 [DISPATCH-071] | →失敗 [DISPATCH-072] | →取り消し済み [DISPATCH-073] | →完了 [DISPATCH-103] / →失敗 [DISPATCH-104] / 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | 実行中のまま、画面に出し続ける [DISPATCH-081] | 起きないはず | 拒否 [DISPATCH-121] |
 | 完了 | 起きないはず | 拒否 [DISPATCH-052] | 拒否 [DISPATCH-032] | 無視 [DISPATCH-075] / 手で終えたあとなら、そのまま緊急停止の命令 [DISPATCH-107] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] / 手で終えたあとなら、受け取りを記録 [DISPATCH-105] | 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | 無視 | 手で終えたあとなら、画面に出し続ける [DISPATCH-106] | 拒否 [DISPATCH-121] |
 | 失敗 | 起きないはず | 拒否 [DISPATCH-052] | 拒否 [DISPATCH-032] | 無視 [DISPATCH-075] / 手で終えたあとなら、そのまま緊急停止の命令 [DISPATCH-107] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] / 手で終えたあとなら、受け取りを記録 [DISPATCH-105] | 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | 無視 | 手で終えたあとなら、画面に出し続ける [DISPATCH-106] | →失敗 [DISPATCH-120] / 拒否 [DISPATCH-124] |
 | 取り消し済み | 起きないはず | 拒否 [DISPATCH-052] | 拒否 [DISPATCH-032] | 無視 [DISPATCH-042] / 取り消し済みのまま緊急停止の命令 [DISPATCH-041] | →完了 [DISPATCH-043] | 無視 [DISPATCH-042] [DISPATCH-044] | →取り消し済み（受け取りを記録） [DISPATCH-039] | 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | 無視 | →取り消し済み（画面に出し続ける） [DISPATCH-040] | →取り消し済み [DISPATCH-120] / 拒否 [DISPATCH-124] |
@@ -78,8 +78,8 @@ stateDiagram-v2
     CANCELLED --> [*]
 
     note right of IN_PROGRESS
-        担当車両が通信断になったときは
-        まだ決まっていない（？？？）
+        担当車両が通信断になっても
+        タスクはそのまま（DISPATCH-080・081）
     end note
 ```
 - **同時に起きる操作**（自動と手動の割り当て、割り当てと取り消し）は、DISPATCH-022〜024 に書いた
