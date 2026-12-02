@@ -4,13 +4,13 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { Role } from '@prisma/client';
 import { getVehicles, getVehicleById, createVehicle, updateVehicle, deleteVehicle, setVehicleTestOnline } from '../fleet-monitoring/agvController';
-import { getTasks, getTaskById, createTask, assignTask, deleteTask, updateTask, reissueTask } from '../dispatch/taskController';
+import { makeGetTasks, getTaskById, createTask, makeAssignTaskHandler, updateTask, reissueTask } from '../dispatch/taskController';
 import { getLogs } from '../fleet-monitoring/logController';
 import { login } from '../auth/authController';
 import { getSettings, getChangeRequests, createChangeRequest, reviewChangeRequest, withdrawChangeRequest, applyChangeRequest, directChange } from '../settings/changeRequestController';
 import { getUsers, createUser, updateUser, deleteUser, getMe, changeMyPassword } from '../auth/userController';
 import { requireAuth, requireRole } from '../auth/middleware/auth';
-import { autoDispatchService } from '../dispatch/autoDispatchService';
+import { dispatch } from './dispatch';
 
 const router = Router();
 
@@ -51,25 +51,17 @@ router.post('/vehicles/:id/test-online', requireRole(Role.ADMIN), setVehicleTest
 
 // タスクAPI（読むのは全員、作成・割り当て・編集・中止は ADMIN と OPERATOR。VIEWER は見るだけ）
 const canOperate = requireRole(Role.ADMIN, Role.OPERATOR);
-router.get('/tasks', getTasks);
+router.get('/tasks', makeGetTasks(dispatch.autoDispatchNote));
 router.post('/tasks', canOperate, createTask);
-router.post('/tasks/assign', canOperate, assignTask);
+router.post('/tasks/assign', canOperate, makeAssignTaskHandler(dispatch));
 router.get('/tasks/:id', getTaskById);
-router.delete('/tasks/:id', canOperate, deleteTask); // 未割当・割当済は取り消し、実行中は中止（CANCEL_TASK）
+router.delete('/tasks/:id', canOperate, dispatch.cancelTaskHandler); // 未割当・割当済は取り消し、実行中は中止（CANCEL_TASK）
 router.patch('/tasks/:id', canOperate, updateTask);
 router.post('/tasks/:id/reissue', canOperate, reissueTask); // 失敗・取り消し済みと同じ中身の新しいタスクを作る
 
 // 自動割り当て（ON/OFF は設定「自動割り当て」）。状態を見る・いますぐ1回走らせる
-router.get('/dispatch/auto', (_req, res) => res.json(autoDispatchService.status()));
-router.post('/dispatch/auto/run', canOperate, async (_req, res) => {
-  try {
-    const assigned = await autoDispatchService.runNow();
-    res.json({ assigned, ...autoDispatchService.status() });
-  } catch (e) {
-    console.error('自動割り当てエラー:', e);
-    res.status(500).json({ error: '自動割り当てに失敗しました' });
-  }
-});
+router.get('/dispatch/auto', dispatch.autoDispatchHandlers.status);
+router.post('/dispatch/auto/run', canOperate, dispatch.autoDispatchHandlers.runNow);
 
 // ログAPI
 router.get('/logs', getLogs);

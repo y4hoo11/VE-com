@@ -1,0 +1,31 @@
+// dispatch/outbound/socketDispatchNotifier.ts
+// 運行管理のドメインイベントを、画面への知らせ（Socket.IO）に直す。
+// VehicleFreed（自動割り当てのやり直し）は画面には送らない。main/dispatch.ts が自動割り当ての見回りにつなぐ
+import type { VehicleStatus } from '@prisma/client';
+import type { DispatchEvent } from '../application/events';
+
+/** 画面へ送る口（shared/socketService.ts の socketService が満たす） */
+export interface ScreenBroadcaster {
+  broadcastTasksChanged(): void;
+  broadcastVehicleUpdate(update: { id: string; status: VehicleStatus; emergencyReason?: string | null }): void;
+}
+
+export class SocketDispatchNotifier {
+  constructor(private readonly screen: ScreenBroadcaster) {}
+
+  notify(event: DispatchEvent) {
+    switch (event.type) {
+      case 'TasksChanged':
+        this.screen.broadcastTasksChanged();
+        return;
+      case 'VehicleStatusChanged':
+        // 緊急停止の理由を消すときだけ emergencyReason: null を付ける（付けないと、画面は今の理由をそのまま残す）
+        this.screen.broadcastVehicleUpdate(
+          event.emergencyReasonCleared ? { id: event.vehicleId, status: event.status, emergencyReason: null } : { id: event.vehicleId, status: event.status },
+        );
+        return;
+      case 'VehicleFreed':
+        return;
+    }
+  }
+}

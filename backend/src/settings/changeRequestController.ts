@@ -8,7 +8,7 @@ import { prisma } from '../shared/config/database';
 import { socketService } from '../shared/socketService';
 import { DEFAULT_MAP_ID, isMapId, MAP_SETTING_KEY, mqttService } from '../shared/mqttService';
 import { loadOpsSettings } from './settingsController';
-import { AUTO_DISPATCH_DEFAULT, AUTO_DISPATCH_KEY } from '../dispatch/autoDispatchService';
+import { AUTO_DISPATCH_DEFAULT, AUTO_DISPATCH_KEY } from '../dispatch/outbound/autoDispatchSetting';
 import { requestDispatch } from '../dispatch/dispatchTrigger';
 
 type Item = {
@@ -31,7 +31,7 @@ export const SETTING_ITEMS: Record<string, Item> = {
   keepout: { label: '立入禁止エリアの追加・削除', rank: 3, dbKey: 'map.keepout_zones', def: '未設定' },
   // 変更すると全車両の地図が切り替わる（mqttService.publishActiveMap。車両は止まってから切り替える）
   map: { label: '使用する地図の切り替え', rank: 2, dbKey: MAP_SETTING_KEY, def: DEFAULT_MAP_ID },
-  // ON にすると、割り当て待ちのタスクを出発地に一番近い空き車両へ自動で割り当てる（autoDispatchService.ts）
+  // ON にすると、割り当て待ちのタスクを出発地に一番近い空き車両へ自動で割り当てる（dispatch/application/runAutoDispatch.ts）
   // 【仮】ランクは setting_classification.xlsx にまだ無いので仮に L2
   autoDispatch: { label: '自動割り当て', rank: 2, dbKey: AUTO_DISPATCH_KEY, def: AUTO_DISPATCH_DEFAULT },
 };

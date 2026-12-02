@@ -1,24 +1,21 @@
 // dispatch/taskController.ts
+// 【層に分ける前の形のまま】タスクの一覧・作成・再発行・1件・手動の割り当て・編集の HTTP の処理。
+// 取り消し（DELETE /api/tasks/:id）と自動割り当ては層に分けた（dispatch/application・inbound・outbound。docs/architecture.md の 12.0）。
+// 手動の割り当ては、割り当ての書き込み（application の assignTask）を使う。残りは、層に分けるときに inbound と application へ移す
 import { Request, Response } from 'express';
 import { prisma } from '../shared/config/database';
-import { AssignConflictError, dispatchService } from './dispatchService';
 import { socketService } from '../shared/socketService';
-import { mqttService } from '../shared/mqttService';
 import { manualDriveService } from '../remote-operation/manualDriveService';
 import { emergencyState } from '../safety/emergencyState';
-import { autoDispatchService } from './autoDispatchService';
-import { vehicleBlocker } from './autoDispatchPlan';
+import { vehicleBlocker } from '@ve-con/domain';
+import type { AssignTask } from './application/assignTask';
+import type { DispatchEventPublisher } from './application/events';
+import { getStringParam } from './inbound/httpParams';
+import { cannotAssignText } from './wording';
 import { requestDispatch } from './dispatchTrigger';
-import { Prisma, TaskStatus, VehicleStatus, LogLevel } from '@prisma/client';
+import { Prisma, TaskStatus, VehicleStatus } from '@prisma/client';
 import { loadOpsSettings } from '../settings/settingsController';
- 
-// ヘルパー関数: string | string[] から安全に単一の string を取り出す
-const getStringParam = (param: unknown): string | undefined => {
-  if (typeof param === 'string') return param;
-  if (Array.isArray(param) && typeof param[0] === 'string') return param[0];
-  return undefined;
-};
- 
+
 // 優先度は 1(Low) ~ 5(High) に丸める
 const normalizePriority = (value: unknown): number => {
   const parsed =
@@ -27,7 +24,8 @@ const normalizePriority = (value: unknown): number => {
   return Math.min(5, Math.max(1, Math.trunc(parsed)));
 };
  
-export const getTasks = async (req: Request, res: Response) => {
+/** GET /api/tasks。autoDispatchNote … 自動割り当てがまだ割り当てていない理由（main/dispatch.ts から受け取る） */
+export const makeGetTasks = (autoDispatchNote: (taskId: string) => string | null) => async (req: Request, res: Response) => {
   try {
     // 既定ではキャンセル済み(論理削除)を除外する。履歴用途は ?includeCancelled=true
     const includeCancelled = getStringParam(req.query.includeCancelled) === 'true';
@@ -65,7 +63,7 @@ export const getTasks = async (req: Request, res: Response) => {
       },
     });
     // 割り当て待ちのタスクには、自動割り当てがまだ割り当てていない理由を付ける（無ければ null）
-    res.json(tasks.map((t) => ({ ...t, autoDispatchNote: t.status === TaskStatus.PENDING ? autoDispatchService.noteFor(t.id) : null })));
+    res.json(tasks.map((t) => ({ ...t, autoDispatchNote: t.status === TaskStatus.PENDING ? autoDispatchNote(t.id) : null })));
   } catch (error) {
     console.error('タスク一覧取得エラー:', error);
     res.status(500).json({ error: 'タスク一覧の取得に失敗しました' });
@@ -143,109 +141,6 @@ export const createTask = async (req: Request, res: Response) => {
   }
 };
  
-export const deleteTask = async (req: Request, res: Response) => {
-  try {
-    const taskId = getStringParam(req.params.id);
-    const userId = req.user?.id || getStringParam(req.body?.userId) || getStringParam(req.query?.userId);
-    const actorName = req.user?.username || userId || '不明';
-
-    if (!taskId) {
-      return res.status(400).json({ error: 'タスクIDは必須です' });
-    }
-
-    const outcome = await prisma.$transaction(async (tx) => {
-      // 自動割り当てと同時に起きても、どちらかが終わってから最新の状態で進める（割り当ても同じ行を書き換える）
-      await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${taskId} FOR UPDATE`;
-      const task = await tx.task.findUnique({ where: { id: taskId } });
-
-      if (!task) return { kind: 'not_found' as const };
-      // 二重実行で completedAt の上書きや履歴の重複が起きないようにする
-      if (
-        task.status === TaskStatus.CANCELLED ||
-        task.status === TaskStatus.COMPLETED ||
-        task.status === TaskStatus.FAILED
-      ) {
-        return { kind: 'already_done' as const };
-      }
-
-      // 配車済み・実行中なら「中止」。車両に CANCEL_TASK を送る（docs/agv_protocol.md 2-1）
-      const running = task.status === TaskStatus.ASSIGNED || task.status === TaskStatus.IN_PROGRESS;
-      const vehicleId = running ? task.assignedVehicleId : null;
-
-      await tx.task.update({
-        where: { id: taskId },
-        data: {
-          status: TaskStatus.CANCELLED,
-          completedAt: new Date(), // キャンセル日時
-        },
-      });
-
-      await tx.taskHistory.create({
-        data: {
-          taskId: task.id,
-          status: TaskStatus.CANCELLED,
-          note: running
-            ? `タスク「${task.title}」を中止しました（CANCEL_TASK, 操作: ${actorName}）`
-            : `タスク「${task.title}」がキャンセルされました（操作: ${actorName}）`,
-        },
-      });
-
-      // 車両に他の進行中タスクがなく、異常でもなければ待機に戻す
-      let releasedVehicle = false;
-      if (vehicleId) {
-        const remaining = await tx.task.count({
-          where: {
-            assignedVehicleId: vehicleId,
-            id: { not: task.id },
-            status: { in: [TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS] },
-          },
-        });
-        const vehicle = await tx.vehicle.findUnique({ where: { id: vehicleId } });
-        if (remaining === 0 && vehicle && vehicle.status !== VehicleStatus.ERROR && vehicle.status !== VehicleStatus.OFFLINE) {
-          await tx.vehicle.update({ where: { id: vehicleId }, data: { status: VehicleStatus.IDLE } });
-          releasedVehicle = true;
-        }
-      }
-
-      return { kind: 'ok' as const, task, vehicleId, releasedVehicle };
-    });
-
-    if (outcome.kind === 'not_found') {
-      return res.status(404).json({ error: 'タスクが見つかりません' });
-    }
-    if (outcome.kind === 'already_done') {
-      return res.status(409).json({ error: '既に完了・失敗・キャンセル済みのタスクです' });
-    }
-
-    let warning: string | undefined;
-    if (outcome.vehicleId) {
-      mqttService.sendVehicleCommand(outcome.vehicleId, { action: 'CANCEL_TASK', taskId: outcome.task.id });
-      await socketService.recordLog(
-        outcome.vehicleId,
-        LogLevel.WARN,
-        `タスク [${outcome.task.title}] を中止しました（CANCEL_TASK, 操作: ${actorName}）`,
-      );
-      if (outcome.releasedVehicle) {
-        socketService.broadcastVehicleUpdate({ id: outcome.vehicleId, status: VehicleStatus.IDLE });
-      }
-      if (!mqttService.isConnected()) {
-        warning = '車両との通信網につながっていないため、中止の命令がまだ車両に届いていません';
-      }
-    }
-
-    socketService.broadcastTasksChanged();
-    if (outcome.releasedVehicle) requestDispatch('タスクの中止で車両が空いた');
-    res.status(200).json({
-      message: outcome.vehicleId ? 'タスクを中止しました' : 'タスクをキャンセル（削除）しました',
-      ...(warning ? { warning } : {}),
-    });
-  } catch (error) {
-    console.error('タスク削除エラー:', error);
-    // 内部エラーの詳細はクライアントに返さない
-    res.status(500).json({ error: 'タスクの削除に失敗しました' });
-  }
-};
-
 /**
  * POST /api/tasks/:id/reissue
  * 失敗・取り消し済みのタスクと同じ中身の新しいタスクを、割り当て待ちで作る。元のタスクは変えない
@@ -334,7 +229,8 @@ export const getTaskById = async (req: Request, res: Response) => {
   }
 };
  
-export const assignTask = async (req: Request, res: Response) => {
+/** POST /api/tasks/assign（手動の割り当て）。割り当ての書き込みは application の assignTask（main/dispatch.ts から受け取る） */
+export const makeAssignTaskHandler = (deps: { assignTask: AssignTask; events: DispatchEventPublisher }) => async (req: Request, res: Response) => {
   try {
     const { taskId, vehicleId } = req.body ?? {};
     const tId = getStringParam(taskId);
@@ -355,7 +251,7 @@ export const assignTask = async (req: Request, res: Response) => {
     if (t.status !== TaskStatus.PENDING) {
       return res.status(409).json({ error: 'このタスクは割り当て待ちではありません' });
     }
-    // 割り当てられない理由（自動割り当てと同じ判定。autoDispatchPlan.ts の vehicleBlocker）
+    // 割り当てられない理由（自動割り当てと同じ判定。domain の vehicleBlocker）
     const busy = await prisma.task.count({
       where: { assignedVehicleId: vId, status: { in: [TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS] } },
     });
@@ -367,17 +263,20 @@ export const assignTask = async (req: Request, res: Response) => {
     });
     const ng = vehicleBlocker(v, blockerCtx(busy > 0 ? [vId] : []));
     if (ng) {
-      return res.status(409).json({ error: `この車両は${ng}のため割り当てられません` });
+      return res.status(409).json({ error: cannotAssignText(ng) });
     }
 
     // 「ほかのタスクの担当中」は assignTask の中で確かめるので、ここでは空にして渡す
-    const updatedTask = await dispatchService.assignTask(tId, vId, { source: 'manual', check: (fresh) => vehicleBlocker(fresh, blockerCtx([])) });
-    res.json(updatedTask);
-  } catch (error) {
-    // 確かめたあとに、別の割り当て・中止が先に通った
-    if (error instanceof AssignConflictError) {
-      return res.status(409).json({ error: error.message });
+    const result = await deps.assignTask({ taskId: tId, vehicleId: vId, source: 'manual', check: (fresh) => vehicleBlocker(fresh, blockerCtx([])) });
+    if (!result.ok) {
+      // 確かめたあとに、別の割り当て・中止が先に通った
+      const c = result.conflict;
+      const error = c.code === 'VEHICLE_NOT_FOUND' ? '車両が見つかりません' : c.code === 'TASK_NOT_PENDING' ? 'このタスクは割り当て待ちではありません' : cannotAssignText(c.blocker);
+      return res.status(409).json({ error });
     }
+    deps.events.publish(result.events);
+    res.json(result.task);
+  } catch (error) {
     console.error('配車処理エラー:', error);
     res.status(500).json({ error: '配車処理に失敗しました' });
   }

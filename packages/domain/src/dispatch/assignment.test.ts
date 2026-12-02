@@ -1,8 +1,7 @@
-// dispatch/autoDispatchPlan.test.ts（npm test -w backend）
-import { test } from 'vitest';
-import assert from 'node:assert/strict';
-import { VehicleStatus } from '@prisma/client';
-import { planAssignments, vehicleBlocker, type PlanContext, type PlanTask, type PlanVehicle } from './autoDispatchPlan';
+// dispatch/assignment.test.ts（npm test -w @ve-con/domain）
+import { expect, test } from 'vitest';
+import { VehicleStatus } from './vehicle.js';
+import { planAssignments, vehicleBlocker, type PlanContext, type PlanTask, type PlanVehicle, type VehicleBlocker } from './assignment.js';
 
 const NOW = new Date('2026-11-26T10:00:00Z');
 const POINTS: Record<string, { x: number; y: number }> = {
@@ -50,8 +49,8 @@ const task = (over: Partial<PlanTask> = {}): PlanTask => ({
 test('出発地に一番近い空き車両に割り当てる', () => {
   const t = task({ startLocation: 'Dock-B' });
   const r = planAssignments([t], [veh('near-A', 1, 0), veh('near-B', 9, 0)], ctx());
-  assert.deepEqual(r.assignments.map((a) => a.vehicleId), ['near-B']);
-  assert.equal(r.assignments[0].distance, 1);
+  expect(r.assignments.map((a) => a.vehicleId)).toEqual(['near-B']);
+  expect(r.assignments[0].distance).toBe(1);
 });
 
 test('DISPATCH-003 距離も電池も同じなら、車両の一覧で先に来た方に割り当てる', () => {
@@ -59,92 +58,97 @@ test('DISPATCH-003 距離も電池も同じなら、車両の一覧で先に来�
   const distanceM = 5;
   const vehicles = [veh('first', 0, distanceM, { batteryLevel: batteryPct }), veh('second', 0, -distanceM, { batteryLevel: batteryPct })];
   // 一覧の順番を入れ替えると、選ばれる車両も入れ替わる（一覧の順番だけで決まる）
-  assert.equal(planAssignments([task()], vehicles, ctx()).assignments[0].vehicleId, 'first');
-  assert.equal(planAssignments([task()], [...vehicles].reverse(), ctx()).assignments[0].vehicleId, 'second');
+  expect(planAssignments([task()], vehicles, ctx()).assignments[0].vehicleId).toBe('first');
+  expect(planAssignments([task()], [...vehicles].reverse(), ctx()).assignments[0].vehicleId).toBe('second');
 });
 
 test('優先度の高いタスクから、近い車両を取っていく。1台に1タスクまで', () => {
   const low = task({ priority: 1 });
   const high = task({ priority: 5 });
   const r = planAssignments([low, high], [veh('far', 9, 0), veh('near', 1, 0)], ctx());
-  assert.deepEqual(
-    r.assignments.map((a) => [a.taskId, a.vehicleId]),
-    [
-      [high.id, 'near'],
-      [low.id, 'far'],
-    ],
-  );
+  expect(r.assignments.map((a) => [a.taskId, a.vehicleId])).toEqual([
+    [high.id, 'near'],
+    [low.id, 'far'],
+  ]);
 });
 
 test('車両が足りないタスクは「空いている車両がありません」で待つ', () => {
   const a = task({ priority: 5 });
   const b = task({ priority: 1 });
   const r = planAssignments([a, b], [veh('only', 0, 0)], ctx());
-  assert.equal(r.assignments.length, 1);
-  assert.equal(r.waiting.get(b.id), '空いている車両がありません');
+  expect(r.assignments).toHaveLength(1);
+  expect(r.waiting.get(b.id)).toEqual({ code: 'NO_FREE_VEHICLE' });
 });
 
 test('予定日時がまだのタスクは割り当てない', () => {
   const later = task({ scheduledAt: new Date(NOW.getTime() + 60_000) });
   const due = task({ scheduledAt: new Date(NOW.getTime() - 1) });
   const r = planAssignments([later, due], [veh('v1', 0, 0), veh('v2', 1, 1)], ctx());
-  assert.deepEqual(r.assignments.map((a) => a.taskId), [due.id]);
-  assert.equal(r.waiting.get(later.id), '予定日時になったら割り当てます');
+  expect(r.assignments.map((a) => a.taskId)).toEqual([due.id]);
+  expect(r.waiting.get(later.id)).toEqual({ code: 'SCHEDULED_LATER' });
 });
 
 test('同じ優先度なら、予定日時の早い順 → 作成の古い順', () => {
   const plain = task();
   const scheduled = task({ scheduledAt: new Date(NOW.getTime() - 1000) });
   const r = planAssignments([plain, scheduled], [veh('v1', 0, 0)], ctx());
-  assert.equal(r.assignments[0].taskId, scheduled.id);
+  expect(r.assignments[0].taskId).toBe(scheduled.id);
 });
 
 test('地図に無い地点のタスクは理由を付けて待つ', () => {
   const t = task({ startLocation: 'Nowhere' });
   const r = planAssignments([t], [veh('v1', 0, 0)], ctx());
-  assert.equal(r.assignments.length, 0);
-  assert.match(r.waiting.get(t.id)!, /出発地「Nowhere」/);
+  expect(r.assignments).toHaveLength(0);
+  expect(r.waiting.get(t.id)).toEqual({ code: 'START_NOT_ON_MAP', location: 'Nowhere', mapId: 'demo_map' });
+});
+
+test('出発地・目的地が未設定のタスクは、未設定（null）のまま理由に入れる', () => {
+  const noStart = task({ startLocation: null });
+  const noTarget = task({ targetLocation: null });
+  const r = planAssignments([noStart, noTarget], [veh('v1', 0, 0)], ctx());
+  expect(r.waiting.get(noStart.id)).toEqual({ code: 'START_NOT_ON_MAP', location: null, mapId: 'demo_map' });
+  expect(r.waiting.get(noTarget.id)).toEqual({ code: 'TARGET_NOT_ON_MAP', location: null, mapId: 'demo_map' });
 });
 
 test('距離が同じなら電池の多い車両', () => {
   const r = planAssignments([task()], [veh('low', 1, 0, { batteryLevel: 40 }), veh('high', -1, 0, { batteryLevel: 90 })], ctx());
-  assert.equal(r.assignments[0].vehicleId, 'high');
+  expect(r.assignments[0].vehicleId).toBe('high');
 });
 
 test('自動割り当てでは使わない車両', () => {
   const c = ctx({ busyVehicleIds: new Set(['busy']), manualVehicleIds: new Set(['manual']), movingVehicleIds: new Set(['goto']), emergencyVehicleIds: new Set(['estop']) });
-  const cases: [PlanVehicle, RegExp][] = [
-    [veh('off', 0, 0, { status: VehicleStatus.OFFLINE }), /通信断/],
-    [veh('err', 0, 0, { status: VehicleStatus.ERROR }), /異常/],
-    [veh('busy', 0, 0), /ほかのタスクの担当中/],
-    [veh('manual', 0, 0), /手動操縦/],
-    [veh('goto', 0, 0), /移動中/],
-    [veh('run', 0, 0, { status: VehicleStatus.RUNNING }), /移動中/],
-    [veh('empty', 0, 0, { batteryLevel: 19 }), /割り当てない電池残量」（20%）未満/],
-    [veh('charging', 0, 0, { status: VehicleStatus.CHARGING, batteryLevel: 25 }), /充電中/],
-    [veh('other-map', 0, 0, { currentMapId: 'warehouse_a' }), /別の地図/],
-    [veh('estop', 0, 0), /緊急停止の解除待ち/], // Web から止めた直後（DB はまだ IDLE）
-    [veh('silent', 0, 0, { lastHeartbeat: new Date(NOW.getTime() - 4000) }), /通信が途切れている/],
-    [veh('never', 0, 0, { lastHeartbeat: null }), /通信が途切れている/],
+  const cases: [PlanVehicle, VehicleBlocker][] = [
+    [veh('off', 0, 0, { status: VehicleStatus.OFFLINE }), { code: 'OFFLINE' }],
+    [veh('err', 0, 0, { status: VehicleStatus.ERROR }), { code: 'ERROR' }],
+    [veh('busy', 0, 0), { code: 'BUSY' }],
+    [veh('manual', 0, 0), { code: 'MANUAL_DRIVING' }],
+    [veh('goto', 0, 0), { code: 'MOVING' }],
+    [veh('run', 0, 0, { status: VehicleStatus.RUNNING }), { code: 'MOVING' }],
+    [veh('empty', 0, 0, { batteryLevel: 19 }), { code: 'BATTERY_BELOW_MIN', battMin: 20 }],
+    [veh('charging', 0, 0, { status: VehicleStatus.CHARGING, batteryLevel: 25 }), { code: 'CHARGING_BELOW_WARN', battWarn: 30 }],
+    [veh('other-map', 0, 0, { currentMapId: 'warehouse_a' }), { code: 'OTHER_MAP', mapId: 'warehouse_a' }],
+    [veh('estop', 0, 0), { code: 'EMERGENCY_LATCHED' }], // Web から止めた直後（DB はまだ IDLE）
+    [veh('silent', 0, 0, { lastHeartbeat: new Date(NOW.getTime() - 4000) }), { code: 'HEARTBEAT_STALE' }],
+    [veh('never', 0, 0, { lastHeartbeat: null }), { code: 'HEARTBEAT_STALE' }],
   ];
-  for (const [v, why] of cases) assert.match(vehicleBlocker(v, c, c) ?? '', why, v.id);
+  for (const [v, why] of cases) expect(vehicleBlocker(v, c, c), v.id).toEqual(why);
 });
 
 test('充電中でも警告のしきい値以上なら使う。地図を知らせてこない車両も使う', () => {
   const c = ctx();
-  assert.equal(vehicleBlocker(veh('c', 0, 0, { status: VehicleStatus.CHARGING, batteryLevel: 30 }), c, c), null);
-  assert.equal(vehicleBlocker(veh('nomap', 0, 0, { currentMapId: null }), c, c), null);
+  expect(vehicleBlocker(veh('c', 0, 0, { status: VehicleStatus.CHARGING, batteryLevel: 30 }), c, c)).toBeNull();
+  expect(vehicleBlocker(veh('nomap', 0, 0, { currentMapId: null }), c, c)).toBeNull();
 });
 
 test('手動の割り当てでも、緊急停止中の車両には割り当てない', () => {
   const c = ctx({ emergencyVehicleIds: new Set(['estop']) });
-  assert.equal(vehicleBlocker(veh('estop', 0, 0), c), '緊急停止の解除待ち');
+  expect(vehicleBlocker(veh('estop', 0, 0), c)).toEqual({ code: 'EMERGENCY_LATCHED' });
 });
 
 test('手動の割り当て（auto なし）では、走行中・充電中・別の地図・telemetry の途切れは止めない', () => {
   const c = ctx();
-  assert.equal(vehicleBlocker(veh('silent', 0, 0, { lastHeartbeat: null }), c), null);
-  assert.equal(vehicleBlocker(veh('run', 0, 0, { status: VehicleStatus.RUNNING }), c), null);
-  assert.equal(vehicleBlocker(veh('charging', 0, 0, { status: VehicleStatus.CHARGING, batteryLevel: 25 }), c), null);
-  assert.equal(vehicleBlocker(veh('other-map', 0, 0, { currentMapId: 'warehouse_a' }), c), null);
+  expect(vehicleBlocker(veh('silent', 0, 0, { lastHeartbeat: null }), c)).toBeNull();
+  expect(vehicleBlocker(veh('run', 0, 0, { status: VehicleStatus.RUNNING }), c)).toBeNull();
+  expect(vehicleBlocker(veh('charging', 0, 0, { status: VehicleStatus.CHARGING, batteryLevel: 25 }), c)).toBeNull();
+  expect(vehicleBlocker(veh('other-map', 0, 0, { currentMapId: 'warehouse_a' }), c)).toBeNull();
 });

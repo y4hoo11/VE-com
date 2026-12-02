@@ -281,20 +281,6 @@
   },
   {
     "type": "dependency",
-    "from": "src/dispatch/autoDispatchService.ts",
-    "to": "src/settings/settingsController.ts",
-    "unresolvedTo": "../settings/settingsController",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "services-not-to-controllers"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "src/shared/mqttService.ts",
     "to": "src/dispatch/dispatchTrigger.ts",
     "unresolvedTo": "../dispatch/dispatchTrigger",
