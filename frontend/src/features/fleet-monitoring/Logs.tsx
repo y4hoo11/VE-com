@@ -212,7 +212,8 @@ export function Logs() {
             ‹ 前へ
           </Btn>
           <span className="px-2 text-slate-500">
-            {first.toLocaleString()}〜{last.toLocaleString()}件目（{page + 1} / {pages} ページ）
+            {/* 「ページ」とは言わず、一度に示す件数の範囲と全部の件数で示す（spec/glossary.md の「一度に示す件数」、FLEET-113） */}
+            {first.toLocaleString()}〜{last.toLocaleString()}件目 / 全{total.toLocaleString()}件
           </span>
           <Btn size="sm" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>
             次へ ›
