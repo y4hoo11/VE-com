@@ -19,7 +19,7 @@ describe('定期報告で写しを更新する', () => {
     expect(telemetryStatusUpdate('RUNNING', 'CHARGING').next).toBe('CHARGING');
   });
 
-  test('FLEET-003 異常停止中に異常以外が届いたら、原因が消えた', () => {
+  test('異常停止中に異常以外が届いたら、原因が消えた（今の動き。原因の種類は見ない）', () => {
     expect(telemetryStatusUpdate('ERROR', 'RUNNING')).toEqual({ next: 'RUNNING', backOnline: false, emergencyCleared: true });
   });
 

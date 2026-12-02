@@ -66,7 +66,8 @@ test.each([
   expect(v.lastHeartbeat!.getTime()).toBeGreaterThanOrEqual(before.getTime() - 1000);
 });
 
-test('FLEET-003 異常停止中の車両が、異常以外の状態を送信したら、異常停止中を解く', async () => {
+// 仕様（#63 で @ready）では、自然に戻る異常のときだけ解く（解除の操作が要る異常は解かない）。ここは今の動き
+test('（今の動き）自己位置を見失って異常停止中の車両が、異常以外の状態を送信したら、異常停止中を解く', async () => {
   const id = 'A003';
   await givenVehicle({ id, status: VehicleStatus.RUNNING });
   // 異常停止中（自己位置の喪失）
@@ -78,7 +79,8 @@ test('FLEET-003 異常停止中の車両が、異常以外の状態を送信し�
 });
 
 test('（今の動き）ラッチする原因でも、車両が異常以外の状態を知らせたら原因を忘れ、自動割り当ての対象に戻る', async () => {
-  // FLEET-003 の「異常の原因を忘れる」を、外から見える形（自動割り当てに使うか）で確かめる
+  // 「異常の原因を忘れる」を、外から見える形（自動割り当てに使うか）で確かめる。
+  // 仕様（#63 で @ready の解除の操作が要る異常は解かない決まり）とは違う、今の動き。その決まりを入れるときに、このテストは仕様のテストに替える
   const id = 'A003-latched';
   await givenVehicle({ id });
   await givenSetting('dispatch.auto_enabled', 'ON');
