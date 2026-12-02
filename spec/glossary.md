@@ -180,5 +180,5 @@ DB の列や MQTT の項目との対応は、ここではなく `docs/data-dicti
 | 手でつながっている扱い・通信断にする【仮】 | テストのために、管理者が車両の状態を切り替えること。つながっている扱いにすると、通信断なら待機中にし、再起動するまで定期報告の途切れを見張らない。異常停止中は断る | `testOnline`・`decideTestOnline` | fleet-monitoring |
 | 予定の経路 | 自律走行PC が決めた、これから走る経路。保存せず示すだけ。点が無ければ消す | `VehiclePathReported` | fleet-monitoring |
 | 書き出す（車両の記録） | 絞り込んだ車両の記録を、表計算のファイルに新しい順に保存すること。10万件まで | `exportCsv`・`CSV_MAX` | fleet-monitoring |
-| 一度に示す件数（車両の記録） | 車両の記録を一度に示す数。100 件。続きは次の 100 件に進んで見る | `PAGE_SIZE`（`limit`・`offset`） | fleet-monitoring |
+| 一度に示す件数（車両の記録） | 車両の記録を一度に示す数。100 件。続きは次の 100 件に進んで見る。「ページ」とは言わない（2026-12-03 に決めた） | `PAGE_SIZE`（`limit`・`offset`） | fleet-monitoring |
 | 期間（車両の記録） | 車両の記録の期間の絞り込み。直近1時間・直近24時間（初めの値）・直近7日・期間を指定・すべて | `Period` | fleet-monitoring |
