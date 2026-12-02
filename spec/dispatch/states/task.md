@@ -31,13 +31,13 @@
 | 割り当て済み | 起きないはず | 拒否 [DISPATCH-052] | →取り消し済み [DISPATCH-031] | →実行中 [DISPATCH-070] | →完了 [DISPATCH-071] | →失敗 [DISPATCH-072] | →取り消し済み [DISPATCH-073] | →実行中 [DISPATCH-101] / →失敗 [DISPATCH-104] / 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | ？？？ | 拒否 [DISPATCH-121] |
 | 実行中 | 起きないはず | 拒否 [DISPATCH-052] | →取り消し済み [DISPATCH-031] | →実行中 [DISPATCH-074] / →実行中 [DISPATCH-079] | →完了 [DISPATCH-071] | →失敗 [DISPATCH-072] | →取り消し済み [DISPATCH-073] | →完了 [DISPATCH-103] / →失敗 [DISPATCH-104] / 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | ？？？ | 拒否 [DISPATCH-121] |
 | 完了 | 起きないはず | 拒否 [DISPATCH-052] | 拒否 [DISPATCH-032] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | 無視 | 拒否 [DISPATCH-121] |
-| 失敗 | 起きないはず | 拒否 [DISPATCH-052] | 拒否 [DISPATCH-032] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | 無視 | →失敗 [DISPATCH-120] |
-| 取り消し済み | 起きないはず | 拒否 [DISPATCH-052] | 拒否 [DISPATCH-032] | ？？？ | ？？？ | ？？？ | ？？？ | 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | 無視 | →取り消し済み [DISPATCH-120] |
+| 失敗 | 起きないはず | 拒否 [DISPATCH-052] | 拒否 [DISPATCH-032] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 無視 [DISPATCH-075] | 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | 無視 | →失敗 [DISPATCH-120] / 拒否 [DISPATCH-124] |
+| 取り消し済み | 起きないはず | 拒否 [DISPATCH-052] | 拒否 [DISPATCH-032] | ？？？ | ？？？ | ？？？ | ？？？ | 拒否 [DISPATCH-102] | 拒否 [DISPATCH-111] | 無視 | →取り消し済み [DISPATCH-120] / 拒否 [DISPATCH-124] |
 
 ## 表に書けないこと
 
 - **手動で状態を変える** の割り当て済み・実行中のマスは、行き先によって分かれる。割り当て済みからは実行中と失敗、実行中からは完了と失敗へ移れる（DISPATCH-101・103・104）。それ以外は拒否（DISPATCH-102）
-- **再発行**は、元のタスクの状態を変えず、新しいタスクを割り当て待ちで作る（DISPATCH-120）。表では元のタスクが同じ状態にとどまるマスとして書いた
+- **再発行**は、元のタスクの状態を変えず、新しいタスクを割り当て待ちで作る（DISPATCH-120）。同じタスクからは1回だけで、2回目は拒否する（DISPATCH-124。ほぼ同時に押したときは DISPATCH-125）。表では元のタスクが同じ状態にとどまるマスとして書いた
 - **車両の状態**も一緒に変わる。割り当てで作業中、取り消しと手で終えたときに待機中。車両から完了などの知らせが届いたときは、タスクの側では車両の状態を変えない（車両の定期報告で変わる）。それぞれシナリオの `Then` に書いた。車両の状態の移り方は spec/fleet-monitoring/states/vehicle.md
 
 ## 図

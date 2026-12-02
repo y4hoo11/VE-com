@@ -6,7 +6,7 @@ import { Role, TaskStatus } from '@prisma/client';
 
 type FakeTask = {
   id: string; title: string; status: string; assignedVehicleId: string | null; startLocation: string | null; targetLocation: string | null;
-  priority: number; scheduledAt: Date | null; autoAssign: boolean; createdByUserId: string | null;
+  priority: number; scheduledAt: Date | null; autoAssign: boolean; createdByUserId: string | null; reissuedFromTaskId?: string | null;
 };
 
 const s = vi.hoisted(() => ({
@@ -16,8 +16,15 @@ const s = vi.hoisted(() => ({
 
 vi.mock('../config/database', () => {
   const task = {
-    findUnique: async ({ where }: { where: { id: string } }) => s.tasks.find((t) => t.id === where.id) ?? null,
+    // 本物と同じく、id か reissuedFromTaskId（一意）で1件を探す
+    findUnique: async ({ where }: { where: { id?: string; reissuedFromTaskId?: string } }) =>
+      s.tasks.find((t) => (where.id !== undefined ? t.id === where.id : t.reissuedFromTaskId === where.reissuedFromTaskId)) ?? null,
     create: async ({ data }: { data: Omit<FakeTask, 'id' | 'assignedVehicleId'> }) => {
+      // reissuedFromTaskId は一意（本物の DB の制約と同じく、重なれば P2002）
+      if (data.reissuedFromTaskId && s.tasks.some((t) => t.reissuedFromTaskId === data.reissuedFromTaskId)) {
+        const { Prisma } = await import('@prisma/client');
+        throw new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' });
+      }
       const t = { id: `NEW${s.tasks.length}`, assignedVehicleId: null, ...data };
       s.tasks.push(t);
       return t;
@@ -69,7 +76,7 @@ test.each([TaskStatus.FAILED, TaskStatus.CANCELLED])('DISPATCH-120 %s のタス�
   expect(y).toMatchObject({
     status: TaskStatus.PENDING, assignedVehicleId: null,
     title: '部品運搬', startLocation: 'Dock-A', targetLocation: 'Dock-B', priority: 4, scheduledAt: SCHEDULED, autoAssign: true,
-    createdByUserId: 'u-op',
+    createdByUserId: 'u-op', reissuedFromTaskId: 'X',
   });
   expect(s.history).toEqual([{ taskId: y.id, status: TaskStatus.PENDING, note: 'タスク「部品運搬」から再発行しました（操作: オペ太郎）' }]);
   // 元のタスクは変わらず、履歴も増えない
@@ -99,4 +106,22 @@ test('DISPATCH-122 存在しないタスクを再発行しようとすると、�
   expect(res.statusCode).toBe(404);
   expect(res.body).toEqual({ error: 'タスクが見つかりません' });
   expect(s.tasks).toHaveLength(0);
+});
+
+test('DISPATCH-124 再発行したことのあるタスクを、もう一度再発行しようとすると、断る', async () => {
+  s.tasks.push(taskX(TaskStatus.FAILED));
+  s.tasks.push({ ...taskX(TaskStatus.PENDING), id: 'Y', reissuedFromTaskId: 'X' });
+  const res = await reissue();
+  expect(res.statusCode).toBe(409);
+  expect(res.body).toEqual({ error: 'このタスクはもう再発行しました' });
+  expect(s.tasks).toHaveLength(2);
+  expect(s.history).toEqual([]);
+});
+
+test('DISPATCH-124 再発行したタスクが失敗したら、そのタスクからはもう一度再発行できる', async () => {
+  s.tasks.push(taskX(TaskStatus.FAILED));
+  s.tasks.push({ ...taskX(TaskStatus.FAILED), id: 'Y', reissuedFromTaskId: 'X' });
+  const res = await reissue('Y');
+  expect(res.statusCode).toBe(201);
+  expect(s.tasks.find((t) => t.reissuedFromTaskId === 'Y')).toBeTruthy();
 });

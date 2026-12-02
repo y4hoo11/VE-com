@@ -34,7 +34,7 @@ vi.mock('../services/autoDispatchService', async (importOriginal) => ({
 }));
 
 import { prisma } from '../config/database';
-import { deleteTask } from './taskController';
+import { deleteTask, reissueTask } from './taskController';
 import { AssignConflictError, dispatchService } from '../services/dispatchService';
 import { taskProgressService } from '../services/taskProgressService';
 import routes from '../routes';
@@ -176,5 +176,23 @@ test('DISPATCH-123 閲覧者は再発行できない（実際のルートを通�
     expect((await prisma.task.findUniqueOrThrow({ where: { id: 'X' } })).status).toBe(TaskStatus.FAILED);
   } finally {
     await new Promise((r) => server.close(r));
+  }
+});
+
+test('DISPATCH-125 2人がほぼ同時に同じタスクを再発行しても、新しいタスクは1つだけできる', async () => {
+  const reissueAs = async (taskId: string, user: { id: string; username: string; role: Role }) => {
+    const res = { statusCode: 200, body: undefined as unknown, status(c: number) { this.statusCode = c; return this; }, json(b: unknown) { this.body = b; return this; } };
+    await reissueTask({ params: { id: taskId }, body: {}, query: {}, user } as unknown as Request, res as unknown as Response);
+    return res as { statusCode: number; body: { error?: string } };
+  };
+  const a = await prisma.user.create({ data: { username: 'オペ太郎', email: 'a@example.test', passwordHash: 'x', role: Role.OPERATOR } });
+  const b = await prisma.user.create({ data: { username: 'オペ花子', email: 'b@example.test', passwordHash: 'x', role: Role.OPERATOR } });
+  for (let i = 0; i < 20; i++) {
+    const id = `R${i}`;
+    await prisma.task.create({ data: { id, title: `タスク${i}`, status: TaskStatus.FAILED } });
+    const results = await Promise.all([reissueAs(id, a), reissueAs(id, b)]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([201, 409]);
+    expect(results.find((r) => r.statusCode === 409)!.body).toEqual({ error: 'このタスクはもう再発行しました' });
+    expect(await prisma.task.count({ where: { reissuedFromTaskId: id } })).toBe(1);
   }
 });

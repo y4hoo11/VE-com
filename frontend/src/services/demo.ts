@@ -58,6 +58,7 @@ type DemoTask = {
   createdByUser: { username: string };
   progress: number | null;
   histories: DemoHistory[];
+  reissuedFrom?: string; // 再発行で作ったタスクなら、元のタスクの ID（同じタスクからの再発行は1回だけ）
 };
 type DemoLog = { id: string; vehicleId: string | null; level: Level; message: string; details: Record<string, unknown> | null; timestamp: string };
 
@@ -1015,10 +1016,12 @@ function route(method: string, path: string, params: Record<string, unknown>, bo
       const t = tasks.find((x) => x.id === id);
       if (!t) return fail(404, 'タスクが見つかりません');
       if (!['FAILED', 'CANCELLED'].includes(t.status)) return fail(409, '失敗・取り消し済みのタスクだけ再発行できます');
+      if (tasks.some((x) => x.reissuedFrom === t.id)) return fail(409, 'このタスクはもう再発行しました');
       const n = makeTask(t.title, t.startLocation, t.targetLocation, t.priority);
       n.scheduledAt = t.scheduledAt;
       n.autoAssign = t.autoAssign;
       n.createdByUser = { username: 'demo' };
+      n.reissuedFrom = t.id;
       n.histories = [{ status: 'PENDING', note: `タスク「${t.title}」から再発行しました（操作: demo）`, timestamp: iso() }];
       tasks.unshift(n);
       fire('tasks:changed');
