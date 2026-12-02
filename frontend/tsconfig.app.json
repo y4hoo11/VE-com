@@ -18,12 +18,6 @@
     "noEmit": true,
     "jsx": "react-jsx",
 
-    /* パス解決の設定 (baseUrl なしの新仕様) */
-    "paths": {
-      "@prisma/client": ["../backend/node_modules/@prisma/client"],
-      "@backend/*": ["../backend/src/*"]
-    },
-
     /* Linting */
     "strict": true,
     "noUnusedLocals": true,

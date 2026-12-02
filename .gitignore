@@ -57,3 +57,6 @@ firmware/.gcc-flags.json
 # 変異テスト（StrykerJS）
 backend/reports/
 backend/.stryker-tmp/
+
+# Claude Code のエージェントが使う作業用のフォルダ（worktree）
+.claude/worktrees/

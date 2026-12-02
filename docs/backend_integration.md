@@ -25,7 +25,7 @@ npm install mqtt socket.io dotenv
 
 ## ① 緊急停止の解除を車両に送る
 
-`backend/src/services/socketService.ts` の `acknowledge_emergency` に1行足します。
+`backend/src/shared/socketService.ts` の `acknowledge_emergency` に1行足します。
 
 ```ts
       socket.on('acknowledge_emergency', async (data: { vehicleId: string }) => {
@@ -51,7 +51,7 @@ npm install mqtt socket.io dotenv
 
 ## ② タスクの進捗を受け取る
 
-### 新しいファイル `backend/src/services/taskProgressService.ts`
+### 新しいファイル `backend/src/dispatch/taskProgressService.ts`
 
 ```ts
 // taskProgressService.ts
@@ -114,7 +114,7 @@ class TaskProgressService {
 export const taskProgressService = new TaskProgressService();
 ```
 
-### `backend/src/services/mqttService.ts` に追加
+### `backend/src/shared/mqttService.ts` に追加
 
 ```ts
 import { taskProgressService } from './taskProgressService';   // ★追加

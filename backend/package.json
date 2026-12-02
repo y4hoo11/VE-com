@@ -2,12 +2,12 @@
   "name": "backend",
   "version": "1.0.0",
   "scripts": {
-    "dev": "tsx watch src/app.ts",
+    "dev": "tsx watch src/main/app.ts",
     "build": "tsc",
-    "start": "node dist/app.js",
+    "start": "node dist/main/app.js",
     "user:create": "tsx prisma/createUser.ts",
     "fake-pc1": "tsx scripts/fake-pc1.ts",
-    "lint": "eslint src scripts prisma",
+    "lint": "eslint src scripts prisma test && tsc -p test/tsconfig.json",
     "test": "vitest run",
     "depcruise": "depcruise src --config .dependency-cruiser.cjs --ignore-known --output-type err",
     "depcruise:baseline": "depcruise src --config .dependency-cruiser.cjs --baseline --baseline-mode shrink-only",
@@ -15,14 +15,15 @@
     "db:status": "prisma migrate status",
     "db:seed": "prisma db seed",
     "db:baseline": "prisma migrate resolve --applied 20261026011646_init",
-    "test:db": "vitest run --config vitest.db.config.mts",
-    "test:mutation": "stryker run"
+    "test:mutation": "stryker run",
+    "test:scenarios": "vitest run --config vitest.scenarios.config.mts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
+    "@ve-con/domain": "*",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^18.0.0",
@@ -35,12 +36,15 @@
   "devDependencies": {
     "@stryker-mutator/core": "10.1.1",
     "@stryker-mutator/vitest-runner": "10.1.1",
+    "@testcontainers/postgresql": "12.2.2",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^26.6.4",
     "jiti": "^2.7.0",
     "prisma": "^6.19.3",
+    "socket.io-client": "^4.8.4",
+    "testcontainers": "12.2.2",
     "tsx": "^4.23.15",
     "typescript": "^5.7.0"
   }

@@ -1,0 +1,64 @@
+// 画面の代わりに、backend の Socket.IO につなぐ（frontend と同じく、ログインのトークンを auth に入れる）。
+//   - 画面からの命令（manual_emergency_stop・manual_drive_start など）を送り、返事（ack）を受け取る
+//   - backend が画面へ送る知らせ（task:progress・tasks:changed など）を、届いた順に捕まえる
+// 命令と知らせの名前と形は backend/src/shared/socketService.ts に合わせる
+import { io, type Socket } from 'socket.io-client';
+import { vi } from 'vitest';
+
+export interface ScreenEvent {
+  name: string;
+  payload: unknown;
+}
+
+/** 画面からの命令への返事（socketService.ts の Ack） */
+export interface ScreenAck {
+  ok: boolean;
+  error?: string;
+  note?: string;
+}
+
+export class Screen {
+  /** backend から届いた知らせ（届いた順） */
+  readonly events: ScreenEvent[] = [];
+
+  private constructor(private readonly socket: Socket) {}
+
+  static async connect(baseUrl: string, token: string): Promise<Screen> {
+    const socket = io(baseUrl, { auth: { token }, transports: ['websocket'], reconnection: false, forceNew: true, autoConnect: false });
+    const screen = new Screen(socket);
+    // つないだ直後の知らせ（system:status）も取りこぼさないよう、つなぐ前に聞き始める
+    socket.onAny((name: string, payload: unknown) => void screen.events.push({ name, payload }));
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', () => resolve());
+      socket.once('connect_error', (e) => reject(new Error(`画面としてつなげませんでした: ${e.message}`)));
+      socket.connect();
+    });
+    return screen;
+  }
+
+  /** 画面からの命令を送り、返事を待つ。例：emit('manual_emergency_stop', { vehicleId: 'A' }) */
+  emit(event: string, data: unknown): Promise<ScreenAck> {
+    return this.socket.timeout(5000).emitWithAck(event, data);
+  }
+
+  /** その名前の知らせの中身（届いた順） */
+  eventsNamed<T = unknown>(name: string): T[] {
+    return this.events.filter((e) => e.name === name).map((e) => e.payload as T);
+  }
+
+  /** 条件に合う知らせが届くまで待って、それを返す */
+  async waitForEvent<T = unknown>(name: string, match: (payload: T) => boolean = () => true, timeout = 5000): Promise<T> {
+    return vi.waitFor(
+      () => {
+        const found = this.eventsNamed<T>(name).find(match);
+        if (found === undefined) throw new Error(`画面に知らせ ${name} が届いていません`);
+        return found;
+      },
+      { timeout, interval: 20 },
+    );
+  }
+
+  close() {
+    this.socket.disconnect();
+  }
+}

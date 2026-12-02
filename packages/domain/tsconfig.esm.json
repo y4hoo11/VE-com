@@ -1,0 +1,6 @@
+// frontend（Vite）が読む ESM の出力
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "outDir": "./dist/esm", "rootDir": "./src", "declaration": false },
+  "exclude": ["src/**/*.test.ts"]
+}

@@ -1,0 +1,100 @@
+// 車両の代わりに、本物のブローカー（globalSetup.ts が立てた Mosquitto）につなぐ。
+//   - 車両からのメッセージ（agv/{id}/telemetry・task・emergency・online・path・clearance・map）を publish する
+//   - backend が車両へ送った命令（agv/{id}/command）と、使う地図（agv/config/map）を subscribe して捕まえる
+// トピックとメッセージの形は docs/agv_protocol.md と backend/src/shared/mqttService.ts に合わせる
+import mqtt, { type MqttClient } from 'mqtt';
+import { inject, vi } from 'vitest';
+
+/** 車両から backend へのトピック（mqttService.ts の TOPICS） */
+export type VehicleTopic = 'telemetry' | 'emergency' | 'task' | 'path' | 'online' | 'clearance' | 'map';
+
+export interface CapturedCommand {
+  vehicleId: string;
+  /** 例：{ action: 'CANCEL_TASK', taskId: 'X' } */
+  payload: Record<string, unknown>;
+}
+
+export interface CapturedMap {
+  mapId: string;
+  /** ブローカーが覚えていた分（つないだときに届く）なら true。backend が今送った分なら false */
+  retained: boolean;
+}
+
+export class FakeVehicles {
+  /** backend が車両へ送った命令（届いた順） */
+  readonly commands: CapturedCommand[] = [];
+  /** backend が送った使う地図（届いた順） */
+  readonly maps: CapturedMap[] = [];
+
+  private constructor(private readonly client: MqttClient) {
+    client.on('message', (topic, payload, packet) => {
+      const parts = topic.split('/');
+      let body: Record<string, unknown>;
+      try {
+        body = JSON.parse(payload.toString());
+      } catch {
+        return;
+      }
+      if (topic === 'agv/config/map') this.maps.push({ mapId: String(body.mapId), retained: packet.retain });
+      else if (parts.length === 3 && parts[2] === 'command') this.commands.push({ vehicleId: parts[1], payload: body });
+    });
+  }
+
+  static async connect(): Promise<FakeVehicles> {
+    const client = await mqtt.connectAsync(inject('testMqttUrl'), {
+      clientId: `scenario_vehicles_${Math.random().toString(16).slice(2, 8)}`,
+      clean: true,
+      reconnectPeriod: 0,
+    });
+    const vehicles = new FakeVehicles(client);
+    await client.subscribeAsync(['agv/+/command', 'agv/config/map'], { qos: 1 });
+    return vehicles;
+  }
+
+  /** 車両 {id} から、トピック agv/{id}/{topic} にメッセージを送る（届いたかは待たない。待つのは eventually で） */
+  async publish(vehicleId: string, topic: VehicleTopic, message: Record<string, unknown>) {
+    await this.client.publishAsync(`agv/${vehicleId}/${topic}`, JSON.stringify(message), { qos: 1 });
+  }
+
+  /** telemetry（docs/agv_protocol.md 2-2）。例：{ status: 'IDLE', battery: 80, x: 0, y: 0 } */
+  telemetry(vehicleId: string, message: Record<string, unknown>) {
+    return this.publish(vehicleId, 'telemetry', message);
+  }
+
+  /** タスクの進捗（2-4）。例：{ taskId: 'X', status: 'COMPLETED' } */
+  taskProgress(vehicleId: string, message: { taskId: string; status: string } & Record<string, unknown>) {
+    return this.publish(vehicleId, 'task', message);
+  }
+
+  /** 緊急停止の知らせ（2-3）。例：{ code: 'OBSTACLE', reason: '障害物' } */
+  emergency(vehicleId: string, message: Record<string, unknown>) {
+    return this.publish(vehicleId, 'emergency', message);
+  }
+
+  /** その車両に届いた命令 */
+  commandsFor(vehicleId: string) {
+    return this.commands.filter((c) => c.vehicleId === vehicleId).map((c) => c.payload);
+  }
+
+  /** 条件に合う命令が届くまで待って、それを返す */
+  async waitForCommand(vehicleId: string, match: (payload: Record<string, unknown>) => boolean = () => true, timeout = 5000) {
+    return vi.waitFor(
+      () => {
+        const found = this.commandsFor(vehicleId).find(match);
+        if (!found) throw new Error(`車両 ${vehicleId} に条件に合う命令が届いていません。届いた命令: ${JSON.stringify(this.commandsFor(vehicleId))}`);
+        return found;
+      },
+      { timeout, interval: 20 },
+    );
+  }
+
+  /** 捕まえた命令と地図を忘れる（テストごと） */
+  clear() {
+    this.commands.length = 0;
+    this.maps.length = 0;
+  }
+
+  async close() {
+    await this.client.endAsync();
+  }
+}

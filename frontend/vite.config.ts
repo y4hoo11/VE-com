@@ -23,7 +23,7 @@ export default defineConfig({
     __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
     __GIT_COMMIT__: JSON.stringify(gitCommit),
   },
-  // ROS の地図画像（edge_ai/.../maps/*.pgm）を、画面に埋め込んで読み込めるようにする（src/store/map.ts）
+  // ROS の地図画像（edge_ai/.../maps/*.pgm）を、画面に埋め込んで読み込めるようにする（src/shared/store/map.ts）
   assetsInclude: ['**/*.pgm'],
   // 同じネットワークのほかの端末からも http://<PC2のIP>:5173 で開けるようにする（標準ではこの PC からだけ）
   server: { host: true },
