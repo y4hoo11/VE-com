@@ -4,7 +4,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { Role } from '@prisma/client';
 import { getVehicles, getVehicleById, createVehicle, updateVehicle, deleteVehicle, setVehicleTestOnline } from '../controllers/agvController';
-import { getTasks, getTaskById, createTask, assignTask, deleteTask, updateTask } from '../controllers/taskController';
+import { getTasks, getTaskById, createTask, assignTask, deleteTask, updateTask, reissueTask } from '../controllers/taskController';
 import { getLogs } from '../controllers/logController';
 import { login } from '../controllers/authController';
 import { getSettings, getChangeRequests, createChangeRequest, reviewChangeRequest, withdrawChangeRequest, applyChangeRequest, directChange } from '../controllers/changeRequestController';
@@ -57,6 +57,7 @@ router.post('/tasks/assign', canOperate, assignTask);
 router.get('/tasks/:id', getTaskById);
 router.delete('/tasks/:id', canOperate, deleteTask); // 未割当・割当済は取り消し、実行中は中止（CANCEL_TASK）
 router.patch('/tasks/:id', canOperate, updateTask);
+router.post('/tasks/:id/reissue', canOperate, reissueTask); // 失敗・取り消し済みと同じ中身の新しいタスクを作る
 
 // 自動割り当て（ON/OFF は設定「自動割り当て」）。状態を見る・いますぐ1回走らせる
 router.get('/dispatch/auto', (_req, res) => res.json(autoDispatchService.status()));

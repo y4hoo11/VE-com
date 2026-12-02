@@ -62,12 +62,12 @@ export interface PlanResult {
  * 走行中・移動中・充電がたまっていない・別の地図にいる・telemetry が途切れている
  */
 export function vehicleBlocker(v: PlanVehicle, ctx: BlockerContext, auto?: PlanContext): string | null {
-  if (v.status === VehicleStatus.OFFLINE) return 'オフライン';
-  if (v.status === VehicleStatus.ERROR) return '異常中';
-  if (ctx.emergencyVehicleIds.has(v.id)) return '緊急停止中';
-  if (ctx.busyVehicleIds.has(v.id)) return '別のタスクを実行中';
+  if (v.status === VehicleStatus.OFFLINE) return '通信断';
+  if (v.status === VehicleStatus.ERROR) return '異常停止中';
+  if (ctx.emergencyVehicleIds.has(v.id)) return '緊急停止が解除されていない';
+  if (ctx.busyVehicleIds.has(v.id)) return 'ほかのタスクを持っている';
   if (ctx.manualVehicleIds.has(v.id)) return '手動操縦中';
-  if (v.batteryLevel < ctx.battMin) return `電池残量が ${ctx.battMin}% 未満`;
+  if (v.batteryLevel < ctx.battMin) return `電池残量が「割り当てない電池残量」（${ctx.battMin}%）未満`;
   if (!auto) return null;
 
   const age = v.lastHeartbeat ? auto.now.getTime() - v.lastHeartbeat.getTime() : Infinity;
