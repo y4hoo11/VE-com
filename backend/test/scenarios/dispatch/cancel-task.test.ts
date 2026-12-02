@@ -4,8 +4,8 @@
 //   - DISPATCH-034（@未確認。車両との通信網につながっていないときの警告）… テストの中でブローカーとの接続だけを切る手段がまだ無い
 import { expect, test } from 'vitest';
 import { LogLevel, TaskStatus, VehicleStatus } from '@prisma/client';
-import { eventually, givenSetting, givenTask, givenVehicle, setupScenario, testDb } from '../../support';
-import { offsets, raceAutoDispatchAndCancel, startAfter, type CancelRaceOrder } from './races';
+import { eventually, givenSetting, givenTask, givenVehicle, lockRow, setupScenario, testDb, waitForLockWaiters, waitForStatementsDone } from '../../support';
+import { SQL, startAutoRunHeldAtVehicle, type AutoRunBody } from './races';
 
 const world = setupScenario();
 
@@ -188,116 +188,104 @@ test.each(
   // タスクXは <状態> のままで、タスクの履歴も車両の記録も増えない
   expect(await testDb().task.findUniqueOrThrow({ where: { id: taskX } })).toEqual(before);
   expect(await testDb().taskHistory.count({ where: { taskId: taskX } })).toBe(0);
-  const logs = await testDb().vehicleLog.findMany({ where: { vehicleId } });
-  expect(logs.map((l) => l.message)).toEqual(['タスク「タスクZ」: 出発地へ移動中']);
+  // Z の記録は、Z を書き込んだあとに残るので、残るまで待つ
+  await eventually(async () => {
+    const logs = await testDb().vehicleLog.findMany({ where: { vehicleId } });
+    expect(logs.map((l) => l.message)).toEqual(['タスク「タスクZ」: 出発地へ移動中']);
+  });
 });
 
-// 車両からの失敗の知らせと、オペレーターの取り消しを同時に起こす。始めるずれを変えながらくり返す。
-// どの順番になったかは、画面への進捗の知らせ（task:progress）で見分ける：backend は、タスクを読んで終わっていなかったときだけ、
-// 書き込む前に画面へ進捗を知らせる。取り消しが通ったのに進捗の知らせが届いていれば、「知らせを読み込んだあと、書き込む前に取り消した」順番
+// 車両からの失敗の知らせを「読み込んだあと・書き込む前」で止めて、その間に取り消しを通す。
+// テストがタスクXの行をロックし、先に取り消し（タスクの行の SELECT … FOR UPDATE で待つ）、次に失敗の知らせを送る。
+// 知らせの処理は、タスクを読む所はロックしないので通り（読んで終わっていなかったので画面へ進捗を知らせる）、書き込み（UPDATE）で待つ。
+// PostgreSQL は同じ行を待つものを待ち始めた順に通すので、ロックを放すと取り消しが先に書き込み、
+// 知らせの書き込みは「終わっていないときだけ」の条件に合わなくなって何も書かない
 test('DISPATCH-045 取り消しとほぼ同時に車両から失敗の知らせが届いても、取り消しを上書きしない', async () => {
   const operator = await world.api.loginAs('OPERATOR');
   const screen = await world.openScreen(operator);
-  const MAX_TRIES = 80;
-  const rounds: { taskId: string; vehicleId: string; cancelStatus: number }[] = [];
-  const orders = new Set<string>();
-  const progressSeen = (taskId: string) => screen.eventsNamed<{ taskId: string }>('task:progress').some((p) => p.taskId === taskId);
+  const vehicleId = 'A045';
+  const taskId = 'X045';
+  // Given タスクXが実行中で、車両Aに割り当てられている
+  await givenVehicle({ id: vehicleId, status: VehicleStatus.RUNNING });
+  await givenTask({ id: taskId, title: 'タスクX', status: TaskStatus.IN_PROGRESS, assignedVehicleId: vehicleId, startedAt: new Date() });
 
-  for (let i = 0; i < MAX_TRIES && !(orders.has('read-then-cancel') && orders.has('failure-first')); i++) {
-    const vehicleId = `A045-${i}`;
-    const taskId = `X045-${i}`;
-    // Given タスクXが実行中で、車両Aに割り当てられている
-    await givenVehicle({ id: vehicleId, status: VehicleStatus.RUNNING });
-    await givenTask({ id: taskId, title: `タスク${taskId}`, status: TaskStatus.IN_PROGRESS, assignedVehicleId: vehicleId, startedAt: new Date() });
+  const lock = await lockRow('tasks', taskId);
+  const cancelling = operator.delete(`/tasks/${taskId}`);
+  await waitForLockWaiters(SQL.lockTask);
+  // And 車両Aから、タスクXに失敗したという知らせが届き、運行管理システムがタスクXを読み込んだ
+  await world.vehicles.taskProgress(vehicleId, { taskId, status: TaskStatus.FAILED, message: '経路が見つかりません' });
+  await screen.waitForEvent<{ taskId: string; status: string }>('task:progress', (p) => p.taskId === taskId && p.status === TaskStatus.FAILED);
+  await waitForLockWaiters(SQL.updateTask);
+  // When その知らせを書き込む前に、オペレーターがタスクXを取り消す（先に待っていた取り消しが先に書き込む）
+  await lock.commit();
+  const cancel = await cancelling;
+  expect(cancel.status).toBe(200);
+  expect(cancel.body).toEqual({ message: MESSAGE_ABORTED });
+  // 知らせの書き込み（UPDATE）が終わるまで待つ（何も書かずに終わる）
+  await waitForStatementsDone(SQL.updateTask);
 
-    const [failAfter, cancelAfter] = offsets(i);
-    const [, cancel] = await Promise.all([
-      startAfter(failAfter, () => world.vehicles.taskProgress(vehicleId, { taskId, status: TaskStatus.FAILED, message: '経路が見つかりません' })),
-      startAfter(cancelAfter, () => operator.delete(`/tasks/${taskId}`)),
-    ]);
-    rounds.push({ taskId, vehicleId, cancelStatus: cancel.status });
-    if (cancel.status === 409) {
-      // 失敗の知らせが先に書き込まれたら、取り消しは断られる（DISPATCH-032）
-      await eventually(async () => expect((await testDb().task.findUniqueOrThrow({ where: { id: taskId } })).status).toBe(TaskStatus.FAILED));
-      orders.add('failure-first');
-    } else {
-      expect(cancel.status).toBe(200);
-      // 取り消しが通ったときの読み込みの順番は、知らせの処理が全部終わってから見分け直す（下）。ここではくり返しを早めに終えるためだけに見る
-      if (progressSeen(taskId)) orders.add('read-then-cancel');
-    }
-  }
+  // Then タスクXは取り消し済みのままで、失敗にはならない。タスクの履歴に失敗は残らない
+  const task = await testDb().task.findUniqueOrThrow({ where: { id: taskId }, include: { histories: true } });
+  expect(task.status).toBe(TaskStatus.CANCELLED);
+  expect(task.histories.map((h) => h.status)).toEqual([TaskStatus.CANCELLED]);
+  const logs = await testDb().vehicleLog.findMany({ where: { vehicleId } });
+  expect(logs.map((l) => l.message)).not.toContainEqual(expect.stringContaining('失敗しました'));
+});
 
-  // 知らせの処理が全部終わったことを確かめる印：最後に、別の車両から別のタスクの進捗を送り、書き込まれるまで待つ
-  await givenVehicle({ id: 'S045', status: VehicleStatus.RUNNING });
-  await givenTask({ id: 'S045', title: '印', status: TaskStatus.ASSIGNED, assignedVehicleId: 'S045' });
-  await world.vehicles.taskProgress('S045', { taskId: 'S045', status: TaskStatus.IN_PROGRESS, phase: 'TO_START' });
-  await eventually(async () => expect(await testDb().taskHistory.count({ where: { taskId: 'S045' } })).toBe(1));
-
-  // どの回も、どちらか片方の結果だけを持つ
-  for (const { taskId, vehicleId, cancelStatus } of rounds) {
-    const task = await testDb().task.findUniqueOrThrow({ where: { id: taskId }, include: { histories: true } });
-    const statuses = task.histories.map((h) => h.status);
-    const failureLogs = (await testDb().vehicleLog.findMany({ where: { vehicleId } })).filter((l) => l.message.includes('失敗しました'));
-    if (cancelStatus === 200) {
-      // タスクXは取り消し済みのままで、失敗にはならない。タスクの履歴に失敗は残らない
-      expect(task.status).toBe(TaskStatus.CANCELLED);
-      expect(statuses).toEqual([TaskStatus.CANCELLED]);
-      expect(failureLogs).toEqual([]);
-      if (progressSeen(taskId)) orders.add('read-then-cancel');
-      else orders.add('cancel-first');
-    } else {
-      expect(task.status).toBe(TaskStatus.FAILED);
-      expect(statuses).toEqual([TaskStatus.FAILED]);
-    }
-  }
-  console.info(`[DISPATCH-045] 起きた順番: ${[...orders].join('・')}（${rounds.length} 回）`);
-  // このシナリオの順番（知らせを読み込んだあと、書き込む前に取り消した）と、逆の順番（失敗が先）の両方が起きた
-  expect(orders).toContain('read-then-cancel');
-  expect(orders).toContain('failure-first');
-}, 60000);
-
-// 自動割り当て（「今すぐ割り当て」）と取り消しを同時に起こす。始めるずれを変えながら、両方の順番が起きるまでくり返す
-test('DISPATCH-037・DISPATCH-038 自動割り当てと取り消しがほぼ同時に起きても、どちらかの順番の結果になる', async () => {
+// 自動割り当てを「車両を選んだあと・書き込む前」で止めて、その間に取り消す。
+// テストが車両の行をロックして backend を止め（割り当ては車両のロックで待つ）、取り消し（タスクの行をロックする。車両の行には触れない）を通してから放す
+test('DISPATCH-037 自動割り当てが書き込む前に取り消したら、車両には何も送らない', async () => {
   await givenSetting('dispatch.auto_enabled', 'ON');
   const operator = await world.api.loginAs('OPERATOR');
   const vehicleId = 'A037';
+  const taskId = 'X037';
   await givenVehicle({ id: vehicleId });
-  const MAX_TRIES = 80;
-  const rounds: { taskId: string; order: CancelRaceOrder }[] = [];
-  const seen = new Set<CancelRaceOrder>();
+  // Given タスクXが割り当て待ちである
+  await givenTask({ id: taskId, title: 'タスクX', startLocation: 'Dock-A', targetLocation: 'Dock-B' });
+  // And 自動割り当ての見回りで、タスクXの割り当て先に車両Aが選ばれている
+  const { lock, pending } = await startAutoRunHeldAtVehicle(operator, vehicleId);
 
-  for (let i = 0; i < MAX_TRIES && !(seen.has('after-plan') && seen.has('assign-first')); i++) {
-    const taskId = `X037-${i}`;
-    const { order, cancel, histories } = await raceAutoDispatchAndCancel(operator, { vehicleId, taskId, i });
-    rounds.push({ taskId, order });
-    seen.add(order);
-    // どちらの順番でも、取り消しは通り、タスクは取り消し済み・車両は待機中になる
-    expect(cancel.status).toBe(200);
-    const task = await testDb().task.findUniqueOrThrow({ where: { id: taskId } });
-    expect(task.status).toBe(TaskStatus.CANCELLED);
-    expect((await testDb().vehicle.findUniqueOrThrow({ where: { id: vehicleId } })).status).toBe(VehicleStatus.IDLE);
-    if (order === 'assign-first') {
-      // DISPATCH-038 タスクXは割り当て済みを経て取り消し済みになる
-      expect(histories.map((h) => h.status)).toEqual([TaskStatus.ASSIGNED, TaskStatus.CANCELLED]);
-      expect(cancel.body).toEqual({ message: MESSAGE_ABORTED });
-    } else {
-      // DISPATCH-037 自動割り当ての書き込みは通らない
-      expect(histories.map((h) => h.status)).toEqual([TaskStatus.CANCELLED]);
-      expect(task.assignedVehicleId).toBeNull();
-      expect(cancel.body).toEqual({ message: MESSAGE_CANCELLED });
-    }
-  }
+  // When 自動割り当てが書き込む前に、オペレーターがタスクXを取り消す
+  const cancel = await operator.delete(`/tasks/${taskId}`);
+  await lock.commit();
+  const run = await pending;
 
-  // 車両に届いた命令を、回ごとに確かめる（backend が送った命令が全部届いてから）
+  // Then タスクXは取り消し済みになり、自動割り当ての書き込みは通らない
+  expect(cancel.status).toBe(200);
+  expect(cancel.body).toEqual({ message: MESSAGE_CANCELLED });
+  expect(run.body.assigned).toBe(0);
+  const task = await testDb().task.findUniqueOrThrow({ where: { id: taskId }, include: { histories: true } });
+  expect(task).toMatchObject({ status: TaskStatus.CANCELLED, assignedVehicleId: null });
+  expect(task.histories.map((h) => h.status)).toEqual([TaskStatus.CANCELLED]);
+  expect((await testDb().vehicle.findUniqueOrThrow({ where: { id: vehicleId } })).status).toBe(VehicleStatus.IDLE);
+  // And 車両Aには何も送られない
   await world.flushCommands(operator);
-  const sent = world.vehicles.commandsFor(vehicleId);
-  for (const { taskId, order } of rounds) {
-    const actions = sent.filter((c) => c.taskId === taskId).map((c) => c.type ?? c.action);
-    if (order === 'assign-first') expect(actions).toEqual(['TASK_ASSIGN', 'CANCEL_TASK']); // DISPATCH-038 割り当ての命令と中止の命令が順に送られる
-    else expect(actions).toEqual([]); // DISPATCH-037 車両Aには何も送られない
-  }
-  console.info(`[DISPATCH-037・038] 起きた順番: ${[...seen].join('・')}（${rounds.length} 回）`);
-  // DISPATCH-037 の順番（車両を選んだあと、書き込む前に取り消した）と、DISPATCH-038 の順番（書き込んだ直後に取り消した）の両方が起きた
-  expect(seen).toContain('after-plan');
-  expect(seen).toContain('assign-first');
-}, 60000);
+  expect(world.vehicles.commandsFor(vehicleId)).toEqual([]);
+});
+
+// 自動割り当ての書き込みが終わった（「今すぐ割り当て」の応答が返った）直後に取り消す。順番は応答を待つことで決まるので、ロックは要らない
+test('DISPATCH-038 自動割り当てが書き込んだ直後に取り消したら、割り当ての命令のあとに中止の命令を送る', async () => {
+  await givenSetting('dispatch.auto_enabled', 'ON');
+  const operator = await world.api.loginAs('OPERATOR');
+  const vehicleId = 'A038';
+  const taskId = 'X038';
+  await givenVehicle({ id: vehicleId });
+  // Given タスクXが割り当て待ちである。自動割り当ての見回りで、タスクXの割り当て先に車両Aが選ばれ、書き込んだ
+  await givenTask({ id: taskId, title: 'タスクX', startLocation: 'Dock-A', targetLocation: 'Dock-B' });
+  const run = await operator.post<AutoRunBody>('/dispatch/auto/run');
+  expect(run.body.assigned).toBe(1);
+
+  // When 自動割り当てが書き込んだ直後に、オペレーターがタスクXを取り消す
+  const cancel = await operator.delete(`/tasks/${taskId}`);
+
+  // Then タスクXは割り当て済みを経て取り消し済みになる
+  expect(cancel.status).toBe(200);
+  expect(cancel.body).toEqual({ message: MESSAGE_ABORTED });
+  const task = await testDb().task.findUniqueOrThrow({ where: { id: taskId }, include: { histories: { orderBy: { id: 'asc' } } } });
+  expect(task.status).toBe(TaskStatus.CANCELLED);
+  expect(task.histories.map((h) => h.status)).toEqual([TaskStatus.ASSIGNED, TaskStatus.CANCELLED]);
+  expect((await testDb().vehicle.findUniqueOrThrow({ where: { id: vehicleId } })).status).toBe(VehicleStatus.IDLE);
+  // And 車両Aに割り当ての命令と中止の命令が順に送られる
+  await world.flushCommands(operator);
+  expect(world.vehicles.commandsFor(vehicleId).map((c) => c.type ?? c.action)).toEqual(['TASK_ASSIGN', 'CANCEL_TASK']);
+});

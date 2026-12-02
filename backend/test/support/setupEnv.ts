@@ -13,7 +13,7 @@ process.env.PORT = '0';
 // 自動割り当ての定期の見回りは、テストの中では走らせない（1時間）。
 // シナリオの「見回りを待たずに自動割り当てが走る」を、定期の見回りと見分けて確かめるため
 process.env.AUTO_DISPATCH_INTERVAL_MS = '3600000';
-// 地点はテスト用のもの（fixtures/waypoints/demo_map.yaml。座標をシナリオの Background に合わせてある）。
-// ほかの地図の地点は無い（共通の waypoints.yaml も置いていない）
-process.env.WAYPOINTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
+// 地点は本物のもの（edge_ai/ros2_ws/src/agv_navigation/config）。demo_map には地図ごとのファイルが無いので、共通の waypoints.yaml を読む。
+// 手元の backend/.env の WAYPOINTS_DIR が混ざらないよう、ここで決める
+process.env.WAYPOINTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../edge_ai/ros2_ws/src/agv_navigation/config');
 process.env.SEED_ADMIN_PASSWORD = 'scenario-test-admin';

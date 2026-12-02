@@ -27,12 +27,12 @@ export async function resetDb() {
 }
 
 /**
- * 車両を作る。名前・電池・最後の telemetry（今）は省略できる。
+ * 車両を作る。名前・電池・最後の telemetry（今）・今いる地図（demo_map）は省略できる。
  * 最後の telemetry を今にしておかないと、backend のオフライン検知（5秒）がすぐ OFFLINE にする
  */
 export function givenVehicle(data: Partial<Prisma.VehicleUncheckedCreateInput> & { id: string }) {
   return testDb().vehicle.create({
-    data: { name: `車両${data.id}`, status: VehicleStatus.IDLE, batteryLevel: 80, lastHeartbeat: new Date(), ...data },
+    data: { name: `車両${data.id}`, status: VehicleStatus.IDLE, batteryLevel: 80, lastHeartbeat: new Date(), currentMapId: 'demo_map', ...data },
   });
 }
 

@@ -1,8 +1,8 @@
 // spec/dispatch/reissue-task.feature のシナリオのテスト。外の窓口（HTTP の API・MQTT・DB）だけを通す（docs/architecture.md の 16.1）
 import { expect, test } from 'vitest';
 import { TaskStatus } from '@prisma/client';
-import { givenSetting, givenTask, givenVehicle, setupScenario, testDb } from '../../support';
-import { offsets, startAfter } from './races';
+import { givenSetting, givenTask, givenVehicle, lockRow, setupScenario, testDb, waitForLockWaiters } from '../../support';
+import { SQL } from './races';
 
 const world = setupScenario();
 
@@ -131,33 +131,38 @@ test('DISPATCH-124 再発行したタスクが失敗したら、そのタスク�
   expect((await testDb().task.findUniqueOrThrow({ where: { id: res.body.id } })).reissuedFromTaskId).toBe('Y124-again');
 });
 
-// 2人のオペレーターが同時に再発行する。先に始めるほうとずれを変えながらくり返し、両方の人が先に通る順番が起きたことを確かめる。
-// 先に通った再発行のあと、もう一方が「再発行済みか」の確かめで断られたのか、DB の一意の制約で断られたのかは、応答が同じなので外からは見分けられない
-test('DISPATCH-125 2人がほぼ同時に同じタスクを再発行しても、新しいタスクは1つだけできる', async () => {
+// 2人の再発行を、どちらも「再発行済みか」の確かめを通り抜けたあとで止めて、一意の制約で後のほうが断られる順番を起こす。
+// テストがタスクXの行をロックする。再発行は新しいタスクを INSERT し、一意の索引（reissued_from_task_id）に入れたあと、
+// 外部キー（新しいタスク → タスクX）の確かめでタスクXの行を読もうとして、テストのロックで待つ。
+// 先の人が待っている間に後の人が再発行すると、先の人の行はまだコミットされていないので「再発行済みか」の確かめを通り抜け、
+// 一意の索引で先の人のコミットを待つ。ロックを放すと、先の人が通り、後の人は一意の制約の違反で断られる。先に始める人を入れ替えて2回起こす
+test.each([
+  { first: 'オペ太郎', second: 'オペ花子' },
+  { first: 'オペ花子', second: 'オペ太郎' },
+])('DISPATCH-125 2人がほぼ同時に同じタスクを再発行しても、新しいタスクは1つだけできる（先に $first）', async ({ first, second }) => {
   const taro = await world.api.loginAs('OPERATOR');
   const hanako = await world.api.loginAs('OPERATOR', 'オペ花子');
-  const MAX_TRIES = 40;
-  const winners = new Set<string>();
+  const who = { オペ太郎: taro, オペ花子: hanako } as Record<string, typeof taro>;
+  const taskX = 'X125';
+  // Given タスクXが失敗である
+  await givenTaskX(taskX, TaskStatus.FAILED);
 
-  for (let i = 0; i < MAX_TRIES && winners.size < 2; i++) {
-    const taskX = `X125-${i}`;
-    await givenTaskX(taskX, TaskStatus.FAILED);
-    const [taroAfter, hanakoAfter] = offsets(i);
-    const results = await Promise.all([
-      startAfter(taroAfter, () => taro.post<{ id?: string; error?: string }>(`/tasks/${taskX}/reissue`)),
-      startAfter(hanakoAfter, () => hanako.post<{ id?: string; error?: string }>(`/tasks/${taskX}/reissue`)),
-    ]);
+  // When 2人のオペレーターが、ほぼ同時にタスクXを再発行する
+  const lock = await lockRow('tasks', taskX);
+  const firstRes = who[first].post<{ id?: string; error?: string }>(`/tasks/${taskX}/reissue`);
+  await waitForLockWaiters(SQL.insertTask, 1);
+  const secondRes = who[second].post<{ id?: string; error?: string }>(`/tasks/${taskX}/reissue`);
+  await waitForLockWaiters(SQL.insertTask, 2);
+  await lock.commit();
+  const [a, b] = await Promise.all([firstRes, secondRes]);
 
-    // 新しいタスクは1つだけでき、もう一方は「このタスクはもう再発行しました」と断られる
-    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
-    expect(results.find((r) => r.status === 409)!.body).toEqual({ error: ERROR_ALREADY_REISSUED });
-    const created = await testDb().task.findMany({ where: { reissuedFromTaskId: taskX } });
-    expect(created).toHaveLength(1);
-    winners.add(created[0].createdByUserId === taro.user!.id ? 'オペ太郎' : 'オペ花子');
-  }
-  console.info(`[DISPATCH-125] 先に通った人: ${[...winners].join('・')}`);
-  expect(winners.size).toBe(2);
-}, 60000);
+  // Then 新しいタスクは1つだけでき（先の人のもの）、もう一方は「このタスクはもう再発行しました」と断られる
+  expect(a.status).toBe(201);
+  expect(b.status).toBe(409);
+  expect(b.body).toEqual({ error: ERROR_ALREADY_REISSUED });
+  const created = await testDb().task.findMany({ where: { reissuedFromTaskId: taskX } });
+  expect(created.map((t) => [t.id, t.createdByUserId])).toEqual([[a.body.id, who[first].user!.id]]);
+});
 
 test('DISPATCH-123 閲覧者は再発行できない', async () => {
   await givenTaskX('X123', TaskStatus.FAILED);

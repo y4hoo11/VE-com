@@ -4,3 +4,4 @@ export { Api, ApiClient, USER_NAMES, type RoleName, type ApiResponse } from './a
 export { Screen, type ScreenAck, type ScreenEvent } from './screen';
 export { FakeVehicles, type CapturedCommand, type VehicleTopic } from './vehicles';
 export { testDb, resetDb, givenVehicle, givenTask, givenSetting } from './db';
+export { holdLock, lockRow, waitForLockWaiters, waitForStatementsDone, type HeldLock } from './locks';

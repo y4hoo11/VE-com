@@ -8,7 +8,7 @@
 import { expect, test } from 'vitest';
 import { LogLevel, TaskStatus, VehicleStatus } from '@prisma/client';
 import { eventually, givenSetting, givenTask, givenVehicle, setupScenario, testDb, type ApiClient } from '../../support';
-import { NOTE_REDECIDING, raceAutoDispatchAndCancel, startAfter, sweep, type AutoRunBody, type CancelRaceOrder } from './races';
+import { NOTE_REDECIDING, startAssignHeldAtVehicle, startAutoRunHeldAtVehicle, type AutoRunBody } from './races';
 
 const world = setupScenario();
 
@@ -16,15 +16,18 @@ const world = setupScenario();
 const BATT_MIN_PCT = 20; // 割り当てない電池残量
 const BATT_WARN_PCT = 30; // バッテリー警告
 const MAP_ID = 'demo_map';
-const DOCK_A = 'Dock-A'; // (0, 0)
-const DOCK_B = 'Dock-B'; // (10, 0)
+// 地点は本物の demo_map のもの（edge_ai/ros2_ws/src/agv_navigation/config/waypoints.yaml）
+const DOCK_A = 'Dock-A'; // (-3, -0.8)
+const DOCK_B = 'Dock-B'; // (0, -4)
+const DOCK_A_XY = { x: -3, y: -0.8 };
+const STATION_1_XY = { x: 2.25, y: 1 };
 
 const NOTE_NO_VEHICLE = '空いている車両がありません';
 const NOTE_SCHEDULED = '予定日時になったら割り当てます';
 const NOTE_FAILED = '割り当てに失敗しました（サーバーのログを確認してください）';
 const ONE_HOUR_MS = 60 * 60 * 1000;
 
-/** Background：自動割り当て ON、割り当てない電池残量 20%・バッテリー警告 30%、地図 demo_map（地点は test/support/fixtures）。ブローカーには setupScenario がつないでいる */
+/** Background：自動割り当て ON、割り当てない電池残量 20%・バッテリー警告 30%、地図 demo_map（地点は本物の demo_map のもの）。ブローカーには setupScenario がつないでいる */
 async function background() {
   await givenSetting('dispatch.auto_enabled', 'ON');
   await givenSetting('ops.batt_min', String(BATT_MIN_PCT));
@@ -65,8 +68,8 @@ test('DISPATCH-001 一番近い車両を選ぶ', async () => {
   const batteryPct = 80;
   const distanceAM = 10;
   const distanceBM = 5;
-  await givenVehicle({ id: 'A001', currentX: distanceAM, currentY: 0, batteryLevel: batteryPct, currentMapId: MAP_ID });
-  await givenVehicle({ id: 'B001', currentX: distanceBM, currentY: 0, batteryLevel: batteryPct, currentMapId: MAP_ID });
+  await givenVehicle({ id: 'A001', currentX: DOCK_A_XY.x + distanceAM, currentY: DOCK_A_XY.y, batteryLevel: batteryPct, currentMapId: MAP_ID });
+  await givenVehicle({ id: 'B001', currentX: DOCK_A_XY.x + distanceBM, currentY: DOCK_A_XY.y, batteryLevel: batteryPct, currentMapId: MAP_ID });
 
   const taskId = await createTask(operator, { title: 'タスクX', startLocation: DOCK_A, targetLocation: DOCK_B, autoAssign: true });
 
@@ -84,17 +87,17 @@ test('DISPATCH-001 一番近い車両を選ぶ', async () => {
 
 test('DISPATCH-062 遠い車両は、電池が多くても選ばない', async () => {
   const operator = await background();
-  // Station-1 は (5, 5)。車両Aまで 3m、車両Bまで 6m
-  await givenVehicle({ id: 'A062', currentX: 5, currentY: 8, batteryLevel: 40 });
-  await givenVehicle({ id: 'B062', currentX: 5, currentY: -1, batteryLevel: 90 });
+  // Station-1 は (2.25, 1)。車両A (2.25, 4) まで 3m、車両B (2.25, -5) まで 6m
+  await givenVehicle({ id: 'A062', currentX: STATION_1_XY.x, currentY: STATION_1_XY.y + 3, batteryLevel: 40 });
+  await givenVehicle({ id: 'B062', currentX: STATION_1_XY.x, currentY: STATION_1_XY.y - 6, batteryLevel: 90 });
   const taskId = await createTask(operator, { startLocation: 'Station-1' });
   await expectAssigned(taskId, 'A062');
 });
 
 test('DISPATCH-002 距離が同じなら電池の多い車両を選ぶ', async () => {
   const operator = await background();
-  await givenVehicle({ id: 'A002', currentX: 0, currentY: 5, batteryLevel: 60 });
-  await givenVehicle({ id: 'B002', currentX: 0, currentY: -5, batteryLevel: 90 });
+  await givenVehicle({ id: 'A002', currentX: DOCK_A_XY.x, currentY: DOCK_A_XY.y + 5, batteryLevel: 60 });
+  await givenVehicle({ id: 'B002', currentX: DOCK_A_XY.x, currentY: DOCK_A_XY.y - 5, batteryLevel: 90 });
   const taskId = await createTask(operator, {});
   await expectAssigned(taskId, 'B002');
 });
@@ -102,8 +105,8 @@ test('DISPATCH-002 距離が同じなら電池の多い車両を選ぶ', async (
 test('DISPATCH-003 距離も電池も同じなら、車両の一覧で先に来た方に割り当てる', async () => {
   const operator = await background();
   // 車両の一覧（運行管理システムが DB から読み出した順）で、先に登録した車両Aが先に来る
-  await givenVehicle({ id: 'A003', currentX: 0, currentY: 5, batteryLevel: 80 });
-  await givenVehicle({ id: 'B003', currentX: 0, currentY: -5, batteryLevel: 80 });
+  await givenVehicle({ id: 'A003', currentX: DOCK_A_XY.x, currentY: DOCK_A_XY.y + 5, batteryLevel: 80 });
+  await givenVehicle({ id: 'B003', currentX: DOCK_A_XY.x, currentY: DOCK_A_XY.y - 5, batteryLevel: 80 });
   const taskId = await createTask(operator, {});
   await expectAssigned(taskId, 'A003');
 });
@@ -159,6 +162,8 @@ test('DISPATCH-008 1回の見回りでは、1台の車両にタスクを1つだ�
   expect(body.assigned).toBe(1);
   await expectAssigned('X008', 'A008');
   await expectWaiting(operator, 'Y008', NOTE_NO_VEHICLE);
+  // backend が送った命令が全部届いてから見る
+  await world.flushCommands(operator);
   expect(world.vehicles.commandsFor('A008').filter((c) => c.type === 'TASK_ASSIGN')).toHaveLength(1);
 });
 
@@ -201,6 +206,8 @@ test('DISPATCH-015 自動割り当ての対象から外したタスクは割り�
   // タスクは割り当て待ちのままで、待ちの理由は出ない
   expect((await testDb().task.findUniqueOrThrow({ where: { id: taskId } })).status).toBe(TaskStatus.PENDING);
   expect(await noteOf(operator, taskId)).toBeNull();
+  // backend が送った命令が全部届いてから見る
+  await world.flushCommands(operator);
   expect(world.vehicles.commandsFor('A015')).toEqual([]);
 });
 
@@ -272,80 +279,100 @@ test.each([
   expect(world.vehicles.commandsFor(vehicleId)).toEqual([]);
 });
 
-// 自動割り当てが車両を選んでから書き込むまでの間に、車両から緊急停止の知らせ（異常停止中になる）を届ける。
-// 外から「選んだあと・書き込む前」を狙うことはできないので、知らせを送るずれを変えながらくり返し、その順番が起きるまで回す
+// DISPATCH-022 の「書き込む直前の確かめ直し」：割り当てる前の確かめ（タスクを持っていない）を通ったあと、車両をロックして待っている間に、
+// その車両がタスクXを持つ。テストが車両の行をロックして backend を止め、ロックの中で車両AにタスクXを持たせてから放す
+// （dispatchService.ts の、車両をロックしたあとの「ほかのタスクの担当中」の確かめ）
+test.each([
+  { how: '自動割り当て' },
+  { how: '手動の割り当て' },
+] as const)('DISPATCH-022 書き込む直前に車両がタスクを持ったら、$howでも割り当てない', async ({ how }) => {
+  const operator = await background();
+  const suffix = how === '自動割り当て' ? 'auto' : 'manual';
+  const vehicleId = `A022-late-${suffix}`;
+  const taskX = `X022-late-${suffix}`;
+  const taskY = `Y022-late-${suffix}`;
+  await givenVehicle({ id: vehicleId });
+  await givenTask({ id: taskY, startLocation: DOCK_A, targetLocation: DOCK_B, autoAssign: how === '自動割り当て' });
+
+  // backend は割り当て先に車両Aを選び、車両の行のロックで待つ
+  const { lock, pending } = await startAssignHeldAtVehicle(vehicleId, () =>
+    how === '自動割り当て'
+      ? operator.post<AutoRunBody & { error?: string }>('/dispatch/auto/run')
+      : operator.post<AutoRunBody & { error?: string }>('/tasks/assign', { taskId: taskY, vehicleId }),
+  );
+  // その間に、車両AがタスクXを持つ（割り当て済み）
+  await lock.commit((tx) => tx.task.create({ data: { id: taskX, title: 'タスクX', status: TaskStatus.ASSIGNED, assignedVehicleId: vehicleId } }));
+  const res = await pending;
+
+  if (how === '自動割り当て') {
+    expect(res.body.assigned).toBe(0);
+    expect(res.body.waiting[taskY]).toBe(NOTE_REDECIDING);
+  } else {
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'この車両はほかのタスクの担当中のため割り当てられません' });
+  }
+  // タスクYは車両Aに割り当てられず、車両AはタスクXだけを持ったままである
+  expect((await testDb().task.findUniqueOrThrow({ where: { id: taskY } })).status).toBe(TaskStatus.PENDING);
+  const held = await testDb().task.findMany({ where: { assignedVehicleId: vehicleId } });
+  expect(held.map((t) => [t.id, t.status])).toEqual([[taskX, TaskStatus.ASSIGNED]]);
+  await world.flushCommands(operator);
+  expect(world.vehicles.commandsFor(vehicleId)).toEqual([]);
+});
+
+// 自動割り当てが車両を選んでから書き込むまでの間に、車両が異常停止中になる。
+// テストが車両の行をロックして、backend を「選んだあと・書き込む前」（車両のロック）で止め、ロックの中で車両を異常停止中にしてから放す
 test('DISPATCH-023 割り当てる直前に車両の状態が変わっていたら、割り当てない', async () => {
   const operator = await background();
-  const MAX_TRIES = 160;
-  const seen = new Set<string>();
-  for (let i = 0; i < MAX_TRIES && !seen.has('after-plan'); i++) {
-    const vehicleId = `A023-${i}`;
-    const taskId = `X023-${i}`;
-    await givenVehicle({ id: vehicleId });
-    await givenTask({ id: taskId, title: `タスク${taskId}`, startLocation: DOCK_A, targetLocation: DOCK_B });
+  const vehicleId = 'A023';
+  const taskId = 'X023';
+  await givenVehicle({ id: vehicleId });
+  await givenTask({ id: taskId, title: 'タスクX', startLocation: DOCK_A, targetLocation: DOCK_B });
 
-    // 知らせは「今すぐ割り当て」を押してから 10〜40 ミリ秒あとに送る（手元で測ると、選んだあと・書き込む前に届くのは 12〜36 ミリ秒のときだった）
-    const [run] = await Promise.all([
-      operator.post<AutoRunBody>('/dispatch/auto/run'),
-      startAfter(sweep(i, 10, 40), () => world.vehicles.emergency(vehicleId, { code: 'ESTOP_BUTTON', reason: '非常停止ボタン' })),
-    ]);
-    const task = await testDb().task.findUniqueOrThrow({ where: { id: taskId } });
+  // Given 自動割り当ての見回りで、タスクXの割り当て先に車両Aが選ばれている（backend は車両Aのロックで待っている）
+  const { lock, pending } = await startAutoRunHeldAtVehicle(operator, vehicleId);
+  // When 割り当てを書き込む前に、車両Aが異常停止中になる
+  await lock.commit((tx) => tx.vehicle.update({ where: { id: vehicleId }, data: { status: VehicleStatus.ERROR } }));
+  const run = await pending;
 
-    if (task.status === TaskStatus.ASSIGNED) {
-      // 書き込んだあとに異常停止中になった（このシナリオの順番ではない）
-      seen.add('assign-first');
-      continue;
-    }
-    expect(task.status).toBe(TaskStatus.PENDING);
-    if (run.body.waiting[taskId] === NOTE_REDECIDING) {
-      // 選んだあと・書き込む前に異常停止中になった：割り当てず「割り当てを決め直しています」で待たせる
-      seen.add('after-plan');
-      expect(run.body.assigned).toBe(0);
-      // 次の見回り（1時間後）を待たずに、すぐ決め直す（決め直すと、空いている車両がいないので理由が変わる）
-      await expectWaiting(operator, taskId, NOTE_NO_VEHICLE);
-      // 失敗としては記録しない
-      const logs = await testDb().vehicleLog.findMany({ where: { vehicleId, logLevel: LogLevel.ERROR } });
-      expect(logs.map((l) => l.message)).not.toContainEqual(expect.stringContaining('自動割り当てに失敗しました'));
-      await world.flushCommands(operator);
-      expect(world.vehicles.commandsFor(vehicleId).filter((c) => c.type === 'TASK_ASSIGN')).toEqual([]);
-    } else {
-      // 選ぶ前に異常停止中になった：空いている車両がない
-      seen.add('before-plan');
-      await expectWaiting(operator, taskId, NOTE_NO_VEHICLE);
-    }
-    // 次の回の邪魔にならないよう、このタスクを片付ける（次の回のタスクより先に作ったので、残すと先に割り当てられる）
-    expect((await operator.delete(`/tasks/${taskId}`)).status).toBe(200);
-  }
-  console.info(`[DISPATCH-023] 起きた順番: ${[...seen].join('・')}`);
-  expect(seen).toContain('after-plan');
-}, 60000);
+  // Then タスクXは割り当て待ちのままで、待ちの理由は「割り当てを決め直しています」になる
+  expect(run.body.assigned).toBe(0);
+  expect(run.body.waiting[taskId]).toBe(NOTE_REDECIDING);
+  // 次の見回り（1時間後）を待たずに、すぐ決め直す（決め直すと、空いている車両がいないので理由が変わる）
+  await expectWaiting(operator, taskId, NOTE_NO_VEHICLE);
+  // 失敗としては記録しない
+  const logs = await testDb().vehicleLog.findMany({ where: { vehicleId, logLevel: LogLevel.ERROR } });
+  expect(logs.map((l) => l.message)).not.toContainEqual(expect.stringContaining('自動割り当てに失敗しました'));
+  await world.flushCommands(operator);
+  expect(world.vehicles.commandsFor(vehicleId).filter((c) => c.type === 'TASK_ASSIGN')).toEqual([]);
+});
 
+// 自動割り当てが車両を選んでから書き込むまでの間に、タスクを取り消す。
+// テストが車両の行をロックして backend を「選んだあと・書き込む前」で止め、その間に取り消し（タスクの行をロックする。車両の行には触れない）を通してから放す
 test('DISPATCH-024 自動割り当てが書き込む前にタスクが取り消されたら、割り当てない', async () => {
   const operator = await background();
   const vehicleId = 'A024';
+  const taskId = 'X024';
   await givenVehicle({ id: vehicleId });
-  const MAX_TRIES = 80;
-  const seen = new Set<CancelRaceOrder>();
-  for (let i = 0; i < MAX_TRIES && !seen.has('after-plan'); i++) {
-    const taskId = `X024-${i}`;
-    const { order, run, cancel } = await raceAutoDispatchAndCancel(operator, { vehicleId, taskId, i });
-    seen.add(order);
-    expect(cancel.status).toBe(200);
-    expect((await testDb().task.findUniqueOrThrow({ where: { id: taskId } })).status).toBe(TaskStatus.CANCELLED);
-    if (order !== 'after-plan') continue;
-    // タスクXは取り消し済みのままで、割り当ては書き込まれない
-    expect(run.body.assigned).toBe(0);
-    const task = await testDb().task.findUniqueOrThrow({ where: { id: taskId } });
-    expect(task.assignedVehicleId).toBeNull();
-    // 自動割り当ては次の見回りを待たずに、すぐ決め直す（決め直すと、取り消したタスクは候補から消え、待ちの理由も消える）
-    await eventually(async () => expect((await operator.get<AutoRunBody>('/dispatch/auto')).body.waiting[taskId]).toBeUndefined());
-    // 失敗としては記録しない
-    const logs = await testDb().vehicleLog.findMany({ where: { vehicleId, logLevel: LogLevel.ERROR } });
-    expect(logs).toEqual([]);
-  }
-  console.info(`[DISPATCH-024] 起きた順番: ${[...seen].join('・')}`);
-  expect(seen).toContain('after-plan');
-}, 60000);
+  await givenTask({ id: taskId, title: 'タスクX', startLocation: DOCK_A, targetLocation: DOCK_B });
+
+  // Given 自動割り当ての見回りで、タスクXの割り当て先に車両Aが選ばれている
+  const { lock, pending } = await startAutoRunHeldAtVehicle(operator, vehicleId);
+  // When 自動割り当てが書き込む前に、オペレーターがタスクXを取り消す
+  const cancel = await operator.delete(`/tasks/${taskId}`);
+  expect(cancel.status).toBe(200);
+  await lock.commit();
+  const run = await pending;
+
+  // Then タスクXは取り消し済みのままで、割り当ては書き込まれない
+  expect(run.body.assigned).toBe(0);
+  expect(run.body.waiting[taskId]).toBe(NOTE_REDECIDING);
+  const task = await testDb().task.findUniqueOrThrow({ where: { id: taskId } });
+  expect(task).toMatchObject({ status: TaskStatus.CANCELLED, assignedVehicleId: null });
+  // 自動割り当ては次の見回りを待たずに、すぐ決め直す（決め直すと、取り消したタスクは候補から消え、待ちの理由も消える）
+  await eventually(async () => expect((await operator.get<AutoRunBody>('/dispatch/auto')).body.waiting[taskId]).toBeUndefined());
+  // 失敗としては記録しない
+  expect(await testDb().vehicleLog.findMany({ where: { vehicleId, logLevel: LogLevel.ERROR } })).toEqual([]);
+});
 
 // 書き込みを、同時の操作以外の理由で失敗させる：テスト用の DB に、そのタスクを割り当て済みにする書き込みだけを断るトリガーを置く
 // （運行管理システムの外で起きる DB の失敗の代わり。中の部品は差し替えない）

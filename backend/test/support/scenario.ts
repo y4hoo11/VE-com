@@ -15,6 +15,7 @@ import { startTestBackend, type TestBackend } from './backend';
 import { FakeVehicles } from './vehicles';
 import { Screen } from './screen';
 import { flushCommands } from './flush';
+import { releaseLocks } from './locks';
 
 export interface ScenarioWorld {
   /** HTTP の API を呼ぶ（loginAs で役割を選ぶ） */
@@ -49,8 +50,10 @@ export function setupScenario(): ScenarioWorld {
   });
 
   // 画面を切る（手動操縦などの、画面につながった状態を次のテストに残さない）
-  afterEach(() => {
+  afterEach(async () => {
     for (const s of screens.splice(0)) s.close();
+    // テストが途中で落ちても、ロックを持ったトランザクションを次のテストに残さない（locks.ts）
+    await releaseLocks();
   });
 
   afterAll(async () => {
