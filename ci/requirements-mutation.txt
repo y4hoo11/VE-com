@@ -1,0 +1,4 @@
+# 夜間の変異テスト（mutmut。.github/workflows/mutation.yml）で使う。pytest などは requirements-ros-test.txt と同じ版。
+# mutmut は版を固定する（docs/architecture.md の 14章。Linux の Python 3.10 のコンテナで回す）
+-r requirements-ros-test.txt
+mutmut==3.9.0
