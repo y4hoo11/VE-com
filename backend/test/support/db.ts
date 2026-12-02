@@ -23,7 +23,18 @@ export async function resetDb() {
     SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
   if (rows.length === 0) return;
   const tables = rows.map((r) => `"public"."${r.tablename}"`).join(', ');
-  await db.$executeRawUnsafe(`TRUNCATE TABLE ${tables} RESTART IDENTITY CASCADE`);
+  // 前のテストが起こした非同期の書き込み（画面を閉じたあとの手動操縦の終了の記録など）と重なると、
+  // TRUNCATE が全部のテーブルを順にロックする間に、PostgreSQL がデッドロックとして片方を止めることがある（40P01）。
+  // TRUNCATE の側が止められたときは、もう一度空にする（backend の側が止められたときは、その書き込みが取り消されるだけ）
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await db.$executeRawUnsafe(`TRUNCATE TABLE ${tables} RESTART IDENTITY CASCADE`);
+      return;
+    } catch (e) {
+      const deadlock = e instanceof Prisma.PrismaClientKnownRequestError && /40P01|deadlock detected/.test(e.message);
+      if (!deadlock || attempt >= 5) throw e;
+    }
+  }
 }
 
 /**
