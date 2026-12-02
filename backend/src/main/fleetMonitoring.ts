@@ -34,7 +34,7 @@ function createFleetMonitoring() {
   events.subscribe(notifyFleetEvent);
 
   // ---- ユースケース ----
-  const telemetry = makeReceiveTelemetry({ uow, pendingMoves, emergency: { forgetAll: (id) => safety.latch.forgetAll(id) }, vehicleLog, events, clock });
+  const telemetry = makeReceiveTelemetry({ vehicles, pendingMoves, emergency: { forgetAll: (id) => safety.latch.forgetAll(id) }, vehicleLog, events, clock });
   const disconnected = makeVehicleDisconnected({ vehicles, vehicleLog, events });
   const mapSwitch = makeReportMapSwitch({ vehicles, vehicleLog, events });
   const manage = makeManageVehicles({ uow, vehicles, testOnline, vehicleLog, events, clock });

@@ -117,12 +117,12 @@ MQTT と Socket.IO は、受信が入口、送信が出口と、両方に出て�
 
 | 問題 | 場所 | 起きうること | 状態 |
 |---|---|---|---|
-| ロックを取る順番が逆 | 前は 割り当て：車両 → タスク、取り消し・状態の手動の変更：タスク → 車両 | デッドロック（実行中のタスクの中止と、手で完了・失敗にするのが同時に起きたとき。シナリオのテストで起きることを確かめた） | **直した**：運行管理でロックを取るのは、割り当て（`dispatch/application/assignTask.ts`）・取り消し（`cancelTask.ts`）・状態の手動の変更（`updateTask.ts`）の3つで、どれも 車両 → タスク。取り消しと手動の変更は、担当の車両をロックせずに読み → 車両 → タスクの順にロック → 担当が変わっていたら何も書かずにやり直す（5回で諦めて 500）。車両からの進捗はロックせず、条件付きで書く。作成・再発行は新しい行を作るだけ（再発行は元のタスクをロックしない）。ほかのコンテキストにタスクと車両を両方書き換える所は無い。車両の状態監視は、定期報告で写しを書くときと車両を削除するときに車両の行をロックする（`fleet-monitoring/outbound/prismaFleet.ts`。削除は 車両のロック → 受け持ちのタスクを数える → 削除（外部キーで タスクの担当を外す）の順）。外から確かめるテストは `backend/test/scenarios/dispatch/lock-order.test.ts` |
+| ロックを取る順番が逆 | 前は 割り当て：車両 → タスク、取り消し・状態の手動の変更：タスク → 車両 | デッドロック（実行中のタスクの中止と、手で完了・失敗にするのが同時に起きたとき。シナリオのテストで起きることを確かめた） | **直した**：運行管理でロックを取るのは、割り当て（`dispatch/application/assignTask.ts`）・取り消し（`cancelTask.ts`）・状態の手動の変更（`updateTask.ts`）の3つで、どれも 車両 → タスク。取り消しと手動の変更は、担当の車両をロックせずに読み → 車両 → タスクの順にロック → 担当が変わっていたら何も書かずにやり直す（5回で諦めて 500）。車両からの進捗はロックせず、条件付きで書く。作成・再発行は新しい行を作るだけ（再発行は元のタスクをロックしない）。ほかのコンテキストにタスクと車両を両方書き換える所は無い。車両の状態監視は、車両を削除するときに車両の行をロックする（`fleet-monitoring/outbound/prismaFleet.ts`。車両のロック → 受け持ちのタスクを数える → 削除（外部キーで タスクの担当を外す）の順）。定期報告で写しを書くときは、前と同じくトランザクションにせず、ロックもしない（トランザクションにすると、Prisma の待ち時間の上限（maxWait 2秒・timeout 5秒）で定期報告が捨てられうるため）。外から確かめるテストは `backend/test/scenarios/dispatch/lock-order.test.ts` |
 | 命令が「届かなくても気にしない」送り方（QoS 0） | 命令の送信（`*/outbound/mqtt*Commands.ts`。地図だけ QoS 1） | TASK_ASSIGN や EMERGENCY_STOP が届かなくても分からない | **一部直した**：中止（CANCEL_TASK）は QoS 1（`dispatch/outbound/mqttVehicleCommands.ts`。二重に届いても害が無い）。割り当て（TASK_ASSIGN）は QoS 0 のまま：QoS 1 は「最低1回」なので同じ命令が二重に届きうるが、車両の `mission.py` は、終えた（取り消した）あとに遅れて届いた同じ taskId の TASK_ASSIGN を捨てずに、同じ運搬をもう一度走り出すため。**車両の側で同じ命令の2回目を捨てられるようになったら、TASK_ASSIGN も QoS 1 にする**（車両側の担当との相談が要る）。ほかの命令（EMERGENCY_STOP・CLEAR_EMERGENCY・手動操縦・単発の命令）は QoS 0 のまま（`safety/outbound/mqttSafetyCommands.ts`・`remote-operation/outbound/mqttRemoteCommands.ts`）。緊急停止を届くまで送り直す（FLEET-036・037。#63 で @ready になった）は、この作業では入れていない |
 | DB を更新したあとに命令を送り、送れなかったときの手当てがない | `dispatch/application/assignTask.ts`・`cancelTask.ts` | タスクは ASSIGNED なのに、車両は知らない | 残っている（outbox などは、届かなかったときの動きを人間に決めてもらってから） |
-| 状態を、読んだときの状態を確かめずに書き換える | 前は 取り消し・割り当て・状態の手動の変更の車両の状態、緊急解除、定期報告、テスト用のオンライン切り替え | 同時に起きた書き込みを上書きする | **直した**（層に分けた4つのコンテキスト）：緊急解除は「異常停止中のときだけ」待機中に戻す（`releaseIfInEmergency`。読んだあとに車両が別の状態を知らせていたら書かず、画面にも知らせない）。定期報告は車両の行をロックしてから今の状態を読んで写す。テスト用の切り替えは「読んだ状態のときだけ」書き、変わっていたら読み直す（5回で諦めて 500）。通信断にするのは「見張る状態で、最後の定期報告が古いときだけ」「通信断・異常停止中でないときだけ」（前と同じ）。車両から異常が届いたら、どの状態からでも異常停止中にする（届いた事実なので条件を付けない）。定期報告で異常以外が届いたら、解除の操作が要る原因でも忘れて写すのは今の動きのまま（#63 で FLEET-009 が @ready になった。入れるときにここを直す）。運行管理：タスク・車両の状態は「今の状態が X のときだけ」書き換える（`changeStatusIf`・`assignIfPending`・`updateIf`）。車両からの進捗は「終わっていないときだけ」（`reportProgressIfUnfinished`。読んだあとに取り消されていたら書かない） |
+| 状態を、読んだときの状態を確かめずに書き換える | 前は 取り消し・割り当て・状態の手動の変更の車両の状態、緊急解除、定期報告、テスト用のオンライン切り替え | 同時に起きた書き込みを上書きする | **直した**（層に分けた4つのコンテキスト）：緊急解除は「異常停止中のときだけ」待機中に戻す（`releaseIfInEmergency`。読んだあとに車両が別の状態を知らせていたら書かず、画面にも知らせない）。定期報告は、前と同じくロックせずに今の状態を読んで写す（同じ車両の定期報告は MQTT の受信の列で1つずつ走るので、定期報告どうしは食い違わない。運行管理の書き込みとの間は前と同じ）。テスト用の切り替えは「読んだ状態のときだけ」書き、変わっていたら読み直す（5回で諦めて 500）。通信断にするのは「見張る状態で、最後の定期報告が古いときだけ」「通信断・異常停止中でないときだけ」（前と同じ）。車両から異常が届いたら、どの状態からでも異常停止中にする（届いた事実なので条件を付けない）。定期報告で異常以外が届いたら、解除の操作が要る原因でも忘れて写すのは今の動きのまま（#63 で FLEET-009 が @ready になった。入れるときにここを直す）。運行管理：タスク・車両の状態は「今の状態が X のときだけ」書き換える（`changeStatusIf`・`assignIfPending`・`updateIf`）。車両からの進捗は「終わっていないときだけ」（`reportProgressIfUnfinished`。読んだあとに取り消されていたら書かない） |
 | 今の時刻を、あちこちで `new Date()` で読む | 前は 運行管理のあちこち | 時間が条件のテストが書けない | **直した**（層に分けたところ）：時計のポート（`shared/application/clock.ts`）から読む。application で `Date.now()`・引数なしの `new Date()` を使うと ESLint が止める（`backend/eslint.config.mjs`。domain と同じ） |
-| MQTT の受信処理が、同じ車両の分も並行に走る | 前は `mqttService.ts` | 届いた順番と処理の順番がずれる | **直した**：`shared/mqttInbox.ts` が、車両ごとに1列で届いた順に処理する（`shared/keyedSerialQueue.ts`。ほかの車両の分は並行に走る。1件が失敗しても列は止めない）。列は長さに上限を付けていない（DB が遅いと、その車両の分がたまる） |
+| MQTT の受信処理が、同じ車両の分も並行に走る | 前は `mqttService.ts` | 届いた順番と処理の順番がずれる | **直した**：`shared/mqttInbox.ts` が、種類ごとに決めた渡し方で処理する（下の「MQTT の受信の列」）。DB を使う分は車両ごとに1列で届いた順に処理する（`shared/keyedSerialQueue.ts`。ほかの車両の分は並行に走る。1件が失敗しても列は止めない）。**緊急停止は列に入れない**（列で待たせると、DB が遅い・車両の行がロックされている間にラッチが立たず、割り当てなどが断られないため。外から確かめるテストは `backend/test/scenarios/safety/emergency.test.ts` の「定期報告が DB で待たされていても」） |
 | 再起動したあと、緊急停止のラッチの一部をログの文字列から復元している | `safety/application/emergencyLatch.ts`（読み直しのルールは `packages/domain/src/safety/emergency.ts`、記録の読み方は `safety/outbound/prismaSafety.ts`） | 再起動直後に、割り当て側だけラッチを知らない時間がある | 残っている |
 
 直し方は AI が決める。ただし、動きが変わる判断（緊急停止の命令が届かなかったときにどうするか など）は、人間に決めてもらう。例は README の 9章にある。
@@ -133,7 +133,17 @@ MQTT と Socket.IO は、受信が入口、送信が出口と、両方に出て�
 - 状態の更新は、すべて **「今の状態が X のときだけ」の条件付き更新**にする
 - ロックを取る順番を1つに決める：**いつも車両 → タスク**（`dispatch/application/ports.ts` の先頭に書いてある）
 - 命令の送信は、**outbox**（送る予定を DB に書き、別の処理が確実に送る）にするか、telemetry の taskId と DB を突き合わせて直す仕組みを入れる（届かなかったときの動きは、人間に決めてもらう。README の 9章）
-- MQTT の受信は、**車両ごとに1列で**処理する
+- MQTT の受信は、**車両ごとに1列で**処理する。ただし、待たせてはいけないもの・DB を使わないものは列に入れない（`shared/mqttInbox.ts`。渡し方は各コンテキストの入口が決め、`main/server.ts` が登録する）：
+
+  | 種類 | 渡し方 | 理由 |
+  |---|---|---|
+  | 緊急停止（agv/{id}/emergency） | **列に入れず、届いたらすぐ**ラッチを立てる（`safety/inbound/emergencyReceiver.ts`）。DB に書く・画面に知らせる順番は前の `mqttService.ts` と同じ（ラッチ → 異常停止中にする → 記録 → 画面）。その車両の列でまだ始まっていない定期報告は捨てる | 前に届いた定期報告の DB の処理を待たないため。捨てるのは、緊急停止より前の状態で異常停止中を上書きしないため（走っている1件は止めない。前と同じ） |
+  | 障害物の距離（clearance。5Hz）・経路（path） | 列に入れず、届いたらすぐ画面に流す | DB を使わない。前と同じ |
+  | 定期報告（telemetry） | 届いたその場で、メモリだけを触る（やりかけの移動を覚える・異常以外が届いたら異常の原因を忘れる）。DB に写すのは列で、**まだ始まっていない古い分は捨てて最新の1件だけ**残す | 原因を忘れるのを列で待たせると、あとから届いた緊急停止のラッチを、前に届いた報告が消してしまうため。写しは最新が分かればよいため |
+  | タスクの進捗・接続状態・地図の切り替えの結果 | 列で、届いた順に1つずつ（捨てない） | 順番が意味を持ち、1件ずつが記録に残るため |
+
+  列の1件ごとに**時間切れ（10秒）**がある：返ってこない処理は待たずに次へ進む（その処理は止めずに走らせたまま。記録に残す）。
+  列の長さに**上限は付けない**：定期報告は最新の1件だけになり、緊急停止・障害物の距離・経路は列に入らないので、たまりうるのは数の少ないもの（進捗・接続状態・地図）だけで、これは捨ててはいけないため（上限で捨てると記録が抜ける）。時間切れがあるので、列は止まり続けない
 - 緊急停止のラッチは、ログではなく専用のテーブルに持つ
 - 通知（Socket.IO）は、ユースケースが返す**ドメインイベント**（`dispatch/application/events.ts`）を、入口が受け取って publish し、`main/dispatch.ts` で組み立てた購読者が送る（画面への知らせは `dispatch/outbound/socketDispatchNotifier.ts`。タスクを作った・再発行した・変えた、車両が空いた、車両からの進捗でタスクが終わったら、自動割り当てをやり直す）。運行管理の中は全部この形。ほかのコンテキストからのきっかけもイベントにした（前の `dispatchTrigger.ts` は消した）：車両の状態監視の `VehicleStatusReported`（定期報告で状態が変わった）、遠隔操作の `ManualDriveEnded`（手動操縦が終わった）、設定と承認の `SettingsChanged`（`settings/events.ts`。設定と承認はまだ層に分けていないので、controller が publish する）。`main/dispatch.ts` が自動割り当ての見回りを始めるときに購読する。安全・車両の状態監視・遠隔操作も同じ形（`*/application/events.ts`。購読者は `main/<コンテキスト>.ts`。コンテキストをまたぐ購読（Web からの緊急停止で手動操縦を止める）は `main/remoteOperation.ts`）
 - **backend は1つだけ動かす。** 次の状態をメモリに持っているので、2つ動かすと食い違う。再起動すると消える（緊急停止のラッチだけは、ログから一部を戻している）
@@ -148,6 +158,7 @@ MQTT と Socket.IO は、受信が入口、送信が出口と、両方に出て�
   | 緊急停止のラッチ | `safety/outbound/inMemoryEmergencyCauses.ts`（覚え方は `safety/application/emergencyLatch.ts`） | ログの文字列から一部を戻す（上の表の問題。#63 で SAFETY-001〜004 が @ready になった：再起動しても時間がたっても、解除されるまで覚えておく） |
   | 地点の一覧 | `map/waypointService.ts` | ファイルから読み直す |
   | 【仮】テスト用に手動でオンラインにした車両 | `fleet-monitoring/outbound/inMemoryStores.ts` の `InMemoryTestOnline` | 消える。その車両は telemetry が無ければオフラインになる |
+  | MQTT の受信の列（まだ処理していないメッセージ） | `shared/mqttInbox.ts`・`shared/keyedSerialQueue.ts` | 消える（たまっていた分は処理されない） |
 
   メモリの状態のほかにも、2つ動かすと困ることがある：見回り（オフライン検知・自動割り当て・手動操縦のタイムアウト）のタイマーが両方で走る。自動割り当ての「今走っている」の排他がプロセスごと。画面への通知（Socket.IO）が、同じプロセスにつながった画面にしか届かない。MQTT の受信を両方が処理する
 
@@ -232,7 +243,7 @@ backend/src/
     application/       … UnitOfWork・時計・開発者向けの記録・車両の記録のポート
     outbound/          … UnitOfWork の Prisma での実装、時計、記録、車両の記録の書き手
     socketServer.ts    … Socket.IO のサーバーと認証（命令の受け方・知らせの中身は各コンテキスト）
-    mqttInbox.ts       … MQTT の購読と受信（車両ごとに1列。受け取り口は各コンテキスト）
+    mqttInbox.ts       … MQTT の購読と受信（車両ごとに1列。緊急停止・障害物の距離・経路は列に入れない。受け取り口は各コンテキスト）
 backend/test/
   scenarios/           … シナリオのテスト（外の窓口だけを通す。16.1）。<コンテキスト>/<feature の名前>.test.ts
   support/             … シナリオのテストの道具（本物の DB とブローカーを立てる。API・車両・画面の代わり）
@@ -260,7 +271,7 @@ frontend/src/
 | application（安全） | `backend/src/safety/application/` | `emergencyLatch.ts`（原因を覚えて答える。ほかのコンテキストの問い合わせ口）、`reportEmergency.ts`（車両からの緊急停止）、`requestEmergencyStop.ts`（Web からの緊急停止）、`releaseEmergency.ts`（解除）、`ports.ts`・`events.ts` |
 | 出口・入口（安全） | `safety/outbound/`・`safety/inbound/` | 出口：`prismaSafety.ts`（車両の状態・原因を読み直す記録）、`mqttSafetyCommands.ts`（QoS 0 のまま）、`inMemoryEmergencyCauses.ts`、`safetyVehicleLog.ts`、`socketSafetyNotifier.ts`。入口：`emergencyReceiver.ts`（MQTT の agv/{id}/emergency）、`socketHandlers.ts`（manual_emergency_stop・acknowledge_emergency）、`presenters.ts` |
 | domain（車両の状態監視） | `packages/domain/src/fleet-monitoring/` | `vehicleCopy.ts`（定期報告 → 写しの状態 `telemetryStatusUpdate`、やりかけの移動、通信の途切れ（5秒）、接続が切れたときに変えない状態、テスト用の切り替え、地図の切り替えの結果の重さ）、`vehicleRegistration.ts`（ID・表示名・カメラの URL） |
-| application（車両の状態監視） | `backend/src/fleet-monitoring/application/` | `receiveTelemetry.ts`（定期報告。車両の行をロックしてから写す）、`detectOffline.ts`（通信の途切れ）、`vehicleDisconnected.ts`（PC1 の遺言）、`reportMapSwitch.ts`、`manageVehicles.ts`（登録・編集・削除・テスト用の切り替え）、`fleetQueries.ts`、`ports.ts`・`events.ts` |
+| application（車両の状態監視） | `backend/src/fleet-monitoring/application/` | `receiveTelemetry.ts`（定期報告。届いたその場でメモリだけ触り、列の中で写す。トランザクションにしない）、`detectOffline.ts`（通信の途切れ）、`vehicleDisconnected.ts`（PC1 の遺言）、`reportMapSwitch.ts`、`manageVehicles.ts`（登録・編集・削除・テスト用の切り替え）、`fleetQueries.ts`、`ports.ts`・`events.ts` |
 | 出口・入口（車両の状態監視） | `fleet-monitoring/outbound/`・`fleet-monitoring/inbound/` | 出口：`prismaFleet.ts`、`fleetVehicleLog.ts`、`inMemoryStores.ts`（やりかけの移動・テスト用のオンライン）、`socketFleetNotifier.ts`。入口：`mqttReceivers.ts`（telemetry・online・path・clearance・map）、`offlineWatcher.ts`（1秒ごとの見回り）、`httpHandlers.ts`（/api/vehicles・/api/logs）、`presenters.ts` |
 | domain（遠隔操作） | `packages/domain/src/remote-operation/` | `manualDrive.ts`（速さの上限、占有 `occupiedBy`、操縦してよいか `decideDrive`、タイムアウト `decideDriveTimeout`）、`vehicleCommand.ts`（命令を読む `readVehicleCommand`、送ってよいか `decideVehicleCommand`） |
 | application・出口・入口（遠隔操作） | `backend/src/remote-operation/` | application：`manualDrive.ts`（手動操縦。時計のポートでタイムアウトを決める）、`sendVehicleCommand.ts`、`ports.ts`・`events.ts`。出口：`mqttRemoteCommands.ts`（QoS 0 のまま）、`prismaRemoteVehicles.ts`、`inMemoryDriveSessions.ts`、`remoteVehicleLog.ts`。入口：`socketHandlers.ts`（vehicle_command・manual_drive_start・manual_drive・manual_drive_end・切断）、`manualDriveWatcher.ts`（0.2 秒ごとの見回り）、`presenters.ts` |
@@ -346,7 +357,7 @@ frontend/src/
 - **コミットしたあとの車両の記録**（`recordVehicleLog.ts`）は、失敗してもユースケースを止めずにイベントを返す（書き込みと命令はもう済んでいるので、画面への知らせを落とさない）。失敗は開発者向けの記録に残す
 - **応答・履歴・記録の文**：今の方針は「application と domain はコード（と値）で返し、文は `wording.ts`（履歴・記録・理由）と `inbound/presenters.ts`（応答）で作る」。**新しい機能も、初めから同じ形**（コードで返し、文は `wording.ts` に足す）にする。frontend で文にする形（11章・11.4）へ移すのは、応答と DB の形が変わるので、全部まとめて別の PR にする（そのとき `wording.ts` は消える）
 - **イベントの足し方**：`events.ts` の `DispatchEvent` に、起きた事実の名前（`TaskCreated`・`TaskFinishedByVehicle` など。命令の名前にしない）で足す。ユースケースが返し、入口が publish する。購読者は `main/dispatch.ts` で組み立てる：画面への知らせは `outbound/socketDispatchNotifier.ts` の switch に足し（知らせないものも case に並べる。型で抜けが分かる）、自動割り当てのやり直しは `main/dispatch.ts` の `KICK` の表に足す
-- **ほかのコンテキストから呼ばれる受け取り口**（MQTT の受信・Socket.IO で受ける命令など、`shared/` にあるもの）は、`shared` からコンテキストを import しない。コンテキストの入口に受け取り口を作り、`main/server.ts` で `shared` のものに登録する（例：`inbox.on('task', dispatch.taskProgressReceiver)`、`socketServer.onConnection(safety.socketHandlers)`）。MQTT の受け取り口は車両ごとに1列で呼ばれる（同じ車両の分は、前の処理が終わってから）
+- **ほかのコンテキストから呼ばれる受け取り口**（MQTT の受信・Socket.IO で受ける命令など、`shared/` にあるもの）は、`shared` からコンテキストを import しない。コンテキストの入口に受け取り口を作り、`main/server.ts` で `shared` のものに登録する（例：`inbox.on('task', dispatch.taskProgressReceiver)`、`socketServer.onConnection(safety.socketHandlers)`）。MQTT の受け取り口は、入口が決めた渡し方で呼ばれる（多くは車両ごとに1列で、同じ車両の分は前の処理が終わってから。緊急停止・障害物の距離・経路は列に入れない。11.1）
 - **画面への知らせの順番を保ちたいとき**（緊急停止：命令 → 手動操縦を止める → 記録、定期報告：写しの知らせ → 記録）は、ユースケースが publisher をポートとして受け取り、途中で publish する（安全・車両の状態監視・遠隔操作の `make…({ …, events })`）。publish は同じ流れの中ですぐに購読者を呼ぶ（`main/eventBus.ts`）。運行管理のように、終わってからまとめて返してよいものは返す形のまま
 - **ほかのコンテキストに問い合わせる・頼むとき**（運行管理が「手動操縦中か」「ラッチがあるか」、遠隔操作が「立て直しを許すか」、状態監視が「原因を忘れて」）は、application にポートを書き、`main/<コンテキスト>.ts` で相手の口（`safety.latch` など）を関数で渡す。`main/` どうしは循環させない（安全 ← 状態監視・遠隔操作 ← 運行管理 の向き）。起きた事実を知らせるだけなら、イベントにする
 - **車両の記録**は、どのコンテキストも `shared/application/vehicleLog.ts` の書き手を使う（各コンテキストの出口が文にして渡す。`main/shared.ts` で1つ作る）。画面への新着の知らせ（log:new）は、書いたあとにイベント（`VehicleLogWritten`）で送るか、`recordVehicleLog`（書いてすぐ知らせる）で送る

@@ -1,7 +1,9 @@
 // fleet-monitoring/inbound/mqttReceivers.ts
 // 車両からの MQTT のメッセージの受け取り口（形は docs/agv_protocol.md 2-2・2-5〜2-8）。前は shared/mqttService.ts にあった。
-// MQTT の受信（shared/mqttInbox.ts。車両ごとに1列）は、main/server.ts が登録したここを呼ぶだけ。形を確かめてユースケースを呼ぶ。判断は持たない
-import type { MqttReceiver } from '../../shared/mqttInbox';
+// MQTT の受信（shared/mqttInbox.ts）は、main/server.ts が登録したここを呼ぶだけ。形を確かめてユースケースを呼ぶ。判断は持たない。
+// 渡し方（docs/architecture.md の 11.1）：定期報告は、届いたその場でメモリだけ触り（arrived）、DB は車両ごとの列で最新の1件だけ（latest）。
+// 経路・障害物の距離は DB を使わないので列に入れない（immediate）。接続状態・地図の切り替えの結果は列で届いた順に（serial）
+import type { MqttRoute } from '../../shared/mqttInbox';
 import type { FleetEventPublisher } from '../application/events';
 import type { ReceiveTelemetry } from '../application/receiveTelemetry';
 import type { ReportMapSwitch } from '../application/reportMapSwitch';
@@ -56,25 +58,37 @@ export function makeFleetMqttReceivers(deps: {
   disconnected: VehicleDisconnected;
   mapSwitch: ReportMapSwitch;
   events: FleetEventPublisher;
-}): Record<'telemetry' | 'path' | 'online' | 'clearance' | 'map', MqttReceiver> {
+}): Record<'telemetry' | 'path' | 'online' | 'clearance' | 'map', MqttRoute> {
   return {
     // 定期報告（2-2）。PC1 の分には taskId・goal・queued が入っている（ラズパイの分には無い）
-    telemetry: (vehicleId, message) => deps.telemetry({ vehicleId, message, telemetry: pickTelemetryExtra(message) }),
+    telemetry: {
+      mode: 'latest',
+      onArrival: (vehicleId, message) => deps.telemetry.arrived(vehicleId, message),
+      receive: (vehicleId, message) => deps.telemetry.write({ vehicleId, message, telemetry: pickTelemetryExtra(message) }),
+    },
     // Nav2 が計画した経路（2-5）。DB には保存せず、画面に流すだけ
-    path: async (vehicleId, message) => {
-      deps.events.publish([{ type: 'VehiclePathReported', vehicleId, ...readPath(message) }]);
+    path: {
+      mode: 'immediate',
+      receive: async (vehicleId, message) => {
+        deps.events.publish([{ type: 'VehiclePathReported', vehicleId, ...readPath(message) }]);
+      },
     },
     // PC1 の接続状態（2-6）。切れたとき（遺言）は、5秒待たずにすぐ通信断にする。つながったときは何もしない（定期報告が届いた時点で戻る）
-    online: async (vehicleId, message) => {
-      if (message.online !== false) return;
-      await deps.disconnected(vehicleId);
+    online: {
+      receive: async (vehicleId, message) => {
+        if (message.online !== false) return;
+        await deps.disconnected(vehicleId);
+      },
     },
-    // LiDAR で見えている物の 8 方向の距離（2-7）。DB には保存せず、画面に流すだけ
-    clearance: async (vehicleId, message) => {
-      const c = readClearance(message);
-      if (c) deps.events.publish([{ type: 'VehicleClearanceReported', vehicleId, ...c }]);
+    // LiDAR で見えている物の 8 方向の距離（2-7）。DB には保存せず、画面に流すだけ（5Hz）
+    clearance: {
+      mode: 'immediate',
+      receive: async (vehicleId, message) => {
+        const c = readClearance(message);
+        if (c) deps.events.publish([{ type: 'VehicleClearanceReported', vehicleId, ...c }]);
+      },
     },
     // 地図の切り替えの結果（2-8）
-    map: (vehicleId, message) => deps.mapSwitch({ vehicleId, message }),
+    map: { receive: (vehicleId, message) => deps.mapSwitch({ vehicleId, message }) },
   };
 }

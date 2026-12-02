@@ -3,7 +3,8 @@
 // application は Prisma・MQTT・Express・socket.io を import しない。
 //
 // ロックと書き換え（11.1）：
-//   - 定期報告で写しを書き換えるときは、車両の行をロックしてから今の状態を読み、domain で決めて書く（FleetRepositories。UnitOfWork の中）
+//   - 定期報告で写しを書き換えるときは、前の shared/mqttService.ts と同じく、トランザクションにしない（今の状態を読み、domain で決めて書く。TelemetryWriter）。
+//     同じ車両の定期報告は MQTT の受信の列で1つずつ走る（shared/mqttInbox.ts）
 //   - 車両の削除も、車両の行をロックしてから受け持ちのタスクを数える（ロックの順番は運行管理と同じ 車両 → タスク）
 //   - 通信断にする・テスト用の切り替えは「今の状態が X のときだけ」の条件付きで書く
 import type { VehicleStatus } from '@ve-con/domain';
@@ -47,7 +48,8 @@ export interface TelemetryChange {
 export interface TelemetryNewVehicle {
   name: unknown;
   batteryLevel: number;
-  status: string;
+  /** 届いた値を確かめずに使う（形の違う値は DB が断る） */
+  status: unknown;
   currentX: unknown;
   currentY: unknown;
   currentTheta: unknown;
@@ -60,9 +62,6 @@ export interface TelemetryNewVehicle {
 export interface FleetVehicleRepository {
   /** 車両の行をロックする。無ければ false */
   lock(vehicleId: string): Promise<boolean>;
-  findStatus(vehicleId: string): Promise<VehicleStatus | null>;
-  /** 定期報告を写す（無ければ作る）。書いたあとの写しを返す */
-  upsertFromTelemetry(vehicleId: string, change: TelemetryChange, create: TelemetryNewVehicle): Promise<VehicleRecord>;
   /** その車両が受け持っている（割り当て済み・実行中の）タスクの数 */
   countActiveTasks(vehicleId: string): Promise<number>;
   delete(vehicleId: string): Promise<void>;
@@ -75,6 +74,13 @@ export interface FleetRepositories {
 export type FleetUnitOfWork = UnitOfWork<FleetRepositories>;
 
 // ---- トランザクションの外 ----
+
+/** 定期報告を写す口（トランザクションにしない） */
+export interface TelemetryWriter {
+  findStatus(vehicleId: string): Promise<VehicleStatus | null>;
+  /** 定期報告を写す（無ければ作る）。書いたあとの写しを返す */
+  upsertFromTelemetry(vehicleId: string, change: TelemetryChange, create: TelemetryNewVehicle): Promise<VehicleRecord>;
+}
 
 export interface FleetVehicles {
   findById(vehicleId: string): Promise<VehicleRecord | null>;

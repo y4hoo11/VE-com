@@ -1,6 +1,6 @@
 // 遠隔操作の application の単体テスト（ポートと時計を偽物に差し替える）。
 // 時間が条件のもの（動いている最中に 0.6 秒途切れたら止める・3分操作が無ければ終わり）は、外からは確かめていないので、ここで確かめる
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import type { DriveSession, VehicleStatus } from '@ve-con/domain';
 import { makeManualDrive, type Driver } from './manualDrive';
 import { makeSendVehicleCommand } from './sendVehicleCommand';
@@ -124,6 +124,33 @@ describe('手動操縦（manualDrive）', () => {
     expect(m.isDriving('A')).toBe(false);
     expect(w.logs.filter((l) => l.kind === 'DRIVE_ENDED').map((l) => (l as { reason: unknown }).reason)).toEqual([{ code: 'SCREEN_DISCONNECTED' }, { code: 'EMERGENCY_STOP' }]);
     expect(w.events).toHaveLength(2);
+  });
+
+  test.each([
+    ['緊急停止', (m: ReturnType<typeof makeManualDrive>) => m.stopForEmergency('A')],
+    ['画面の切断', (m: ReturnType<typeof makeManualDrive>) => m.stopByScreen('s1')],
+  ])('「始める」を経ずに速さが届き、始めた記録を書いている間に%sで終わったら、操縦は生き返らず、速さも送らない', async (_, stop) => {
+    const w = world();
+    let releaseLog!: () => void;
+    const logWritten = new Promise<void>((r) => (releaseLog = r));
+    w.deps.vehicleLog.record = async (_id: string, e: RemoteLogEvent) => {
+      w.logs.push(e);
+      if (e.kind === 'DRIVE_STARTED') await logWritten;
+    };
+    const m = makeManualDrive(w.deps);
+    const driving = m.drive(driver(), { vehicleId: 'A', linear: 0.2, angular: 0 });
+    await vi.waitFor(() => expect(w.logs).toHaveLength(1)); // 始めた記録を書いている途中
+    expect(m.isDriving('A')).toBe(true);
+    stop(m);
+    releaseLog();
+    expect(await driving).toEqual({ ok: true });
+    expect(m.isDriving('A')).toBe(false);
+    expect(m.isUserDriving('u1')).toBe(false);
+    expect(w.sent).toEqual([['A', 0, 0]]); // 終わらせたときの止める指示だけ
+    // 見回りでも何も送らない
+    w.advance(1000);
+    m.checkTimeouts();
+    expect(w.sent).toEqual([['A', 0, 0]]);
   });
 
   test('ほかの画面が操縦中なら断る。速さの形が違えば断る。つながっていなければそう返す', async () => {

@@ -7,7 +7,7 @@ import { makeVehicleDisconnected } from './vehicleDisconnected';
 import { makeReportMapSwitch } from './reportMapSwitch';
 import { makeManageVehicles } from './manageVehicles';
 import type { FleetEvent } from './events';
-import type { FleetLogEvent, FleetRepositories, FleetVehicles, VehicleRecord } from './ports';
+import type { FleetLogEvent, FleetRepositories, FleetVehicles, TelemetryChange, TelemetryNewVehicle, TelemetryWriter, VehicleRecord } from './ports';
 
 const NOW = new Date(Date.UTC(2026, 11, 2, 12, 0, 0));
 
@@ -35,13 +35,6 @@ function world(initial: VehicleStatus | null = 'IDLE') {
   const repos: FleetRepositories = {
     vehicles: {
       lock: async () => (trace.push('lock'), current !== null),
-      findStatus: async () => (trace.push('read'), current?.status ?? null),
-      upsertFromTelemetry: async (id, change, create) => {
-        trace.push('upsert');
-        upserts.push({ change, create });
-        current = current ? record({ ...current, ...(change.status ? { status: change.status } : {}) }) : record({ id, status: create.status as VehicleStatus });
-        return current;
-      },
       countActiveTasks: async () => 0,
       delete: async () => void trace.push('delete'),
     },
@@ -51,7 +44,15 @@ function world(initial: VehicleStatus | null = 'IDLE') {
   const logs: FleetLogEvent[] = [];
   const pending = new Map<string, boolean>();
   const testOnline = new Set<string>();
-  const vehicles = {} as FleetVehicles;
+  const vehicles = {
+    findStatus: async () => (trace.push('read'), current?.status ?? null),
+    upsertFromTelemetry: async (id: string, change: TelemetryChange, create: TelemetryNewVehicle) => {
+      trace.push('upsert');
+      upserts.push({ change, create });
+      current = current ? record({ ...current, ...(change.status ? { status: change.status } : {}) }) : record({ id, status: create.status as VehicleStatus });
+      return current;
+    },
+  } as unknown as FleetVehicles & TelemetryWriter;
   const deps = {
     uow,
     vehicles,
@@ -72,33 +73,53 @@ function world(initial: VehicleStatus | null = 'IDLE') {
 }
 
 describe('定期報告（receiveTelemetry）', () => {
-  test('異常以外が届いたら、写す前に原因を忘れる。ロックして読んでから写し、写しを知らせ、状態が変わったら知らせる', async () => {
+  const receive = async (w: ReturnType<typeof world>, vehicleId: string, message: Record<string, unknown>, telemetry?: Record<string, unknown>) => {
+    const t = makeReceiveTelemetry(w.deps);
+    t.arrived(vehicleId, message);
+    w.trace.push('|'); // ここまでが届いたその場、ここからが列の中
+    await t.write({ vehicleId, message, telemetry });
+  };
+
+  test('異常以外が届いたら、届いたその場で原因を忘れ、やりかけの移動を覚える。列の中で、読んでから写し、写しを知らせ、状態が変わったら知らせる', async () => {
     const w = world('ERROR');
-    await makeReceiveTelemetry(w.deps)({ vehicleId: 'A', message: { status: 'RUNNING', battery: 50, taskId: 'T1' }, telemetry: { taskId: 'T1' } });
-    expect(w.trace).toEqual(['forget', 'tx', 'lock', 'read', 'upsert', 'event:VehicleCopyChanged', 'event:VehicleStatusReported']);
+    await receive(w, 'A', { status: 'RUNNING', battery: 50, taskId: 'T1' }, { taskId: 'T1' });
+    expect(w.trace).toEqual(['forget', '|', 'read', 'upsert', 'event:VehicleCopyChanged', 'event:VehicleStatusReported']);
     expect(w.pending.get('A')).toBe(true);
     expect(w.events[0]).toMatchObject({ type: 'VehicleCopyChanged', change: { id: 'A', status: 'RUNNING', telemetry: { taskId: 'T1' } } });
     expect(w.upserts[0].change).toMatchObject({ batteryLevel: 50, status: 'RUNNING', lastHeartbeat: NOW });
   });
 
+  test('届いたその場ではメモリだけを触り、DB には触らない', () => {
+    const w = world('ERROR');
+    makeReceiveTelemetry(w.deps).arrived('A', { status: 'IDLE', taskId: null, goal: null, queued: 0 });
+    expect(w.trace).toEqual(['forget']);
+    expect(w.pending.get('A')).toBe(false);
+  });
+
   test('異常停止中が届いても原因は忘れない。状態が変わらなければ知らせない', async () => {
     const w = world('ERROR');
-    await makeReceiveTelemetry(w.deps)({ vehicleId: 'A', message: { status: 'ERROR' }, telemetry: undefined });
-    expect(w.trace).toEqual(['tx', 'lock', 'read', 'upsert', 'event:VehicleCopyChanged']);
+    await receive(w, 'A', { status: 'ERROR' });
+    expect(w.trace).toEqual(['|', 'read', 'upsert', 'event:VehicleCopyChanged']);
   });
 
   test('通信断から戻したら、写しを知らせてから記録に残す', async () => {
     const w = world('OFFLINE');
-    await makeReceiveTelemetry(w.deps)({ vehicleId: 'A', message: { battery: 40 }, telemetry: undefined });
-    expect(w.trace).toEqual(['tx', 'lock', 'read', 'upsert', 'event:VehicleCopyChanged', 'log:BACK_ONLINE', 'event:VehicleLogWritten', 'event:VehicleStatusReported']);
+    await receive(w, 'A', { battery: 40 });
+    expect(w.trace).toEqual(['|', 'read', 'upsert', 'event:VehicleCopyChanged', 'log:BACK_ONLINE', 'event:VehicleLogWritten', 'event:VehicleStatusReported']);
     expect(w.current?.status).toBe('IDLE');
   });
 
   test('未登録の車両は、届いた値で登録する（無いものは既定の値）', async () => {
     const w = world(null);
-    await makeReceiveTelemetry(w.deps)({ vehicleId: 'AGV-05', message: { name: '5号機' }, telemetry: undefined });
+    await receive(w, 'AGV-05', { name: '5号機' });
     expect(w.upserts[0].create).toEqual({ name: '5号機', batteryLevel: 100, status: 'IDLE', currentX: 0, currentY: 0, currentTheta: 0, currentMapId: null, lastHeartbeat: NOW });
     expect(w.trace.at(-1)).toBe('event:VehicleStatusReported');
+  });
+
+  test('未登録の車両の status が文字でなくても、確かめずにそのまま渡す（DB が断る。前と同じ）', async () => {
+    const w = world(null);
+    await receive(w, 'AGV-06', { status: 5 });
+    expect(w.upserts[0].create).toMatchObject({ status: 5 });
   });
 });
 

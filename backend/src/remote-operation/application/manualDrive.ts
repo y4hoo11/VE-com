@@ -127,6 +127,9 @@ export function makeManualDrive(deps: {
 
       // 「操縦を始める」を経ずに届いたとき（操作がなくて一度終わったあとなど）は、ここで始める
       const current = sessions.get(vehicleId) ?? (await open(driver, vehicleId));
+      // 始めた記録を書いている間に、緊急停止・画面の切断などで操縦が終わっていたら、登録し直さず、速さも送らない
+      // （終わらせたときに止める指示は送ってある。終わったことは別に知らせている）
+      if (sessions.get(vehicleId) !== current) return { ok: true };
       sessions.set({ ...current, moving: true, lastAt: now() });
       commands.manualDrive(vehicleId, lin, ang);
 
