@@ -8,23 +8,33 @@
 //   });
 // ファイルごとに backend を1つ立てる。テストごとに DB を空にし、捕まえた命令を忘れる。
 // backend がメモリに持つ状態（docs/architecture.md の 11.1 の表）は、同じファイルのテストの間で残る
-import { afterAll, beforeAll, beforeEach, vi } from 'vitest';
-import { Api } from './api';
+import { afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest';
+import { Api, type ApiClient } from './api';
 import { closeTestDb, resetDb } from './db';
 import { startTestBackend, type TestBackend } from './backend';
 import { FakeVehicles } from './vehicles';
+import { Screen } from './screen';
+import { flushCommands } from './flush';
 
 export interface ScenarioWorld {
   /** HTTP の API を呼ぶ（loginAs で役割を選ぶ） */
   readonly api: Api;
   /** 車両の代わり（publish と、命令を捕まえる） */
   readonly vehicles: FakeVehicles;
+  /** 画面の代わりに、その利用者として Socket.IO につなぐ（テストが終わると切る） */
+  openScreen(user: ApiClient): Promise<Screen>;
+  /**
+   * backend がここまでに車両へ送った命令が、全部 vehicles に届くまで待つ（flush.ts）。
+   * そのあとで commandsFor を見れば「何も送られていない」を確かめられる。印の車両とタスク（ID は flush で始まる）が DB に残る
+   */
+  flushCommands(operator: ApiClient): Promise<string>;
 }
 
 export function setupScenario(): ScenarioWorld {
   let backend: TestBackend | undefined;
   let api: Api | undefined;
   let vehicles: FakeVehicles | undefined;
+  const screens: Screen[] = [];
 
   beforeAll(async () => {
     await resetDb();
@@ -36,6 +46,11 @@ export function setupScenario(): ScenarioWorld {
   beforeEach(async () => {
     await resetDb();
     vehicles?.clear();
+  });
+
+  // 画面を切る（手動操縦などの、画面につながった状態を次のテストに残さない）
+  afterEach(() => {
+    for (const s of screens.splice(0)) s.close();
   });
 
   afterAll(async () => {
@@ -52,6 +67,17 @@ export function setupScenario(): ScenarioWorld {
     get vehicles() {
       if (!vehicles) throw new Error('ブローカーにまだつないでいません（setupScenario の beforeAll の前）');
       return vehicles;
+    },
+    async openScreen(user: ApiClient) {
+      if (!backend) throw new Error('backend がまだ立っていません（setupScenario の beforeAll の前）');
+      if (!user.token) throw new Error('画面としてつなぐには、loginAs でログインした利用者が要ります');
+      const screen = await Screen.connect(backend.baseUrl, user.token);
+      screens.push(screen);
+      return screen;
+    },
+    flushCommands(operator: ApiClient) {
+      if (!vehicles) throw new Error('ブローカーにまだつないでいません（setupScenario の beforeAll の前）');
+      return flushCommands(vehicles, operator);
     },
   };
 }

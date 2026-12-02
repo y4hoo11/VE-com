@@ -227,6 +227,9 @@ backend/src/
   shared/
     application/       … UnitOfWork のポート、イベントの口
     outbound/          … UnitOfWork の Prisma での実装
+backend/test/
+  scenarios/           … シナリオのテスト（外の窓口だけを通す。16.1）。<コンテキスト>/<feature の名前>.test.ts
+  support/             … シナリオのテストの道具（本物の DB とブローカーを立てる。API・車両・画面の代わり）
 frontend/src/
   app/                 … 起動と画面の枠（App.tsx・Shell.tsx・Modals.tsx）
   features/            … 名前は backend のコンテキストにそろえる（dispatch, fleet-monitoring, map, settings, auth …）
@@ -241,6 +244,7 @@ frontend/src/
 - 全コンテキストにまたがるものは `shared/` に仮置きしている：backend の `mqttService.ts`・`socketService.ts`、frontend の `shared/store/`（`store.ts`・`data.ts`・`map.ts`）・`shared/api/demo.ts`・`shared/ui/ui.tsx`。backend の2つは各コンテキストの中を使っているので、依存のチェックの `shared-not-to-contexts` の既知の違反（7件）に入っている（frontend の shared はコンテキストを使っていない）
 - frontend の `Drawer.tsx`（車両・タスク・記録のパネル）は、車両の詳細のページが使うので `features/fleet-monitoring/` に置いた
 - `packages/domain`（`@ve-con/domain`）は枠だけ作ってある（12.2）。中身は層に分けるときに移す
+- テストの置き場所：シナリオのテストは `backend/test/scenarios/<コンテキスト>/`（今は `dispatch/` の5つの feature の `@done` を全部）。単体テストは、確かめる src のファイルの隣に `*.test.ts` で置く。今の backend の単体テストは、`dispatch/autoDispatchPlan.test.ts`・`autoDispatchPlan.scenarios.test.ts`（割り当ての決め方。domain にあたる）と、時間が条件の DISPATCH-020 だけを偽の時計で確かめる `dispatch/autoDispatchService.test.ts`（時計のポートを入れたらシナリオのテストに移して消す。16.1）。層に分けたら、domain の単体テストは `packages/domain` に、application の単体テストは `application/` の隣に置く
 
 ### 12.0 層に分ける順番
 
@@ -303,7 +307,7 @@ frontend/src/
 補足（2026-11-30 に公式の情報で確認）:
 
 - **Vitest にした理由**：StrykerJS には `node:test` 専用のランナーがない（追加の PR は未マージ）。Tap Runner で動かすことはできるが、カバレッジがテストファイル単位で遅い。Command Runner ではカバレッジ分析が効かない。Vitest ならテスト単位のカバレッジ分析が使える
-- **Vitest と StrykerJS は、バージョンを固定する。** Vitest 4・5 との組み合わせで、変異の判定を誤る問題が残っている（StrykerJS の issue #6073・#6213・#6192 など）。Windows でも問題が報告されている（#6329・#6295）。今は Vitest 4.1.12・StrykerJS 10.1.1 に固定している（設定は `backend/stryker.config.mjs`。対象のファイルは、シナリオが `@done` になった部分から広げる）。Vitest のメジャー版を上げるのは、StrykerJS の対応を確かめてからにする。Vitest の `isolate` は既定（true）のまま使い、ブラウザーモードは使わない。変異テストは CI（Linux）で回す
+- **Vitest と StrykerJS は、バージョンを固定する。** Vitest 4・5 との組み合わせで、変異の判定を誤る問題が残っている（StrykerJS の issue #6073・#6213・#6192 など）。Windows でも問題が報告されている（#6329・#6295）。今は Vitest 4.1.12・StrykerJS 10.1.1 に固定している（設定は `backend/stryker.config.mjs`。対象のファイルは、シナリオが `@done` になった部分から広げる。今は割り当ての決め方 `autoDispatchPlan.ts`（domain にあたる）だけを、src の単体テストで調べる。application にあたるファイルは、シナリオのテスト（16.1）で確かめているが、変異ごとに backend と本物の DB・ブローカーで回すのは重く、同時に起きる操作のテストは時間のずれで順番を起こすので判定がぶれる。そのため、層に分けて application をポートを偽物に差し替えた単体テストで確かめられるようになってから、対象に戻す）。Vitest のメジャー版を上げるのは、StrykerJS の対応を確かめてからにする。Vitest の `isolate` は既定（true）のまま使い、ブラウザーモードは使わない。変異テストは CI（Linux）で回す
 - **Python のバージョン**：車両側の Docker は ROS 2 Humble（Python 3.10）。手元では 3.13 で動かしている人がいるので、テストは Python 3.10 のコンテナで回す。最新の Hypothesis（6.170 以降）は Python 3.11 以上が必要なので、6.168.x 以下に固定する
 - **mutmut**：3.9.0 から Windows でも動くが、遅く、出たばかりなので、Docker か WSL（Linux）で動かす。`setup.cfg` の `[mutmut]` で、対象を中心部のファイルに絞る
 - **Mull**：Clang/LLVM のプラグインなので、今の `test_host/run.sh`（g++）のままでは使えない。Linux で clang++ に替えれば使える見込み（未検証）
@@ -336,7 +340,7 @@ frontend/src/
 **PR ごとに回すチェック**（1つでも通らなければマージできない）
 
 1. ビルド・型・書き方のチェック
-2. テスト（TypeScript、Python 3.10 のコンテナでの pytest、`test_host`）。backend の `*.db.test.ts`（行ロックや、同時に起きた書き込みを確かめる。`npm run test:db -w backend`）と、シナリオのテスト（`npm run test:scenarios -w backend`。16.1）は、Testcontainers で本物の PostgreSQL と Mosquitto を立てて回す（「DB を使うテスト」のジョブ。1分ほどで終わるので PR ごとに回す）
+2. テスト（TypeScript、Python 3.10 のコンテナでの pytest、`test_host`）。backend のシナリオのテスト（`npm run test:scenarios -w backend`。16.1。行ロックや、同時に起きた操作もここで確かめる）は、Testcontainers で本物の PostgreSQL と Mosquitto を立てて回す（「DB を使うテスト」のジョブ。1分ほどで終わるので PR ごとに回す）
 3. 仕様とテストの対応（自作のスクリプト）
    - `@done`・`@バグ` のシナリオの ID が、テストの名前にあるか。ただし `@実機` は確認の記録、再現が安定しない `@バグ` は Issue へのリンクで代えてよい（`@ready` は、テストがなくても落とさない）
    - テストが、存在しない ID を使っていないか
@@ -368,20 +372,24 @@ frontend/src/
 
 ### 16.1 シナリオのテスト（backend）
 
-- **外の窓口だけを通す。** 画面の代わりに HTTP の API を呼び、車両の代わりに MQTT のメッセージを送り、結果は API の応答・車両に届いた命令・DB で確かめる。中の部品（`mqttService`・`dispatchService` など）を `vi.mock` しない。差し替えてよいのは時計くらい（下）
-- **本物の DB とブローカー。** `backend/test/support/globalSetup.ts` が、Testcontainers で使い捨ての PostgreSQL（postgres:15-alpine）と Mosquitto（eclipse-mosquitto:2）を立て、`prisma migrate deploy` を流す。接続先は `setupEnv.ts` が環境変数に入れる。開発用の DB には触れない。backend は dotenv で `backend/.env` も読むが、`backend/.env.example` にある値は全部 `setupEnv.ts` が決めて入れる（dotenv は、すでにある値を上書きしない）ので、手元の `.env` の値はテストに混ざらない。値を足したら、両方に足す。`*.db.test.ts`（`npm run test:db -w backend`）も同じ仕組みで動く
+- **外の窓口だけを通す。** 画面の代わりに HTTP の API を呼び（画面からの命令と画面への知らせは Socket.IO）、車両の代わりに MQTT のメッセージを送り、結果は API の応答・車両に届いた命令・画面への知らせ・DB で確かめる。中の部品（`mqttService`・`dispatchService` など）を `vi.mock` しない。差し替えてよいのは時計くらい（下）
+- **今の範囲**：`spec/dispatch/` の `@done` のシナリオは、DISPATCH-020（時間が条件。下の「時計」）を除いて全部ここにある（`backend/test/scenarios/dispatch/`）。前のテスト（`taskController.*.test.ts`・`dispatchService.test.ts`・`taskProgressService.test.ts` と、本物の DB を使う `*.db.test.ts`・`npm run test:db`）は、ここに移して消した
+- **本物の DB とブローカー。** `backend/test/support/globalSetup.ts` が、Testcontainers で使い捨ての PostgreSQL（postgres:15-alpine）と Mosquitto（eclipse-mosquitto:2）を立て、`prisma migrate deploy` を流す。接続先は `setupEnv.ts` が環境変数に入れる。開発用の DB には触れない。backend は dotenv で `backend/.env` も読むが、`backend/.env.example` にある値は全部 `setupEnv.ts` が決めて入れる（dotenv は、すでにある値を上書きしない）ので、手元の `.env` の値はテストに混ざらない。値を足したら、両方に足す。地点は `test/support/fixtures/waypoints/demo_map.yaml`（シナリオの Background の座標。Dock-A (0, 0)・Dock-B (10, 0)・Station-1 (5, 5)・Home）を読む（`setupEnv.ts` の `WAYPOINTS_DIR`）。本物の demo_map の座標とは違う
 - **置き場所**：`backend/test/scenarios/<コンテキスト>/<feature の名前>.test.ts`（例：`dispatch/cancel-task.test.ts`）。テストの名前にシナリオの ID を入れる。Scenario Outline は `test.each` で例の行ごとに回す
 - **道具**（`backend/test/support`。`index.ts` からまとめて読み込む）
   - `setupScenario()`：ファイルの先頭で1回呼ぶ。本物の backend（`src/main/server.ts`。本番の `app.ts` と同じ組み立て）を空いているポートで立てる。テストごとに DB を空にする。backend がメモリに持つ状態（11.1 の表）は、同じファイルの中では残る
   - `world.api.loginAs('OPERATOR')`：その役割の利用者を DB に作り、本物のログインでトークンをもらう。`.get`・`.post`・`.put`・`.patch`・`.delete` は `{ status, body }` を返す。同じ利用者で2回ログインすると、前のトークンは使えなくなる（後からのログインで前を無効にする決まりのため）。同じ役割の人が2人要るシナリオは、名前を変える（`loginAs('OPERATOR', 'オペ花子')`）
   - `world.vehicles`：車両の代わり。`telemetry`・`taskProgress`・`emergency`・`publish` で `agv/{id}/…` に送る。backend が送った `agv/{id}/command` を捕まえ、`waitForCommand(id, 条件)` で待つ
   - `eventually(() => expect(…))`：条件がそろうまで待つ（backend が MQTT のメッセージを処理し終わるのを待つときなど）。決まった時間だけ眠る書き方はしない
-  - `givenVehicle`・`givenTask`・`givenSetting`・`testDb()`：前提のデータを作る・DB を確かめる。`givenVehicle` は最後の telemetry を今にする（しないと、オフライン検知が5秒で OFFLINE にする）
-- **テストどうしを干渉させない**：backend は同じファイルの中で立ったままなので、前のテストが起こした非同期の処理（取り消しのあとの自動割り当て、オフライン検知など）が、次のテストの前提を空にしたあとに届くことがある。テストが増えてきたら、車両とタスクの ID をテストごとに変える（前のテストの遅れて届いた命令を、`waitForCommand` が拾わないように）。自動割り当ての定期の見回りは、テストの中では走らない（`setupEnv.ts` で1時間にしている）。「見回りを待たずに自動割り当てが走る」は、そのおかげで見分けられる
+  - `world.openScreen(client)`：画面の代わり（`screen.ts`）。その利用者のトークンで Socket.IO につなぐ。`emit('manual_emergency_stop', { vehicleId })` のように画面からの命令を送って返事を受け取り、backend が画面へ送る知らせ（`task:progress` など）を `eventsNamed`・`waitForEvent` で見る。テストが終わると切る
+  - `world.flushCommands(operator)`：「車両に何も送られない」を確かめるための印（`flush.ts`）。backend がここまでに送った命令が全部 `world.vehicles` に届くまで待つ（印の車両とタスク。ID は `flush` で始まる）。そのあとで `commandsFor` を見る
+  - `givenVehicle`・`givenTask`・`givenSetting`・`testDb()`：前提のデータを作る・DB を確かめる。`givenVehicle` は最後の telemetry を今にする（しないと、オフライン検知が5秒で OFFLINE にする）。「最後の定期報告から 3001 ミリ秒」のような条件は、時間を待たずに `lastHeartbeat` で作る
+- **書き方**：自動割り当ては、API でタスクを作るとその場で走る。「自動割り当てが走る」は「今すぐ割り当て」（`POST /api/dispatch/auto/run`。走っている分が終わってから1回走り、終わってから応答する）で起こす。待ちの理由はタスク一覧（`GET /api/tasks` の `autoDispatchNote`）で見る。同時に起きる操作（DISPATCH-023・024・037・038・045・125）は、2つの操作を外から同時に始め、始めるずれを回ごとに変えてくり返し、どちらの順番でも仕様どおりであることと、そのシナリオの順番が実際に起きたことを確かめる（`test/scenarios/dispatch/races.ts`）。どの順番になったかは、外から見える結果（応答の待ちの理由・履歴・届いた命令・画面への知らせ）で見分ける。DB に書き込めないこと（DISPATCH-026）は、テスト用の DB にトリガーを置いて起こす
+- **テストどうしを干渉させない**：backend は同じファイルの中で立ったままなので、前のテストが起こした非同期の処理（取り消しのあとの自動割り当て、オフライン検知など）が、次のテストの前提を空にしたあとに届くことがある。そのため車両とタスクの ID はテストごとに変える（例：`A031-ASSIGNED`。前のテストの遅れて届いた命令を、`waitForCommand` が拾わないように。緊急停止のラッチなど、backend がメモリに車両ごとに持つ状態も持ち越さないように）。自動割り当ての定期の見回りは、テストの中では走らない（`setupEnv.ts` で1時間にしている）。「見回りを待たずに自動割り当てが走る」は、そのおかげで見分けられる
 - **型**：`backend/test` の型は `npm run lint -w backend` の中で確かめる（`backend/test/tsconfig.json`。src のテストも含む）
-- **時計**：今のコードは `Date.now()`・`new Date()`・`setInterval` を直接使っている（オフライン検知の5秒、自動割り当ての3秒ごとの見回り、手動操縦のタイムアウト、緊急停止の記録をさかのぼる時間）。シナリオのテストは本物の時計のまま、時間に頼らない形（すぐに確かめられること）から書く。時間が条件のシナリオ（5秒届かなければオフライン など）は、`vi.useFakeTimers` を使わずに、層に分けるときに application へ**時計のポート**を入れてから書く（2026-12-02 に決めた）。偽の時計は Prisma・MQTT の内部のタイマーまで止めてしまい、本物の DB とブローカーを使うテストと相性が悪いため
-- **手元での動かし方**：Docker Desktop を起動して `npm run test:scenarios -w backend`（`*.db.test.ts` は `npm run test:db -w backend`）。コンテナを立てるのに5〜10秒かかる（初回はイメージの取得も）。2026-12 に Windows＋Docker Desktop で測ると、Testcontainers の DB への `SELECT 1` は1回 0.6ms（20回の平均）で、Docker の中で回す必要はなかった。同じ PC で `-p 5433:5432` のように小さい番号のポートに出した DB は1回 0.1〜0.3 秒かかった（Testcontainers が使う 32768 以降の番号のポートなら速い。原因は未確認）
-- CI では「DB を使うテスト」のジョブで、`test:db` と `test:scenarios` を回す（GitHub Actions の ubuntu には Docker がある）
+- **時計**：今のコードは `Date.now()`・`new Date()`・`setInterval` を直接使っている（オフライン検知の5秒、自動割り当ての3秒ごとの見回り、手動操縦のタイムアウト、緊急停止の記録をさかのぼる時間）。シナリオのテストは本物の時計のまま、時間に頼らない形（すぐに確かめられること）から書く。時間が条件のシナリオ（5秒届かなければオフライン など）は、`vi.useFakeTimers` を使わずに、層に分けるときに application へ**時計のポート**を入れてから書く（2026-12-02 に決めた）。偽の時計は Prisma・MQTT の内部のタイマーまで止めてしまい、本物の DB とブローカーを使うテストと相性が悪いため。それまでは、DISPATCH-020（3秒ごとの見回り）だけを `src/dispatch/autoDispatchService.test.ts`（中の部品を偽物にした単体テスト）に残している。境目ちょうどの値（定期報告から 3000 ミリ秒・予定日時ちょうど）は、本物の時計では決める時点で少し過ぎるので、シナリオのテストではその分を差し引いて作り、ちょうどの境目は割り当ての決め方の単体テスト（`autoDispatchPlan.scenarios.test.ts`）で確かめる
+- **手元での動かし方**：Docker Desktop を起動して `npm run test:scenarios -w backend`。コンテナを立てるのに5〜10秒かかる（初回はイメージの取得も）。2026-12 に Windows＋Docker Desktop で測ると、Testcontainers の DB への `SELECT 1` は1回 0.6ms（20回の平均）で、Docker の中で回す必要はなかった。同じ PC で `-p 5433:5432` のように小さい番号のポートに出した DB は1回 0.1〜0.3 秒かかった（Testcontainers が使う 32768 以降の番号のポートなら速い。原因は未確認）
+- CI では「DB を使うテスト」のジョブで、`test:scenarios` を回す（GitHub Actions の ubuntu には Docker がある）。本物の DB を使う単体テスト（`*.db.test.ts`・`npm run test:db`）は、行ロックや同時に起きた操作もシナリオのテストで外から確かめられるようになったので無くした
 - 画面の部品は、jsdom の上で Testing Library を使い、利用者に見えるもの（役割・文字）で探して確かめる（見本：`frontend/src/shared/ui/Card.test.tsx`）
 
 ## 17. 生き残った変異の扱い

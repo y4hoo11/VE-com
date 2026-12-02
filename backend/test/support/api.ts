@@ -22,7 +22,8 @@ export interface ApiResponse<T = unknown> {
 export class ApiClient {
   constructor(
     private readonly baseUrl: string,
-    private readonly token?: string,
+    /** ログインでもらったトークン（画面の代わりに Socket.IO でつなぐときにも使う） */
+    readonly token?: string,
     /** ログインした利用者（ログインしていないときは undefined） */
     readonly user?: { id: string; username: string; role: RoleName },
   ) {}

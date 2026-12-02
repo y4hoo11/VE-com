@@ -1,4 +1,4 @@
-// Vitest の globalSetup（test:db と test:scenarios で使う。docs/architecture.md の 16章）
+// Vitest の globalSetup（test:scenarios で使う。docs/architecture.md の 16章）
 // テストのたびに、使い捨ての PostgreSQL と Mosquitto を Testcontainers で立て、DB をいまの形（prisma migrate deploy）にする。
 // 接続先は provide で worker に渡す（setupEnv.ts が環境変数に入れる）。開発用の DB と backend/.env は使わない
 import { execFileSync } from 'node:child_process';

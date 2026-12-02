@@ -15,7 +15,6 @@
     "db:status": "prisma migrate status",
     "db:seed": "prisma db seed",
     "db:baseline": "prisma migrate resolve --applied 20261026011646_init",
-    "test:db": "vitest run --config vitest.db.config.mts",
     "test:mutation": "stryker run",
     "test:scenarios": "vitest run --config vitest.scenarios.config.mts"
   },
@@ -44,6 +43,7 @@
     "@types/node": "^26.6.4",
     "jiti": "^2.7.0",
     "prisma": "^6.19.3",
+    "socket.io-client": "^4.8.4",
     "testcontainers": "12.2.2",
     "tsx": "^4.23.15",
     "typescript": "^5.7.0"

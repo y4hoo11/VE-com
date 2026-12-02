@@ -1,0 +1,18 @@
+# シナリオのテストで使う地点（setupEnv.ts の WAYPOINTS_DIR がこのフォルダの1つ上を指す）。
+# 形は edge_ai/ros2_ws/src/agv_navigation/config/waypoints/*.yaml と同じ。
+# 座標は spec/dispatch/auto-assign.feature の Background（地点「Dock-A」は (0, 0)、「Dock-B」は (10, 0)）と、
+# DISPATCH-062 の「Station-1 (5, 5)」に合わせる。本物の demo_map の座標とは違う
+waypoints:
+  - name: "Dock-A"
+    x: 0.0
+    y: 0.0
+  - name: "Dock-B"
+    x: 10.0
+    y: 0.0
+  - name: "Station-1"
+    x: 5.0
+    y: 5.0
+  - name: "Home"
+    x: -10.0
+    y: -10.0
+    charger: true

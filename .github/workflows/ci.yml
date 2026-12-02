@@ -44,8 +44,8 @@ jobs:
       - name: 依存の向き
         run: npm run depcruise
 
-  # 本物の PostgreSQL と MQTT のブローカーを使うテスト。backend の *.db.test.ts（行ロックや、同時に起きた書き込み）と、
-  # シナリオのテスト（backend/test/scenarios。外の窓口だけを通す）。DB とブローカーは Testcontainers が Docker で立てる
+  # 本物の PostgreSQL と MQTT のブローカーを使うテスト：シナリオのテスト（backend/test/scenarios。外の窓口だけを通す。
+  # 行ロックや、同時に起きた操作もここで確かめる）。DB とブローカーは Testcontainers が Docker で立てる
   db:
     name: DB を使うテスト（PostgreSQL・Mosquitto）
     runs-on: ubuntu-24.04
@@ -62,8 +62,6 @@ jobs:
       - name: Prisma Client を作る
         run: npx prisma generate
         working-directory: backend
-      - name: テスト（Vitest・本物の DB）
-        run: npm run test:db -w backend
       - name: シナリオのテスト（Vitest・本物の DB とブローカー）
         run: npm run test:scenarios -w backend
 
