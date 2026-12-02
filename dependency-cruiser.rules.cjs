@@ -14,11 +14,13 @@ module.exports = [
     to: { pathNot: '(^|/)domain/' },
   },
   {
-    name: 'application-not-to-outer',
-    comment: 'application は入口・出口・起動を知らない。DB や通信のライブラリも直接使わない（ポートを通す）',
+    name: 'application-only-to-allowed',
+    comment:
+      'application から行ってよい先は、domain（@ve-con/domain）・同じコンテキストの application・shared/application だけ。' +
+      'それ以外（入口・出口・起動・ほかのコンテキスト・DB や通信のライブラリ・Node の組み込み）は全部止める（ポートを通す）',
     severity: 'error',
-    from: { path: '(^|/)application/' },
-    to: { path: ['(^|/)(inbound|outbound|main)/', 'node_modules/(@prisma/client|mqtt|express|socket\\.io)(/|$)'] },
+    from: { path: '^src/([^/]+)/application/' },
+    to: { pathNot: ['^src/$1/application/', '^src/shared/application/', '^@ve-con/domain$', '(^|/)node_modules/@ve-con/domain/', '(^|/)packages/domain/'] },
   },
   {
     name: 'inner-not-to-contracts',
@@ -61,7 +63,7 @@ module.exports = [
   },
   {
     name: 'services-not-to-controllers',
-    comment: 'controller（HTTP の入口）でないファイルが controller を import する逆向きの依存。コンテキストのフォルダへ移したので、ファイル名で見る（層に分けて inbound/ に入れたら application-not-to-outer が同じ役をするので消す）',
+    comment: 'controller（HTTP の入口）でないファイルが controller を import する逆向きの依存。コンテキストのフォルダへ移したので、ファイル名で見る（層に分けて inbound/ に入れたら application-only-to-allowed が同じ役をするので消す）',
     severity: 'error',
     from: { pathNot: ['Controller\\.ts$', '(^|/)main/'] },
     to: { path: 'Controller\\.ts$' },

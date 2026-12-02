@@ -1,10 +1,10 @@
 // spec/dispatch/auto-assign.feature のシナリオのテスト。外の窓口（HTTP の API・MQTT・画面の Socket.IO・DB）だけを通す（docs/architecture.md の 16.1）。
 // 自動割り当ては、API でタスクを作るとその場で走る（定期の見回りはテストの中では1時間にしてある）。
 // 「自動割り当てが走る」は、オペレーターの「今すぐ割り当て」（POST /api/dispatch/auto/run）で起こす。
-// 割り当ての決め方そのものの境目（ちょうど 3000 ミリ秒・予定日時ちょうど）は、時計を止められる単体テスト（src/dispatch/autoDispatchPlan.scenarios.test.ts）でも確かめている
+// 割り当ての決め方そのものの境目（ちょうど 3000 ミリ秒・予定日時ちょうど）は、時計を止められる単体テスト（packages/domain/src/dispatch/assignment.scenarios.test.ts）でも確かめている
 //
 // 書いていないもの：
-//   - DISPATCH-020（3秒ごとの見回り）… 時間が過ぎることが条件。時計のポートを入れるまでは src/dispatch/autoDispatchService.test.ts に残す（16.1 の「時計」）
+//   - DISPATCH-020（3秒ごとの見回り）… 時間が過ぎることが条件。見回りのタイマーを偽物にした単体テスト src/dispatch/inbound/autoDispatchScheduler.test.ts で確かめる（16.1 の「時計」）
 import { expect, test } from 'vitest';
 import { LogLevel, TaskStatus, VehicleStatus } from '@prisma/client';
 import { eventually, givenSetting, givenTask, givenVehicle, setupScenario, testDb, type ApiClient } from '../../support';
@@ -177,7 +177,7 @@ test('DISPATCH-009 予定日時がまだ来ていないタスクは待つ', asyn
 test('DISPATCH-060 予定日時ちょうどになったら、割り当てる', async () => {
   const operator = await background();
   await givenVehicle({ id: 'A060' });
-  // 本物の時計なので、割り当てを決める時点では「今」をわずかに過ぎている（ちょうどの境目は autoDispatchPlan.scenarios.test.ts）
+  // 本物の時計なので、割り当てを決める時点では「今」をわずかに過ぎている（ちょうどの境目は assignment.scenarios.test.ts（packages/domain））
   const taskId = await createTask(operator, { scheduledAt: new Date().toISOString() });
   await expectAssigned(taskId, 'A060');
 });
@@ -231,7 +231,7 @@ test('DISPATCH-061 充電場所にいなければ、電池がバッテリー警�
 // 本物の時計なので、割り当てを決める時点では、データを作ってから少し時間が過ぎている。
 // 3001 ミリ秒の行は、作った時点で 3001 ミリ秒前なので、決める時点でも必ず 3000 ミリ秒を超えている。
 // 3000 ミリ秒の行は、ちょうど 3000 にはできないので、決めるまでにかかる時間（CLOCK_SLACK_MS 以内）を差し引いた分だけ前にする。
-// ちょうど 3000 ミリ秒の境目は autoDispatchPlan.scenarios.test.ts（時計を止めた単体テスト）で確かめている
+// ちょうど 3000 ミリ秒の境目は assignment.scenarios.test.ts（packages/domain）（時計を止めた単体テスト）で確かめている
 const CLOCK_SLACK_MS = 1000;
 test.each([
   { elapsedMs: 3000, heartbeatAgoMs: 3000 - CLOCK_SLACK_MS, assigned: true },
@@ -281,7 +281,7 @@ test.each([
 
 // DISPATCH-022 の「書き込む直前の確かめ直し」：割り当てる前の確かめ（タスクを持っていない）を通ったあと、車両をロックして待っている間に、
 // その車両がタスクXを持つ。テストが車両の行をロックして backend を止め、ロックの中で車両AにタスクXを持たせてから放す
-// （dispatchService.ts の、車両をロックしたあとの「ほかのタスクの担当中」の確かめ）
+// （src/dispatch/application/assignTask.ts の、車両をロックしたあとの「ほかのタスクの担当中」の確かめ）
 test.each([
   { how: '自動割り当て' },
   { how: '手動の割り当て' },

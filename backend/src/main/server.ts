@@ -10,7 +10,7 @@ import { mqttClient } from '../shared/config/mqtt';
 import { socketService } from '../shared/socketService';
 import { mqttService } from '../shared/mqttService';
 import { heartbeatService } from '../fleet-monitoring/heartbeatService';
-import { autoDispatchService } from '../dispatch/autoDispatchService';
+import { dispatch } from './dispatch';
 import { manualDriveService } from '../remote-operation/manualDriveService';
 
 /** Express の app と HTTP サーバーを作り、通信と見回りを始める。listen はしない */
@@ -43,9 +43,10 @@ export function startBackend() {
 
   // 通信サービスの初期化
   socketService.init(httpServer);
+  mqttService.onTaskProgress(dispatch.taskProgressReceiver); // agv/{id}/task は運行管理の入口へ
   mqttService.init();
   heartbeatService.start();
-  autoDispatchService.start();
+  dispatch.scheduler.start();
 
   return { app, httpServer };
 }
@@ -53,7 +54,7 @@ export function startBackend() {
 /** 見回りを止め、HTTP・MQTT・DB の接続を閉じる（テストで backend を閉じるとき） */
 export async function stopBackend() {
   heartbeatService.stop();
-  autoDispatchService.stop();
+  dispatch.scheduler.stop();
   manualDriveService.stop();
   await socketService.close();
   await mqttClient.endAsync();

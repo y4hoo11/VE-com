@@ -5,7 +5,6 @@ import { socketService } from './socketService';
 import { prisma } from './config/database';
 import { VehicleStatus, LogLevel } from '@prisma/client';
 import type { VehicleClearancePayload, VehicleTelemetryExtra } from './types';
-import { taskProgressService } from '../dispatch/taskProgressService';
 import { emergencyState } from '../safety/emergencyState';
 import { requestDispatch } from '../dispatch/dispatchTrigger';
 
@@ -71,7 +70,17 @@ function pickTelemetryExtra(m: Record<string, unknown>): VehicleTelemetryExtra |
   return Object.keys(out).length ? (out as VehicleTelemetryExtra) : undefined;
 }
 
+// agv/{id}/task を渡す先（運行管理の入口。main/server.ts が登録する。shared からコンテキストを import しないため）
+type TaskProgressReceiver = (vehicleId: string, message: Record<string, unknown>) => Promise<void>;
+
 class MqttService {
+  private taskProgressReceiver: TaskProgressReceiver | null = null;
+
+  /** agv/{id}/task（タスクの進捗）を受け取ったら呼ぶ口を登録する */
+  onTaskProgress(receiver: TaskProgressReceiver) {
+    this.taskProgressReceiver = receiver;
+  }
+
   // 車両ID → やりかけの移動（タスク・地点へ移動・待ち行列）があるか。PC1 の telemetry から覚える
   private pendingMove = new Map<string, boolean>();
 
@@ -220,8 +229,8 @@ class MqttService {
             timestamp: createdLog.timestamp.toISOString(),
           });
         } else if (topic.endsWith('/task')) {
-          // タスクの進捗（docs/agv_protocol.md 2-4）
-          await taskProgressService.handle(agvId, message);
+          // タスクの進捗（docs/agv_protocol.md 2-4）は運行管理の入口（dispatch/inbound/taskProgressReceiver.ts）に渡すだけ
+          await this.taskProgressReceiver?.(agvId, message);
         } else if (topic.endsWith('/clearance')) {
           // LiDAR で見えている物の 8 方向の距離（2-7）。DB には保存せず、画面に流すだけ
           const c = readClearance(message);

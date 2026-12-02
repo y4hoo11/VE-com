@@ -13,7 +13,14 @@ permissions:
 
 jobs:
   stryker:
-    name: 変異テスト（StrykerJS・backend）
+    # domain（packages/domain。厳しく見る）と backend の application（知らせるだけ）を別々に回す
+    name: 変異テスト（StrykerJS・${{ matrix.dir }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { dir: packages/domain, key: domain }
+          - { dir: backend, key: backend }
     runs-on: ubuntu-24.04
     env:
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci # prisma generate が読む。DB にはつながない
@@ -31,17 +38,17 @@ jobs:
       - name: 前回の結果を取り出す
         uses: actions/cache/restore@v4.2.3
         with:
-          path: backend/reports/stryker-incremental.json
-          key: stryker-incremental-${{ github.run_id }}
-          restore-keys: stryker-incremental-
+          path: ${{ matrix.dir }}/reports/stryker-incremental.json
+          key: stryker-incremental-${{ matrix.key }}-${{ github.run_id }}
+          restore-keys: stryker-incremental-${{ matrix.key }}-
       - name: 変異テスト
-        working-directory: backend
+        working-directory: ${{ matrix.dir }}
         run: |
           # cron は UTC の 18:00（日本時間の翌日 3:00）なので、日付は日本時間で見る
           if [ "$(TZ=Asia/Tokyo date +%d)" = "01" ]; then npm run test:mutation -- --force; else npm run test:mutation; fi
       - name: 結果の要約を出す（Actions の画面の Summary に出る）
         if: always()
-        working-directory: backend
+        working-directory: ${{ matrix.dir }}
         run: |
           node -e '
             const fs = require("fs");
@@ -60,14 +67,14 @@ jobs:
         if: always()
         uses: actions/cache/save@v4.2.3
         with:
-          path: backend/reports/stryker-incremental.json
-          key: stryker-incremental-${{ github.run_id }}
+          path: ${{ matrix.dir }}/reports/stryker-incremental.json
+          key: stryker-incremental-${{ matrix.key }}-${{ github.run_id }}
       - name: 結果の HTML を残す
         if: always()
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: stryker-report
-          path: backend/reports/mutation/
+          name: stryker-report-${{ matrix.key }}
+          path: ${{ matrix.dir }}/reports/mutation/
           retention-days: 30
 
   mutmut:
