@@ -27,7 +27,7 @@ DB の列や MQTT の項目との対応は、ここではなく `docs/data-dicti
 | 車両への命令 | 運行管理システムが車両に送る指示。割り当ての命令・中止の命令・緊急停止の命令・緊急状態の解除の命令・一時停止の命令がある | `TASK_ASSIGN`・`CANCEL_TASK`・`EMERGENCY_STOP`・`CLEAR_EMERGENCY`・`PAUSE` | fleet-monitoring・dispatch・safety |
 | 車両の記録 | 車両ごとに残す出来事の記録。画面で見られる。重さとして、お知らせ・警告・異常のどれかを付ける | `VehicleLog`（`LogLevel` の `INFO`・`WARN`・`ERROR`） | fleet-monitoring |
 | 運行管理システム | 全車両のタスクの割り当て・記録・設定を受け持つしくみ。従業員がそれぞれの端末のブラウザーで使う。車両との通信網もここにある。1台の機械とは限らない | backend・frontend・DB・MQTT ブローカー（PC2） | 全体 |
-| 自律走行PC | 工場に1台。各車両の位置を知り、経路を決め、走行の指令を出して走らせる。各車両の定期報告も、ここから運行管理システムに送る。<br># 問い: 今の実装は1台の車両だけを受け持つ作り。工場に1台で全車両を受け持つには作り直しが要る（車両側の担当と相談） | PC1（edge_ai。Nav2・mission_manager・mqtt_bridge） | fleet-monitoring・vehicle-control |
+| 自律走行PC | 車両の位置を知り、経路を決め、走行の指令を出して走らせる。車両の定期報告も、ここから運行管理システムに送る。**今は、1台の自律走行PC が1台の車両を受け持つ**（作り直す予定はない。2026-12-02 に決めた）。今後の展望として、1台で複数の車両を受け持てるようにすることを掲げる | PC1（edge_ai。Nav2・mission_manager・mqtt_bridge） | fleet-monitoring・vehicle-control |
 | 走行の指令 | 自律走行PC が車体に送り続ける、今この速さ・向きで進め、という細かい指示。途切れると車体が自分で止まる。「車両への命令」（運行管理システムから送る、タスクの割り当て・中止など）とは別物 | `/cmd_vel` | vehicle-control・safety |
 | つながっている | 車両が通信断でなく、運行管理システムが車両との通信網につながっていること | `vehicle.online`・`mqtt` | fleet-monitoring |
 | 開発者向けの記録 | 運行管理システムが動作の様子を残す記録。画面には出ない | サーバーのログ | ― |
