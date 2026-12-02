@@ -1,17 +1,22 @@
 // main/server.ts
 // backend を組み立てる（起動）。app.ts（本番）と、シナリオのテスト（backend/test/support）の両方から使う。
-// 業務のルールは書かない（docs/architecture.md の 11章）
+// 業務のルールは書かない（docs/architecture.md の 11章）。各コンテキストの組み立ては main/<コンテキスト>.ts。
+// ここでは、通信の土台（shared の Socket.IO のサーバー・MQTT の受信）に、各コンテキストの入口をつなぐ
 import express from 'express';
 import { createServer } from 'http';
 import cors from 'cors';
 import routes from './routes';
 import { prisma } from '../shared/config/database';
 import { mqttClient } from '../shared/config/mqtt';
-import { socketService } from '../shared/socketService';
-import { mqttService } from '../shared/mqttService';
-import { heartbeatService } from '../fleet-monitoring/heartbeatService';
+import { socketServer } from '../shared/socketServer';
+import { MqttInbox } from '../shared/mqttInbox';
+import { startSystemStatus } from '../shared/systemStatus';
+import { authenticate } from '../auth/middleware/auth';
+import { startActiveMapPublishing } from '../map/activeMap';
 import { dispatch } from './dispatch';
-import { manualDriveService } from '../remote-operation/manualDriveService';
+import { safety } from './safety';
+import { fleetMonitoring } from './fleetMonitoring';
+import { remoteOperation } from './remoteOperation';
 
 /** Express の app と HTTP サーバーを作り、通信と見回りを始める。listen はしない */
 export function startBackend() {
@@ -32,7 +37,7 @@ export function startBackend() {
   app.get('/api/health', async (req, res) => {
     try {
       await prisma.$queryRaw`SELECT 1`;
-      res.json({ status: 'ok', database: 'connected', mqtt: mqttService.isConnected() ? 'connected' : 'disconnected' });
+      res.json({ status: 'ok', database: 'connected', mqtt: mqttClient.connected ? 'connected' : 'disconnected' });
     } catch (error) {
       res.status(500).json({ status: 'error', database: 'disconnected', error });
     }
@@ -41,22 +46,41 @@ export function startBackend() {
   // APIルーティングの登録 (/api/...)
   app.use('/api', routes);
 
-  // 通信サービスの初期化
-  socketService.init(httpServer);
-  mqttService.onTaskProgress(dispatch.taskProgressReceiver); // agv/{id}/task は運行管理の入口へ
-  mqttService.init();
-  heartbeatService.start();
+  // 画面（Socket.IO）：つながった画面に接続状態を知らせ、各コンテキストが画面から受ける命令をつなぐ
+  startSystemStatus(mqttClient);
+  socketServer.onConnection(safety.socketHandlers);
+  socketServer.onConnection(remoteOperation.socketHandlers);
+  socketServer.init(httpServer, authenticate);
+
+  // 車両（MQTT の受信）：種類ごとに各コンテキストの入口へ（shared/mqttInbox.ts）。
+  // 渡し方は入口が決める：緊急停止・経路・障害物の距離は列に入れずすぐ、定期報告は最新の1件だけ、ほかは車両ごとに1列で届いた順に
+  const inbox = new MqttInbox(mqttClient);
+  const fleet = fleetMonitoring.mqttReceivers;
+  inbox.on('telemetry', fleet.telemetry);
+  inbox.on('emergency', safety.emergencyReceiver);
+  inbox.on('task', { receive: dispatch.taskProgressReceiver }); // タスクの進捗は運行管理の入口へ（列で届いた順に）
+  inbox.on('path', fleet.path);
+  inbox.on('online', fleet.online);
+  inbox.on('clearance', fleet.clearance);
+  inbox.on('map', fleet.map);
+  inbox.init();
+  // 購読のあとに、使う地図を配る（シナリオのテストは、地図が届いたことで購読が済んだと判断する）
+  startActiveMapPublishing();
+
+  // 見回り
+  fleetMonitoring.offlineWatcher.start();
   dispatch.scheduler.start();
+  remoteOperation.watcher.start();
 
   return { app, httpServer };
 }
 
 /** 見回りを止め、HTTP・MQTT・DB の接続を閉じる（テストで backend を閉じるとき） */
 export async function stopBackend() {
-  heartbeatService.stop();
+  fleetMonitoring.offlineWatcher.stop();
   dispatch.scheduler.stop();
-  manualDriveService.stop();
-  await socketService.close();
+  remoteOperation.watcher.stop();
+  await socketServer.close();
   await mqttClient.endAsync();
   await prisma.$disconnect();
 }

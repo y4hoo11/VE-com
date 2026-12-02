@@ -5,7 +5,7 @@ import bcrypt from 'bcryptjs';
 import { Prisma, Role } from '@prisma/client';
 import { prisma } from '../shared/config/database';
 import { BCRYPT_ROUNDS } from './config/auth';
-import { socketService } from '../shared/socketService';
+import { socketServer } from '../shared/socketServer';
 
 const USERNAME_MAX = 32;
 const PASSWORD_MIN = 8;
@@ -73,7 +73,7 @@ export const createUser = async (req: Request, res: Response) => {
       data: { username, email, role, passwordHash: await bcrypt.hash(password, BCRYPT_ROUNDS) },
       select: PUBLIC_FIELDS,
     });
-    socketService.broadcastUsersChanged();
+    socketServer.broadcast('users:changed');
     res.status(201).json(user);
   } catch (error) {
     const dup = duplicateMessage(error);
@@ -125,9 +125,9 @@ export const updateUser = async (req: Request, res: Response) => {
     }
 
     const user = await prisma.user.update({ where: { id }, data, select: PUBLIC_FIELDS });
-    socketService.broadcastUsersChanged();
+    socketServer.broadcast('users:changed');
     // 権限が変わったら、その人の画面を再接続させて最新の権限にする
-    if (roleChanged) socketService.disconnectUser(id);
+    if (roleChanged) socketServer.disconnectUser(id);
     res.json(user);
   } catch (error) {
     const dup = duplicateMessage(error);
@@ -153,8 +153,8 @@ export const deleteUser = async (req: Request, res: Response) => {
     }
 
     await prisma.user.delete({ where: { id } });
-    socketService.broadcastUsersChanged();
-    socketService.disconnectUser(id); // ログイン中なら、すぐにログイン画面へ戻す
+    socketServer.broadcast('users:changed');
+    socketServer.disconnectUser(id); // ログイン中なら、すぐにログイン画面へ戻す
     res.json({ ok: true });
   } catch (error) {
     console.error('ユーザーの削除エラー:', error);

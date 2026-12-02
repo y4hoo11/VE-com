@@ -3,13 +3,13 @@
 // ここは application（ユースケース）。ポートを偽物に差し替えた単体テスト（src/dispatch/application/*.test.ts）で調べる。
 //   application は結果を知らせるだけにする（しきい値で止めない。17章）。
 // シナリオのテスト（test/scenarios。本物の DB とブローカー）は、変異ごとに回すと重いので使わない。
-// 運行管理（dispatch）は全部層に分けたので、application のユースケースを全部対象にする（ポート・イベントの型を除く）。ほかのコンテキストは、層に分けたら足す
+// 層に分けたコンテキスト（運行管理・安全・車両の状態監視・遠隔操作）の application のユースケースを全部対象にする（ポート・イベントの型を除く）。ほかのコンテキストは、層に分けたら足す
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {
   testRunner: 'vitest',
   vitest: { configFile: 'vitest.config.ts' },
   plugins: ['@stryker-mutator/vitest-runner'],
-  mutate: ['src/dispatch/application/*.ts', '!src/dispatch/application/*.test.ts', '!src/dispatch/application/*.testing.ts', '!src/dispatch/application/ports.ts', '!src/dispatch/application/events.ts'],
+  mutate: ['dispatch', 'safety', 'fleet-monitoring', 'remote-operation'].flatMap((c) => [`src/${c}/application/*.ts`, `!src/${c}/application/*.test.ts`, `!src/${c}/application/*.testing.ts`, `!src/${c}/application/ports.ts`, `!src/${c}/application/events.ts`]),
   coverageAnalysis: 'perTest',
   incremental: true,
   incrementalFile: 'reports/stryker-incremental.json',

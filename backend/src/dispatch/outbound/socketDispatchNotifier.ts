@@ -5,7 +5,7 @@ import type { VehicleStatus } from '@prisma/client';
 import type { TaskProgressPayload } from '../../shared/types';
 import type { DispatchEvent } from '../application/events';
 
-/** 画面へ送る口（shared/socketService.ts の socketService が満たす） */
+/** 画面へ送る口（main/dispatch.ts が shared/socketServer.ts の broadcast で作る） */
 export interface ScreenBroadcaster {
   broadcastTasksChanged(): void;
   broadcastVehicleUpdate(update: { id: string; status: VehicleStatus; emergencyReason?: string | null }): void;

@@ -5,11 +5,11 @@
 import { Request, Response } from 'express';
 import { ChangeRequestStatus, Prisma, ReviewDecision, Role, SettingCategory } from '@prisma/client';
 import { prisma } from '../shared/config/database';
-import { socketService } from '../shared/socketService';
-import { DEFAULT_MAP_ID, isMapId, MAP_SETTING_KEY, mqttService } from '../shared/mqttService';
+import { socketServer } from '../shared/socketServer';
+import { DEFAULT_MAP_ID, isMapId, MAP_SETTING_KEY, publishActiveMap } from '../map/activeMap';
 import { loadOpsSettings } from './settingsController';
 import { AUTO_DISPATCH_DEFAULT, AUTO_DISPATCH_KEY } from '../dispatch/outbound/autoDispatchSetting';
-import { requestDispatch } from '../dispatch/dispatchTrigger';
+import { settingsEvents } from './events';
 
 type Item = {
   label: string;
@@ -29,7 +29,7 @@ export const SETTING_ITEMS: Record<string, Item> = {
   maxSpeed: { label: '最高速度', rank: 3, dbKey: 'agv.max_speed_kmh', def: '5', num: { min: 1, max: 6 } }, // km/h（以前の agv.max_speed は m/s なので使わない）
   obstacle: { label: '障害物検知で減速・停止を始める距離', rank: 3, dbKey: 'agv.obstacle_distance', def: '0.45', num: { min: 0.2, max: 2 } },
   keepout: { label: '立入禁止エリアの追加・削除', rank: 3, dbKey: 'map.keepout_zones', def: '未設定' },
-  // 変更すると全車両の地図が切り替わる（mqttService.publishActiveMap。車両は止まってから切り替える）
+  // 変更すると全車両の地図が切り替わる（map/activeMap.ts の publishActiveMap。車両は止まってから切り替える）
   map: { label: '使用する地図の切り替え', rank: 2, dbKey: MAP_SETTING_KEY, def: DEFAULT_MAP_ID },
   // ON にすると、割り当て待ちのタスクを出発地に一番近い空き車両へ自動で割り当てる（dispatch/application/runAutoDispatch.ts）
   // 【仮】ランクは setting_classification.xlsx にまだ無いので仮に L2
@@ -83,8 +83,8 @@ async function writeSetting(tx: Prisma.TransactionClient, key: string, value: st
 
 async function broadcastSettings() {
   const [ops, values] = await Promise.all([loadOpsSettings(), loadSettingValues()]);
-  socketService.broadcastSettingsChanged({ ops, values });
-  requestDispatch('設定の変更'); // 自動割り当ての ON/OFF・電池のしきい値・地図が変わったかもしれない
+  socketServer.broadcast('settings:changed', { ops, values });
+  settingsEvents.publish({ type: 'SettingsChanged' }); // 自動割り当ての ON/OFF・電池のしきい値・地図が変わったかもしれない（main/ が運行管理につなぐ）
 }
 
 const withReviews = { reviews: { orderBy: { createdAt: 'asc' } } } satisfies Prisma.SettingChangeRequestInclude;
@@ -170,7 +170,7 @@ export const createChangeRequest = async (req: Request, res: Response) => {
       },
       include: withReviews,
     });
-    socketService.broadcastChangeRequestsChanged();
+    socketServer.broadcast('change-requests:changed');
     res.status(201).json(toJson(created));
   } catch (e) {
     console.error('申請の作成エラー:', e);
@@ -205,7 +205,7 @@ export const reviewChangeRequest = async (req: Request, res: Response) => {
       prisma.settingChangeReview.create({ data: { requestId: id, userId: user.id, reviewerName: user.username, decision, comment: comment || null } }),
       prisma.settingChangeRequest.update({ where: { id }, data: { status } }),
     ]);
-    socketService.broadcastChangeRequestsChanged();
+    socketServer.broadcast('change-requests:changed');
     res.json(toJson((await findRequest(id))!));
   } catch (e) {
     console.error('承認の処理エラー:', e);
@@ -223,7 +223,7 @@ export const withdrawChangeRequest = async (req: Request, res: Response) => {
     if (r.requestedByUserId !== user.id) return fail(res, 403, '自分の申請だけ取り下げられます');
     if (r.status !== ChangeRequestStatus.PENDING) return fail(res, 409, '承認待ちの申請だけ取り下げられます');
     await prisma.settingChangeRequest.update({ where: { id }, data: { status: ChangeRequestStatus.WITHDRAWN } });
-    socketService.broadcastChangeRequestsChanged();
+    socketServer.broadcast('change-requests:changed');
     res.json(toJson((await findRequest(id))!));
   } catch (e) {
     console.error('申請の取り下げエラー:', e);
@@ -262,8 +262,8 @@ export const applyChangeRequest = async (req: Request, res: Response) => {
       });
     });
     await broadcastSettings();
-    socketService.broadcastChangeRequestsChanged();
-    if (r.settingKey === 'map') mqttService.publishActiveMap(r.requestedValue); // 全車両の地図を切り替える
+    socketServer.broadcast('change-requests:changed');
+    if (r.settingKey === 'map') publishActiveMap(r.requestedValue); // 全車両の地図を切り替える
     res.json(toJson((await findRequest(id))!));
   } catch (e) {
     console.error('設定の変更エラー:', e);
@@ -316,8 +316,8 @@ export const directChange = async (req: Request, res: Response) => {
       });
     });
     await broadcastSettings();
-    socketService.broadcastChangeRequestsChanged();
-    if (key === 'map') mqttService.publishActiveMap(value); // 全車両の地図を切り替える
+    socketServer.broadcast('change-requests:changed');
+    if (key === 'map') publishActiveMap(value); // 全車両の地図を切り替える
     res.status(201).json(toJson(created));
   } catch (e) {
     console.error('設定の直接変更エラー:', e);

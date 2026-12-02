@@ -120,7 +120,7 @@ const SPEEDS = [
 const SEND_MS = 200;
 
 // 自動で戻る異常（自己位置を見失った・障害物で進めないなど）。手で動かして立て直せるよう、操縦は許す。
-// サーバー（backend/src/safety/emergencyState.ts）と同じ一覧
+// サーバー（packages/domain/src/safety/emergency.ts の RECOVERABLE_EMERGENCY_CODES）と同じ一覧
 const RECOVERABLE = new Set(['LOCALIZATION_LOST', 'BLOCKED', 'US_STOP', 'COMM_LOST']);
 
 function whyCannotDrive(v: Vehicle) {

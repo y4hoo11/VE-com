@@ -1,4 +1,4 @@
-// dispatch/inbound/httpParams.ts
+// shared/httpParams.ts
 // HTTP の値（パス・クエリ・本文）を読むための小さな道具
 
 /** string | string[] から、単一の string を取り出す（無ければ undefined） */

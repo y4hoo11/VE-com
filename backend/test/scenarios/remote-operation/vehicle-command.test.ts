@@ -1,0 +1,83 @@
+// 単発の命令（一時停止・再開・積み降ろし完了・地点へ移動・ホームへ戻る・現在地の設定）の今の動きを外から固定するテスト。
+// シナリオ（spec/remote-operation/）はまだ無いので、ID は付けず「（今の動き）」の名前にする。
+// 外の窓口（画面の Socket.IO・MQTT・DB）だけを通す（docs/architecture.md の 16.1）
+//
+// 書いていないもの：
+//   - ブローカーにつながっていないときの返事（「命令がまだ車両に届いていません」）… テストの中でブローカーとの接続だけを切る手段が無い
+import { expect, test } from 'vitest';
+import { LogLevel, TaskStatus, VehicleStatus } from '@prisma/client';
+import { eventually, givenTask, givenVehicle, setupScenario, testDb } from '../../support';
+
+const world = setupScenario();
+
+test.each([
+  ['PAUSE', {}, { action: 'PAUSE' }, '一時停止'],
+  ['RESUME', {}, { action: 'RESUME' }, '再開'],
+  ['CONFIRM', {}, { action: 'CONFIRM' }, '積み降ろし完了'],
+  ['RETURN_HOME', {}, { type: 'RETURN_HOME' }, 'ホームへ戻る'],
+  ['GOTO', { target: ' Dock-B ' }, { type: 'GOTO', target: 'Dock-B' }, 'Dock-B へ移動'],
+  ['GOTO', { x: 1.234, y: -2 }, { type: 'GOTO', x: 1.234, y: -2 }, '(1.23, -2.00) へ移動'],
+  ['SET_POSE', { x: 1, y: 2, theta: Math.PI / 2 }, { action: 'SET_POSE', x: 1, y: 2, theta: Math.PI / 2 }, '現在地を設定（x 1.00 / y 2.00 / 向き 90°）'],
+] as const)('（今の動き）%s %j を送ると、命令を送って記録に残す', async (type, extra, command, desc) => {
+  const id = `C-${type}-${Object.keys(extra).join('')}`;
+  await givenVehicle({ id });
+  const operator = await world.api.loginAs('OPERATOR');
+  const screen = await world.openScreen(operator);
+  expect(await screen.emit('vehicle_command', { vehicleId: id, type, ...extra })).toEqual({ ok: true });
+  expect(await world.vehicles.waitForCommand(id)).toEqual(command);
+  await eventually(async () => {
+    const logs = await testDb().vehicleLog.findMany({ where: { vehicleId: id } });
+    expect(logs.map((l) => ({ level: l.logLevel, message: l.message }))).toEqual([
+      { level: LogLevel.INFO, message: `${desc}を指示しました（操作: ${operator.user!.username}）` },
+    ]);
+  });
+});
+
+test.each([
+  ['閲覧者', 'VIEWER', { vehicleId: 'C-x', type: 'PAUSE' }, '閲覧のみの権限では操作できません'],
+  ['車両IDが無い', 'OPERATOR', { type: 'PAUSE' }, '車両IDが指定されていません'],
+  ['命令の種類が違う', 'OPERATOR', { vehicleId: 'C-x', type: 'JUMP' }, '命令の種類が正しくありません'],
+  ['移動先が無い', 'OPERATOR', { vehicleId: 'C-x', type: 'GOTO', x: 1 }, '移動先が指定されていません'],
+  ['現在地が足りない', 'OPERATOR', { vehicleId: 'C-x', type: 'SET_POSE', x: 1, y: 2 }, '現在地の指定が正しくありません'],
+  ['未登録の車両', 'OPERATOR', { vehicleId: 'C-none', type: 'PAUSE' }, '車両が見つかりません'],
+] as const)('（今の動き）単発の命令を断る：%s', async (_label, role, data, error) => {
+  await givenVehicle({ id: 'C-x' });
+  const user = await world.api.loginAs(role);
+  const screen = await world.openScreen(user);
+  expect(await screen.emit('vehicle_command', data)).toEqual({ ok: false, error });
+  await world.flushCommands(await world.api.loginAs('OPERATOR', '印を送る人'));
+  // 前のテストの命令が遅れて届くことがあるので、この車両の分だけを見る（16.1）
+  expect([...world.vehicles.commandsFor('C-x'), ...world.vehicles.commandsFor('C-none')]).toEqual([]);
+  expect(await testDb().vehicleLog.count({ where: { vehicleId: 'C-x' } })).toBe(0);
+});
+
+test.each([
+  ['通信断', VehicleStatus.OFFLINE, 'オフラインの車両には送れません'],
+  ['異常停止中', VehicleStatus.ERROR, '異常中の車両には送れません。先に緊急状態を解除してください'],
+])('（今の動き）%s の車両には送れない', async (_label, status, error) => {
+  const id = `C-${status}`;
+  await givenVehicle({ id, status });
+  const operator = await world.api.loginAs('OPERATOR');
+  const screen = await world.openScreen(operator);
+  expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'RESUME' })).toEqual({ ok: false, error });
+});
+
+test.each([
+  ['GOTO', { target: 'Dock-B' }],
+  ['RETURN_HOME', {}],
+  ['SET_POSE', { x: 0, y: 0, theta: 0 }],
+] as const)('（今の動き）移動の命令（%s）は、タスクを実行中・手動操縦中の車両には送れない。一時停止などは送れる', async (type, extra) => {
+  const busy = `C-busy-${type}`;
+  await givenVehicle({ id: busy, status: VehicleStatus.RUNNING });
+  await givenTask({ id: `T-${busy}`, status: TaskStatus.IN_PROGRESS, assignedVehicleId: busy });
+  const driving = `C-driving-${type}`;
+  await givenVehicle({ id: driving });
+  const operator = await world.api.loginAs('OPERATOR');
+  const screen = await world.openScreen(operator);
+  expect(await screen.emit('manual_drive_start', { vehicleId: driving })).toEqual({ ok: true });
+
+  expect(await screen.emit('vehicle_command', { vehicleId: busy, type, ...extra })).toEqual({ ok: false, error: 'タスクを実行中です。先にタスクを中止してください' });
+  expect(await screen.emit('vehicle_command', { vehicleId: driving, type, ...extra })).toEqual({ ok: false, error: '手動操縦中です。操縦をやめてから操作してください' });
+  expect(await screen.emit('vehicle_command', { vehicleId: busy, type: 'PAUSE' })).toEqual({ ok: true });
+  expect(await screen.emit('vehicle_command', { vehicleId: driving, type: 'CONFIRM' })).toEqual({ ok: true });
+});

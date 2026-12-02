@@ -40,7 +40,7 @@ module.exports = [
   // どのコンテキストがどれを使ってよいかは、層に分けるときに決めて、ここに足す。今は決まっているものだけ
   {
     name: 'shared-not-to-contexts',
-    comment: 'shared（全コンテキストの共通の土台）は、どのコンテキストの中にも依存しない。今の mqttService・socketService は仮置きなので既知の違反に入っている',
+    comment: 'shared（全コンテキストの共通の土台）は、どのコンテキストの中にも依存しない。（前の mqttService・socketService は、MQTT の受信と Socket.IO のサーバーだけを残して各コンテキストへ分けた）',
     severity: 'error',
     // パスは各ワークスペースの src からの位置で見る（shared の中に map/ などを作っても当たらないように）。frontend のコンテキストは features/ の下
     from: { path: '^src/shared/' },
@@ -56,7 +56,7 @@ module.exports = [
   // ---- 今のコードで見つかっている問題（architecture 11.2）----
   {
     name: 'no-circular',
-    comment: '循環依存（今は mqttService ↔ socketService など）',
+    comment: '循環依存',
     severity: 'error',
     from: {},
     to: { circular: true },

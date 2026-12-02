@@ -2,13 +2,14 @@
 // 運行管理（dispatch）を組み立てる（DI）。出口の実装をポートに差し、ユースケースと入口を作る。業務のルールは書かない（docs/architecture.md の 11・12章）
 import { prisma } from '../shared/config/database';
 import { mqttClient } from '../shared/config/mqtt';
-import { socketService } from '../shared/socketService';
-import { DEFAULT_MAP_ID, MAP_SETTING_KEY } from '../shared/mqttService';
+import { socketServer } from '../shared/socketServer';
+import { recordVehicleLog } from '../shared/outbound/prismaVehicleLogWriter';
+import { DEFAULT_MAP_ID, MAP_SETTING_KEY } from '../map/activeMap';
 import { PrismaUnitOfWork } from '../shared/outbound/prismaUnitOfWork';
 import { systemClock } from '../shared/outbound/systemClock';
 import { consoleLogger } from '../shared/outbound/consoleLogger';
 import { loadOpsSettings } from '../settings/settingsController';
-import { onDispatchRequest } from '../dispatch/dispatchTrigger';
+import { settingsEvents } from '../settings/events';
 import type { DispatchEvent, DispatchEventPublisher } from '../dispatch/application/events';
 import { makeAssignTask } from '../dispatch/application/assignTask';
 import { makeCancelTask } from '../dispatch/application/cancelTask';
@@ -24,13 +25,18 @@ import { PrismaDispatchSettings } from '../dispatch/outbound/prismaDispatchSetti
 import { MqttVehicleCommands } from '../dispatch/outbound/mqttVehicleCommands';
 import { SocketVehicleLog } from '../dispatch/outbound/socketVehicleLog';
 import { SocketDispatchNotifier } from '../dispatch/outbound/socketDispatchNotifier';
-import { vehicleConditions, waypoints } from '../dispatch/outbound/otherContexts';
+import { makeVehicleConditions, waypoints } from '../dispatch/outbound/otherContexts';
 import { AutoDispatchScheduler } from '../dispatch/inbound/autoDispatchScheduler';
 import { makeCancelTaskHandler } from '../dispatch/inbound/cancelTaskHandler';
 import { makeAutoDispatchHandlers } from '../dispatch/inbound/autoDispatchHandlers';
 import { presentAutoDispatchNote } from '../dispatch/inbound/presenters';
 import { makeTaskHandlers } from '../dispatch/inbound/taskHandlers';
 import { makeTaskProgressReceiver } from '../dispatch/inbound/taskProgressReceiver';
+import type { LogLevel } from '@prisma/client';
+import { vehicleLogWriter } from './shared';
+import { safety } from './safety';
+import { fleetMonitoring } from './fleetMonitoring';
+import { remoteOperation } from './remoteOperation';
 
 const AUTO_DISPATCH_INTERVAL_MS = Number(process.env.AUTO_DISPATCH_INTERVAL_MS) || 3000;
 
@@ -40,8 +46,17 @@ function createDispatch() {
   const reader = new PrismaDispatchReader(prisma);
   const settings = new PrismaDispatchSettings(prisma, { loadBatteryThresholds: loadOpsSettings, mapSettingKey: MAP_SETTING_KEY, defaultMapId: DEFAULT_MAP_ID });
   const commands = new MqttVehicleCommands(mqttClient);
-  const vehicleLog = new SocketVehicleLog((id, level, message) => socketService.recordLog(id, level, message));
-  const notifier = new SocketDispatchNotifier(socketService);
+  const vehicleLog = new SocketVehicleLog((vehicleId, level: LogLevel, message) => recordVehicleLog(vehicleLogWriter, { vehicleId, level, message }));
+  const notifier = new SocketDispatchNotifier({
+    broadcastTasksChanged: () => socketServer.broadcast('tasks:changed'),
+    broadcastVehicleUpdate: (update) => socketServer.broadcast('vehicle:update', update),
+    broadcastTaskProgress: (payload) => socketServer.broadcast('task:progress', payload),
+  });
+  const vehicleConditions = makeVehicleConditions({
+    isManualDriving: remoteOperation.isDriving,
+    hasLatchedEmergency: (id) => safety.latch.hasLatched(id),
+    pendingMove: fleetMonitoring.pendingMove,
+  });
   const clock = systemClock;
   const logger = consoleLogger;
 
@@ -64,9 +79,21 @@ function createDispatch() {
   const taskProgress = makeTaskProgress({ uow, reader, vehicleLog, clock, logger });
 
   // ---- 入口 ----
-  const scheduler = new AutoDispatchScheduler({ run: runAutoDispatch, events, clock, intervalMs: AUTO_DISPATCH_INTERVAL_MS, onRequest: onDispatchRequest });
-  // 車両が空いた・タスクを作った・変えたら、見回りを待たずに自動割り当てをやり直す。
-  // ほかのコンテキスト（MQTT の受信・手動操縦・設定）からのきっかけは、まだ dispatchTrigger.ts の requestDispatch を通る（onRequest）
+  // ほかのコンテキストのイベントで、見回りを待たずに自動割り当てをやり直す（見回りを始めるときに購読する）：
+  // 定期報告で車両の状態が変わった（車両の状態監視）・手動操縦が終わった（遠隔操作）・設定が変わった（設定と承認）
+  const onOtherContexts = (kick: (reason: string) => void) => {
+    fleetMonitoring.events.subscribe((e) => {
+      if (e.type === 'VehicleStatusReported') kick('車両の状態の変化');
+    });
+    remoteOperation.events.subscribe((e) => {
+      if (e.type === 'ManualDriveEnded') kick('手動操縦の終了');
+    });
+    settingsEvents.subscribe((e) => {
+      if (e.type === 'SettingsChanged') kick('設定の変更');
+    });
+  };
+  const scheduler = new AutoDispatchScheduler({ run: runAutoDispatch, events, clock, intervalMs: AUTO_DISPATCH_INTERVAL_MS, onRequest: onOtherContexts });
+  // 運行管理の中のイベント：車両が空いた・タスクを作った・変えたら、見回りを待たずに自動割り当てをやり直す
   const KICK: Partial<Record<DispatchEvent['type'], string>> = {
     VehicleFreed: 'タスクの中止で車両が空いた',
     TaskCreated: 'タスクの作成',

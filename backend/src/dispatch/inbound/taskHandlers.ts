@@ -11,7 +11,7 @@ import type { TaskContent } from '../application/ports';
 import type { ReissueTask } from '../application/reissueTask';
 import type { TaskQueries } from '../application/taskQueries';
 import type { UpdateTask } from '../application/updateTask';
-import { getStringParam } from './httpParams';
+import { getStringParam } from '../../shared/httpParams';
 import { TASK_NOT_FOUND, presentAssignTaskManually, presentReissueTask, presentTaskList, presentUpdateTask, type HttpResponse } from './presenters';
 
 export interface TaskHandlersDeps {

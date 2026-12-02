@@ -7,3 +7,14 @@ export * from './dispatch/task.js';
 export * from './dispatch/vehicle.js';
 export * from './dispatch/assignment.js';
 export * from './dispatch/lifecycle.js';
+
+// 安全（safety）
+export * from './safety/emergency.js';
+
+// 車両の状態監視（fleet-monitoring）
+export * from './fleet-monitoring/vehicleCopy.js';
+export * from './fleet-monitoring/vehicleRegistration.js';
+
+// 遠隔操作（remote-operation）
+export * from './remote-operation/manualDrive.js';
+export * from './remote-operation/vehicleCommand.js';

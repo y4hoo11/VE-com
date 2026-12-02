@@ -1,0 +1,49 @@
+// main/remoteOperation.ts
+// 遠隔操作（remote-operation）を組み立てる（DI）。出口の実装をポートに差し、ユースケースと入口を作る。業務のルールは書かない
+import { prisma } from '../shared/config/database';
+import { mqttClient } from '../shared/config/mqtt';
+import { systemClock } from '../shared/outbound/systemClock';
+import type { RemoteOperationEvent } from '../remote-operation/application/events';
+import { makeManualDrive } from '../remote-operation/application/manualDrive';
+import { makeSendVehicleCommand } from '../remote-operation/application/sendVehicleCommand';
+import { MqttRemoteCommands } from '../remote-operation/outbound/mqttRemoteCommands';
+import { PrismaRemoteVehicles } from '../remote-operation/outbound/prismaRemoteVehicles';
+import { InMemoryDriveSessions } from '../remote-operation/outbound/inMemoryDriveSessions';
+import { RemoteVehicleLogWriter } from '../remote-operation/outbound/remoteVehicleLog';
+import { makeRemoteSocketHandlers } from '../remote-operation/inbound/socketHandlers';
+import { ManualDriveWatcher } from '../remote-operation/inbound/manualDriveWatcher';
+import { makeEventBus } from './eventBus';
+import { vehicleLogWriter } from './shared';
+import { safety } from './safety';
+
+function createRemoteOperation() {
+  // ---- 出口 ----
+  const vehicles = new PrismaRemoteVehicles(prisma);
+  const commands = new MqttRemoteCommands(mqttClient);
+  const vehicleLog = new RemoteVehicleLogWriter(vehicleLogWriter);
+  const emergency = { allowsRecovery: (id: string) => safety.latch.allowsRecovery(id) };
+
+  // ---- イベント：main/dispatch.ts が、操縦が終わったら自動割り当てをやり直す ----
+  const events = makeEventBus<RemoteOperationEvent>();
+
+  // ---- ユースケース ----
+  const manualDrive = makeManualDrive({ sessions: new InMemoryDriveSessions(), vehicles, emergency, commands, vehicleLog, events, clock: systemClock });
+  const sendCommand = makeSendVehicleCommand({ vehicles, emergency, isManualDriving: manualDrive.isDriving, commands, vehicleLog });
+
+  // Web から緊急停止を送ったら、その車両の手動操縦を打ち切る（安全のイベント。待たずにすぐ止める）
+  safety.events.subscribe((e) => {
+    if (e.type === 'EmergencyStopSent') manualDrive.stopForEmergency(e.vehicleId);
+  });
+
+  return {
+    events,
+    /** その車両が手動操縦中か（運行管理が使う） */
+    isDriving: manualDrive.isDriving,
+    /** その利用者が手動操縦中か（認証が、別の端末からのログインを断るのに使う） */
+    isUserDriving: manualDrive.isUserDriving,
+    socketHandlers: makeRemoteSocketHandlers({ manualDrive, sendCommand }),
+    watcher: new ManualDriveWatcher(manualDrive),
+  };
+}
+
+export const remoteOperation = createRemoteOperation();
