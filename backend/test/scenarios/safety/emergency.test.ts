@@ -1,0 +1,191 @@
+// 安全（緊急停止）の今の動きを外から固定するテスト。シナリオ（spec/safety/）はまだ無いので、ID は付けず「（今の動き）」の名前にする。
+// 緊急停止を押す・解除するシナリオ（FLEET-030〜035）は fleet-monitoring/vehicle-status.test.ts にある。
+// ここでは、緊急停止の命令の中身、ラッチの覚え方（原因の分類・解除で忘れるもの・再起動したあとに記録から読み直すもの）を確かめる。
+// 原因の分類は、自動で戻る原因（LOCALIZATION_LOST・BLOCKED・US_STOP・COMM_LOST）だけのときに、現在地の設定と手動操縦を許すかで外から見る。
+// 外の窓口（MQTT・画面の Socket.IO・DB）だけを通す（docs/architecture.md の 16.1）
+//
+// 書いていないもの：
+//   - ブローカーにつながっていないときの返事 … テストの中でブローカーとの接続だけを切る手段が無い
+//   - 本当に backend を再起動したあとの復元 … backend はファイルごとに1つなので、「backend が覚えていない車両」（MQTT で知らせず、DB に記録だけを置いた車両）で代える
+import { expect, test } from 'vitest';
+import { LogLevel, Prisma, VehicleStatus } from '@prisma/client';
+import { eventually, givenVehicle, setupScenario, testDb, type ApiClient, type Screen } from '../../support';
+
+const world = setupScenario();
+
+const REFUSED_COMMAND = { ok: false, error: '異常中の車両には送れません。先に緊急状態を解除してください' };
+const REFUSED_DRIVE = { ok: false, error: '異常中の車両は操縦できません。先に緊急状態を解除してください' };
+const LOOKBACK_MS = 10 * 60 * 1000;
+
+const vehicle = (id: string) => testDb().vehicle.findUnique({ where: { id } });
+const setPose = (screen: Screen, vehicleId: string) => screen.emit('vehicle_command', { vehicleId, type: 'SET_POSE', x: 1, y: 2, theta: 0 });
+
+async function errorBy(vehicleId: string, codes: (string | undefined)[]) {
+  for (const code of codes) await world.vehicles.emergency(vehicleId, code === undefined ? { reason: '原因不明' } : { code, reason: code });
+  await eventually(async () => expect(await testDb().vehicleLog.count({ where: { vehicleId, logLevel: LogLevel.ERROR } })).toBe(codes.length));
+  expect((await vehicle(vehicleId))?.status).toBe(VehicleStatus.ERROR);
+}
+
+async function operatorScreen(): Promise<{ operator: ApiClient; screen: Screen }> {
+  const operator = await world.api.loginAs('OPERATOR');
+  return { operator, screen: await world.openScreen(operator) };
+}
+
+test('（今の動き）Web からの緊急停止は、車両に EMERGENCY_STOP を送り、手動操縦中ならその操縦を終わらせる', async () => {
+  const id = 'S-estop-drive';
+  await givenVehicle({ id });
+  const driver = await world.api.loginAs('OPERATOR', '操縦する人');
+  const driverScreen = await world.openScreen(driver);
+  expect(await driverScreen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: true });
+  expect(await driverScreen.emit('manual_drive', { vehicleId: id, linear: 0.2, angular: 0 })).toEqual({ ok: true });
+  await world.vehicles.waitForCommand(id, (c) => c.action === 'MANUAL_DRIVE' && c.linear === 0.2);
+
+  const viewer = await world.api.loginAs('VIEWER');
+  const viewerScreen = await world.openScreen(viewer);
+  expect(await viewerScreen.emit('manual_emergency_stop', { vehicleId: id })).toEqual({ ok: true });
+
+  // 緊急停止 → 手動操縦の停止（速さ 0）の順に届く
+  await world.vehicles.waitForCommand(id, (c) => c.action === 'MANUAL_DRIVE' && c.linear === 0);
+  expect(world.vehicles.commandsFor(id)).toEqual([
+    { action: 'MANUAL_DRIVE', linear: 0.2, angular: 0 },
+    { action: 'EMERGENCY_STOP' },
+    { action: 'MANUAL_DRIVE', linear: 0, angular: 0 },
+  ]);
+  await eventually(async () => {
+    const logs = await testDb().vehicleLog.findMany({ where: { vehicleId: id }, orderBy: { id: 'asc' } });
+    expect(logs.map((l) => ({ level: l.logLevel, message: l.message }))).toEqual(
+      expect.arrayContaining([
+        { level: LogLevel.INFO, message: `手動操縦を開始しました（操作: ${driver.user!.username}）` },
+        { level: LogLevel.INFO, message: `手動操縦を終了しました（緊急停止・操作: ${driver.user!.username}）` },
+        { level: LogLevel.ERROR, message: `Webから緊急停止を指示しました（操作: ${viewer.user!.username}）` },
+      ]),
+    );
+    expect(logs).toHaveLength(3);
+  });
+});
+
+test.each([['LOCALIZATION_LOST'], ['BLOCKED'], ['US_STOP'], ['COMM_LOST']])(
+  '（今の動き）自動で戻る原因（%s）だけの異常停止中は、現在地の設定と手動操縦を許す',
+  async (code) => {
+    const id = `S-recoverable-${code}`;
+    await givenVehicle({ id, status: VehicleStatus.RUNNING });
+    await errorBy(id, [code]);
+    const { screen } = await operatorScreen();
+    expect(await setPose(screen, id)).toEqual({ ok: true });
+    expect(await world.vehicles.waitForCommand(id, (c) => c.action === 'SET_POSE')).toEqual({ action: 'SET_POSE', x: 1, y: 2, theta: 0 });
+    expect(await screen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: true });
+    // 現在地の設定のほかの命令は送れない
+    expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'PAUSE' })).toEqual(REFUSED_COMMAND);
+  },
+);
+
+test.each([
+  ['ラッチする原因（ESTOP_BUTTON）', ['ESTOP_BUTTON']],
+  ['Web からの緊急停止（WEB_ESTOP）', ['WEB_ESTOP']],
+  ['原因の無い知らせ', [undefined]],
+  ['自動で戻る原因とラッチする原因が両方ある', ['LOCALIZATION_LOST', 'ESTOP_BUTTON']],
+])('（今の動き）%s の異常停止中は、現在地の設定も手動操縦も断る', async (_label, codes) => {
+  const id = `S-latched-${codes.join('-')}`;
+  await givenVehicle({ id, status: VehicleStatus.RUNNING });
+  await errorBy(id, codes);
+  const { screen } = await operatorScreen();
+  expect(await setPose(screen, id)).toEqual(REFUSED_COMMAND);
+  expect(await screen.emit('manual_drive_start', { vehicleId: id })).toEqual(REFUSED_DRIVE);
+});
+
+test('（今の動き）解除で忘れるのはラッチする原因だけ。続いている自動で戻る原因は覚えたまま', async () => {
+  const id = 'S-clear-latched';
+  await givenVehicle({ id, status: VehicleStatus.RUNNING });
+  await errorBy(id, ['LOCALIZATION_LOST', 'ESTOP_BUTTON']);
+  const { screen } = await operatorScreen();
+  expect((await screen.emit('acknowledge_emergency', { vehicleId: id })).ok).toBe(true);
+  expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE);
+
+  // まだ自己位置を見失ったまま：車両は異常停止中を知らせ続ける
+  await world.vehicles.telemetry(id, { status: VehicleStatus.ERROR });
+  await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.ERROR));
+  // 覚えているのは自動で戻る原因だけなので、現在地の設定を許す
+  expect(await setPose(screen, id)).toEqual({ ok: true });
+});
+
+test('（今の動き）異常以外を知らせたら原因を全部忘れる。そのあとの原因の分からない異常停止中は、記録から読み直す', async () => {
+  const id = 'S-forget';
+  await givenVehicle({ id, status: VehicleStatus.RUNNING });
+  await errorBy(id, ['ESTOP_BUTTON']);
+  await world.vehicles.telemetry(id, { status: VehicleStatus.IDLE });
+  await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE));
+  // 原因を知らせずに異常停止中を知らせた。覚えている原因が無いので、記録（10分以内の異常）から読み直す → ESTOP_BUTTON は解除していないので断る
+  await world.vehicles.telemetry(id, { status: VehicleStatus.ERROR });
+  await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.ERROR));
+  const { screen } = await operatorScreen();
+  expect(await setPose(screen, id)).toEqual(REFUSED_COMMAND);
+});
+
+// ---- backend が覚えていない車両（再起動したあとの代わり）は、DB の記録から原因を読み直す ----
+
+async function givenErrorLog(vehicleId: string, minutesAgo: number, details: Prisma.InputJsonObject | null, message = '緊急停止: x') {
+  await testDb().vehicleLog.create({
+    data: { vehicleId, logLevel: LogLevel.ERROR, message, timestamp: new Date(Date.now() - minutesAgo * 60 * 1000), ...(details ? { details } : {}) },
+  });
+}
+async function givenReleaseLog(vehicleId: string, minutesAgo: number) {
+  await testDb().vehicleLog.create({
+    data: { vehicleId, logLevel: LogLevel.INFO, message: '緊急状態を解除しました（操作: だれか）', timestamp: new Date(Date.now() - minutesAgo * 60 * 1000) },
+  });
+}
+
+test('（今の動き）覚えていない車両：記録にある原因が自動で戻るものだけなら許す', async () => {
+  const id = 'S-restore-recoverable';
+  await givenVehicle({ id, status: VehicleStatus.ERROR });
+  await givenErrorLog(id, 1, { code: 'LOCALIZATION_LOST' });
+  const { screen } = await operatorScreen();
+  expect(await setPose(screen, id)).toEqual({ ok: true });
+});
+
+test('（今の動き）覚えていない車両：ラッチする原因の記録が、最後の解除より後にあれば断る', async () => {
+  const id = 'S-restore-latched';
+  await givenVehicle({ id, status: VehicleStatus.ERROR });
+  await givenErrorLog(id, 3, { code: 'LOCALIZATION_LOST' });
+  await givenReleaseLog(id, 2);
+  await givenErrorLog(id, 1, { code: 'ESTOP_BUTTON' });
+  const { screen } = await operatorScreen();
+  expect(await setPose(screen, id)).toEqual(REFUSED_COMMAND);
+});
+
+test('（今の動き）覚えていない車両：最後の解除より前のラッチする原因は解除済み。自動で戻る原因は解除の前でも数える', async () => {
+  const id = 'S-restore-released';
+  await givenVehicle({ id, status: VehicleStatus.ERROR });
+  await givenErrorLog(id, 3, { code: 'ESTOP_BUTTON' });
+  await givenErrorLog(id, 3, { code: 'BLOCKED' });
+  await givenReleaseLog(id, 2);
+  const { screen } = await operatorScreen();
+  expect(await setPose(screen, id)).toEqual({ ok: true });
+});
+
+test('（今の動き）覚えていない車両：原因の無い異常の記録（Web からの緊急停止など）は原因不明として断る', async () => {
+  const id = 'S-restore-unknown';
+  await givenVehicle({ id, status: VehicleStatus.ERROR });
+  await givenErrorLog(id, 1, { code: 'LOCALIZATION_LOST' });
+  await givenErrorLog(id, 1, null, 'Webから緊急停止を指示しました（操作: だれか）');
+  const { screen } = await operatorScreen();
+  expect(await setPose(screen, id)).toEqual(REFUSED_COMMAND);
+});
+
+test('（今の動き）覚えていない車両：10分より古い記録は使わない（分からなければ断る）', async () => {
+  const id = 'S-restore-old';
+  await givenVehicle({ id, status: VehicleStatus.ERROR });
+  await givenErrorLog(id, LOOKBACK_MS / 60000 + 1, { code: 'LOCALIZATION_LOST' });
+  const { screen } = await operatorScreen();
+  expect(await setPose(screen, id)).toEqual(REFUSED_COMMAND);
+  expect(await screen.emit('manual_drive_start', { vehicleId: id })).toEqual(REFUSED_DRIVE);
+});
+
+test('（今の動き）記録から読み直した原因は覚えておく（そのあと記録が消えても、覚えた原因で決める）', async () => {
+  const id = 'S-restore-cached';
+  await givenVehicle({ id, status: VehicleStatus.ERROR });
+  await givenErrorLog(id, 1, { code: 'COMM_LOST' });
+  const { screen } = await operatorScreen();
+  expect(await setPose(screen, id)).toEqual({ ok: true });
+  await testDb().vehicleLog.deleteMany({ where: { vehicleId: id } });
+  expect(await setPose(screen, id)).toEqual({ ok: true });
+});

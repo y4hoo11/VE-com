@@ -50,9 +50,10 @@ export class Screen {
   async waitForEvent<T = unknown>(name: string, match: (payload: T) => boolean = () => true, timeout = 5000): Promise<T> {
     return vi.waitFor(
       () => {
-        const found = this.eventsNamed<T>(name).find(match);
+        // 中身の無い知らせ（vehicles:changed など）もあるので、知らせそのものを探してから中身を返す
+        const found = this.events.find((e) => e.name === name && match(e.payload as T));
         if (found === undefined) throw new Error(`画面に知らせ ${name} が届いていません`);
-        return found;
+        return found.payload as T;
       },
       { timeout, interval: 20 },
     );

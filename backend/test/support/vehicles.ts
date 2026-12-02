@@ -56,6 +56,11 @@ export class FakeVehicles {
     await this.client.publishAsync(`agv/${vehicleId}/${topic}`, JSON.stringify(message), { qos: 1 });
   }
 
+  /** 形の壊れたメッセージ（JSON でないもの）をそのまま送る */
+  async publishRaw(vehicleId: string, topic: VehicleTopic, raw: string) {
+    await this.client.publishAsync(`agv/${vehicleId}/${topic}`, raw, { qos: 1 });
+  }
+
   /** telemetry（docs/agv_protocol.md 2-2）。例：{ status: 'IDLE', battery: 80, x: 0, y: 0 } */
   telemetry(vehicleId: string, message: Record<string, unknown>) {
     return this.publish(vehicleId, 'telemetry', message);
@@ -82,6 +87,18 @@ export class FakeVehicles {
       () => {
         const found = this.commandsFor(vehicleId).find(match);
         if (!found) throw new Error(`車両 ${vehicleId} に条件に合う命令が届いていません。届いた命令: ${JSON.stringify(this.commandsFor(vehicleId))}`);
+        return found;
+      },
+      { timeout, interval: 20 },
+    );
+  }
+
+  /** 条件に合う「使う地図」が届くまで待って、それを返す */
+  async waitForMap(match: (map: CapturedMap) => boolean, timeout = 5000) {
+    return vi.waitFor(
+      () => {
+        const found = this.maps.find(match);
+        if (!found) throw new Error(`条件に合う地図が届いていません。届いた地図: ${JSON.stringify(this.maps)}`);
         return found;
       },
       { timeout, interval: 20 },
