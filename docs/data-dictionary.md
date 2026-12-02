@@ -5,3 +5,32 @@ DB の列・MQTT の項目・API の項目と、対応するドメインの言�
 
 | 場所 | 項目 | 型 | 対応するドメインの言葉 | メモ |
 |---|---|---|---|---|
+| MQTT `agv/{id}/telemetry` | `status`・`battery`・`x`・`y`・`theta`・`mapId` | JSON | 定期報告（状態・電池・位置・向き・地図） | `status` の無いものは車体の安全装置から届く。`speed`・`locQuality`・`piTemp`・`note`・`queued` などは保存せず画面に流す |
+| MQTT `agv/{id}/task` | `taskId`・`status`・`phase`・`progress`・`message` | JSON | 進捗・段階 | `taskId: null` と `command`（`GOTO`・`RETURN_HOME`）はタスクではない移動 |
+| MQTT `agv/{id}/emergency` | `code`・`reason`・`source` | JSON | 緊急停止の知らせ・異常の原因 | `code` が無ければ原因が分からない（`UNKNOWN`） |
+| MQTT `agv/{id}/online` | `online` | boolean | 車両との接続が切れた知らせ | `false` は自律走行PC の遺言 |
+| MQTT `agv/{id}/map` | `state`・`mapId`・`message` | JSON | 地図の切り替えの知らせ（保留・切り替え済み・固定・失敗） | `PENDING`・`CHANGED`・`LOCKED`・`FAILED` |
+| MQTT `agv/{id}/path` | 点の並び | JSON | 予定の経路 | 保存しない |
+| MQTT `agv/{id}/clearance` | `scan8`・`usFront` | JSON | 周りの物までの距離 | 保存しない。5Hz |
+| MQTT `agv/{id}/command` | `action` / `type` | JSON | 車両への命令 | `TASK_ASSIGN`・`CANCEL_TASK`・`EMERGENCY_STOP`・`CLEAR_EMERGENCY`・`PAUSE`・`RESUME`・`CONFIRM`・`GOTO`・`RETURN_HOME`・`SET_POSE`・`MANUAL_DRIVE`。`type` と `action` の2通りが混ざっている |
+| MQTT `agv/config/map` | `mapId` | JSON（retain） | 使用する地図を全車両に配る | |
+| MQTT `agv/broadcast/stop` | ― | ― | 全台への緊急停止の知らせ | 運行管理システムは使っていない |
+| API `POST /api/login` | `username`・`password` | JSON | ログイン | |
+| API `/api/users` | ― | ― | 利用者の管理 | 管理者だけ |
+| API `PUT /api/me/password` | `currentPassword`・`newPassword` | JSON | 自分のパスワードの変更 | |
+| API `POST /api/tasks` | `title`（`name`）・`startLocation`・`targetLocation`・`priority`・`scheduledAt`・`autoAssign` | JSON | タスクを作る | |
+| API `GET /api/tasks` | `view`（`active`・`done`）・`includeCancelled` | クエリ | 未完了・終わったものの一覧 | |
+| API `GET /api/dispatch/auto`・`POST /api/dispatch/auto/run` | ― | ― | 自動割り当ての様子・自動割り当てを今すぐ動かす | |
+| API `/api/vehicles` | `id`・`name`・`cameraUrl`・`camera2Url` | JSON | 車両の管理（登録・変更・削除） | |
+| API `POST /api/vehicles/:id/test-online` | `online` | boolean | 手でつながっている扱い・通信断にする【仮】 | |
+| API `GET /api/logs` | `vehicleId`・`level`・`from`・`to`・`q`・`limit`・`offset` | クエリ | 車両の記録の絞り込み | 全件数はヘッダー `X-Total-Count` |
+| API `/api/change-requests`（`/review`・`/withdraw`・`/apply`） | `key`・`value`・`reason`・`effect`・`safetyRule`・`pledged`・`decision`・`comment`・`signature` | JSON | 申請・審査・取り下げ・反映 | |
+| API `POST /api/settings/direct` | `key`・`value`・`reason`・`signature` | JSON | 直接の変更 | 理由が空なら既定の文 |
+| Socket.IO `vehicle_command` | `vehicleId`・`type` | JSON | 移動の命令・一時停止・再開・積み降ろし完了 | |
+| Socket.IO `manual_drive_start`・`manual_drive`・`manual_drive_end` | `vehicleId`・`linear`・`angular` | JSON | 手動操縦 | |
+| Socket.IO `manual_emergency_stop`・`acknowledge_emergency` | `vehicleId` | JSON | 緊急停止・緊急状態の解除 | |
+| Socket.IO `session:replaced`・`unauthorized` | ― | ― | ログアウト | |
+| Socket.IO `tasks:changed`・`vehicles:changed`・`vehicle:update`・`vehicle:path`・`vehicle:clearance`・`users:changed`・`settings:changed`・`change-requests:changed`・`system:status` | ― | ― | ログインしている全員の端末に知らされる | |
+| DB `VehicleLog` | `level`・`message`・`details` | `INFO`・`WARN`・`ERROR`・JSON | 車両の記録（お知らせ・警告・異常）・技術の詳細 | `details` は管理者（保守）にだけ見せる予定（docs/architecture.md の 11.4） |
+| DB `TaskHistory` | `status`・`note` | ― | タスクの履歴 | |
+| DB `tasks.reissued_from_task_id` | ― | TEXT | 再発行の元のタスク | |

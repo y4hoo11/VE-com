@@ -3,33 +3,35 @@
 今のコード（2026-12-03 の main）から AI が書き出したもの。**まだ人間が仕分けていない。**
 
 - マスの書き方は spec/README.md の 5章。`[ID]` はシナリオ（`spec/settings/change-requests.feature`）
-- 「必要な承認」は、L1・L2 は1人、L3 は申請者以外の管理者2人
+- 「必要な承認」は、危険度 L1・L2 は申請者以外の管理者1人、L3 は申請者以外の管理者2人
+- 状態とコードの名前の対応：承認待ち＝`PENDING`、変更待ち＝`APPROVED`、不承認＝`REJECTED`、取り下げ済み＝`WITHDRAWN`、変更済み＝`APPLIED`（`packages/domain/src/settings/approvals.ts` の `ChangeRequestStatus`）
 
 ## 出来事
 
-| 出来事 | 中身 |
-|---|---|
-| 申請する | 管理者・オペレーターが、項目・希望する値・理由などを入れて申請する |
-| 承認する（まだ足りない） | 申請者以外の管理者が承認し、必要な承認にまだ足りない |
-| 承認する（そろう） | 申請者以外の管理者が承認し、必要な承認がそろう |
-| 不承認にする | 申請者以外の管理者が、理由を付けて不承認にする |
-| 取り下げる | 申請者が取り下げる |
-| 反映する | 承認した管理者が、サインを入れて設定を変える |
+| 出来事 | 中身 | 今のコードの場所 |
+|---|---|---|
+| 申請する | 管理者・オペレーターが、項目・希望する値・理由など（L2 からは効果、L3 は安全のルール案と誓約も）を付けて申請する（`POST /api/change-requests`） | `backend/src/settings/application/submitChangeRequest.ts`・domain の `decideSubmit` |
+| 承認する（まだ足りない） | 申請者以外の管理者が承認し、必要な承認にまだ足りない（`POST /api/change-requests/:id/review` の `decision: APPROVE`） | `backend/src/settings/application/reviewChangeRequest.ts`・domain の `decideReview` |
+| 承認する（そろう） | 申請者以外の管理者が承認し、必要な承認がそろう | 同上 |
+| 不承認にする | 申請者以外の管理者が、理由を付けて不承認にする（`decision: REJECT`・`comment`） | 同上 |
+| 取り下げる | 申請者が取り下げる（`POST /api/change-requests/:id/withdraw`） | `backend/src/settings/application/withdrawChangeRequest.ts`・domain の `decideWithdraw` |
+| 反映する | 承認した管理者が、サイン（自分のユーザー名）を付けて設定を変える（`POST /api/change-requests/:id/apply`）。直前に値をもう一度確かめる | `backend/src/settings/application/applyChangeRequest.ts`・domain の `decideApply` |
 
 ## 表
 
 | 申請 | 申請する | 承認する（まだ足りない） | 承認する（そろう） | 不承認にする | 取り下げる | 反映する |
 |---|---|---|---|---|---|---|
 | まだ無い | →承認待ち [SETTINGS-001] / 拒否 [SETTINGS-002] | 起きないはず | 起きないはず | 起きないはず | 起きないはず | 起きないはず |
-| 承認待ち | 起きないはず | 承認待ち [SETTINGS-011] | →変更待ち [SETTINGS-010] | →不承認 [SETTINGS-012] | →取り下げ済み [SETTINGS-020] | 拒否 [SETTINGS-031] |
-| 変更待ち | 起きないはず | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-021] | →変更済み [SETTINGS-030] |
+| 承認待ち | 起きないはず | 承認待ち [SETTINGS-011] | →変更待ち [SETTINGS-010] | →不承認 [SETTINGS-012] / 拒否 [SETTINGS-072] | →取り下げ済み [SETTINGS-020] | 拒否 [SETTINGS-031] |
+| 変更待ち | 起きないはず | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-021] | →変更済み [SETTINGS-030] / 拒否 [SETTINGS-070] |
 | 不承認 | 起きないはず | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-021] | 拒否 [SETTINGS-031] |
 | 取り下げ済み | 起きないはず | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-021] | 拒否 [SETTINGS-031] |
-| 変更済み | 起きないはず | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-021] | 拒否 [SETTINGS-031] |
+| 変更済み | 起きないはず | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-014] | 拒否 [SETTINGS-021] | 拒否 [SETTINGS-073] |
 
 ## 表に書けないこと
 
-- だれが操作できるか（自分の申請は審査できない、1人1回まで、反映できるのは承認した管理者だけ）は、状態ではなく人で決まる [SETTINGS-013] [SETTINGS-015] [SETTINGS-032] [SETTINGS-022]。閲覧者は申請できず、オペレーターは審査できない [SETTINGS-004] [SETTINGS-016]
+- だれが操作できるか（自分の申請は審査できない、1人1回まで、反映できるのは承認した管理者だけ・サインは自分のユーザー名、取り下げられるのは申請者だけ）は、状態ではなく人で決まる [SETTINGS-013] [SETTINGS-015] [SETTINGS-032] [SETTINGS-022]。閲覧者は申請できず、オペレーターは審査できない [SETTINGS-004] [SETTINGS-016]
 - 同じ項目に、処理中（承認待ち・変更待ち）の申請があれば、新しい申請を断る [SETTINGS-003]
-- 申請の一覧で、だれが何を見られるか [SETTINGS-040]
-- 申請を通さずに変える「直接の変更」は、申請を作らない [SETTINGS-050] [SETTINGS-051]
+- 危険度 L3 の申請は、誓約した日時を残す [SETTINGS-071]
+- 申請の一覧で、だれが何を見られるか [SETTINGS-040] [SETTINGS-074]
+- 申請を通さずに変える「直接の変更」は、変更済みの申請として記録だけを作る（承認待ちを通らない） [SETTINGS-050] [SETTINGS-051] [SETTINGS-075]
