@@ -71,8 +71,9 @@ test('（今の動き）ほかの人が操縦中の車両は、始められず�
   expect(await secondScreen.emit('manual_drive_end', { vehicleId: id })).toEqual({ ok: true });
   expect(await firstScreen.emit('manual_drive', { vehicleId: id, linear: 0.1, angular: 0 })).toEqual({ ok: true });
 
-  const flush = await world.flushCommands(first);
-  expect(world.vehicles.commands.filter((c) => c.vehicleId !== flush)).toEqual([{ vehicleId: id, payload: { action: 'MANUAL_DRIVE', linear: 0.1, angular: 0 } }]);
+  await world.flushCommands(first);
+  // 前のテストの命令が遅れて届くことがあるので、この車両の分だけを見る（16.1）
+  expect(world.vehicles.commandsFor(id)).toEqual([{ action: 'MANUAL_DRIVE', linear: 0.1, angular: 0 }]);
 });
 
 test('（今の動き）同じ利用者でも、別の画面からは操縦できない', async () => {

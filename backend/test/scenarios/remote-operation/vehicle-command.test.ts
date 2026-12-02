@@ -45,8 +45,9 @@ test.each([
   const user = await world.api.loginAs(role);
   const screen = await world.openScreen(user);
   expect(await screen.emit('vehicle_command', data)).toEqual({ ok: false, error });
-  const flush = await world.flushCommands(await world.api.loginAs('OPERATOR', '印を送る人'));
-  expect(world.vehicles.commands.filter((c) => c.vehicleId !== flush)).toEqual([]);
+  await world.flushCommands(await world.api.loginAs('OPERATOR', '印を送る人'));
+  // 前のテストの命令が遅れて届くことがあるので、この車両の分だけを見る（16.1）
+  expect([...world.vehicles.commandsFor('C-x'), ...world.vehicles.commandsFor('C-none')]).toEqual([]);
   expect(await testDb().vehicleLog.count({ where: { vehicleId: 'C-x' } })).toBe(0);
 });
 

@@ -1,6 +1,7 @@
 // fleet-monitoring/outbound/prismaFleet.ts
 // 車両の状態監視のポートの Prisma での実装：トランザクションの中のリポジトリ（fleetRepositories）、外で読み書きする口、車両の記録の一覧
 import { LogLevel, Prisma, TaskStatus, VehicleStatus, type PrismaClient } from '@prisma/client';
+import { HEARTBEAT_WATCHED_STATUSES } from '@ve-con/domain';
 import type {
   FleetRepositories,
   FleetVehicles,
@@ -61,9 +62,9 @@ export function fleetRepositories(tx: Prisma.TransactionClient): FleetRepositori
   };
 }
 
-/** 通信の途切れを見張る条件（前の fleet-monitoring/heartbeatService.ts と同じ） */
+/** 通信の途切れを見張る条件（domain の isHeartbeatStale と同じ。前の fleet-monitoring/heartbeatService.ts とも同じ） */
 const staleWhere = (deadline: Date, excluded: readonly string[]): Prisma.VehicleWhereInput => ({
-  status: { in: [VehicleStatus.IDLE, VehicleStatus.RUNNING, VehicleStatus.CHARGING] },
+  status: { in: [...HEARTBEAT_WATCHED_STATUSES] },
   id: { notIn: [...excluded] },
   OR: [{ lastHeartbeat: null }, { lastHeartbeat: { lt: deadline } }],
 });

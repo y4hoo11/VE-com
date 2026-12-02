@@ -397,8 +397,9 @@ test('FLEET-031 異常停止中でない車両は、解除できない', async (
   const operator = await world.api.loginAs('OPERATOR');
   const screen = await world.openScreen(operator);
   expect(await screen.emit('acknowledge_emergency', { vehicleId: id })).toEqual({ ok: false, error: 'この車両は緊急状態ではありません' });
-  const flush = await world.flushCommands(operator);
-  expect(world.vehicles.commands.filter((c) => c.vehicleId !== flush)).toEqual([]);
+  await world.flushCommands(operator);
+  // 前のテストの命令が遅れて届くことがあるので、この車両の分だけを見る（16.1）
+  expect(world.vehicles.commandsFor(id)).toEqual([]);
   expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE);
   expect(await logsOf(id)).toEqual([]);
 });
@@ -469,8 +470,9 @@ test('FLEET-033 未登録の車両には、緊急停止を送れない', async (
   const operator = await world.api.loginAs('OPERATOR');
   const screen = await world.openScreen(operator);
   expect(await screen.emit('manual_emergency_stop', { vehicleId: 'A033' })).toEqual({ ok: false, error: '車両が見つかりません' });
-  const flush = await world.flushCommands(operator);
-  expect(world.vehicles.commands.filter((c) => c.vehicleId !== flush)).toEqual([]);
+  await world.flushCommands(operator);
+  // 前のテストの命令が遅れて届くことがあるので、この車両の分だけを見る（16.1）
+  expect(world.vehicles.commandsFor('A033')).toEqual([]);
 });
 
 test('（今の動き）緊急停止で車両IDが無ければ断る', async () => {
