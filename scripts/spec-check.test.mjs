@@ -165,11 +165,10 @@ describe('Given・When・Then', () => {
     expect(errors[0]).toContain('When');
   });
 
-  test('Given だけが無いのは警告。落とさない', () => {
-    const { errors, warnings } = run({ 'spec/dispatch/a.feature': feature(steps(['When 操作', 'Then 結果'])) });
-    expect(errors).toEqual([]);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('Given');
+  test('Given が無いのも問題（タグに関係なく、Given・When・Then は全部要る）', () => {
+    const errors = repo({ 'spec/dispatch/a.feature': feature(steps(['When 操作', 'Then 結果']).replace('@ready', '@未確認')) });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('Given');
   });
 
   test('Background の Given も数える（Rule の Background も）', () => {
@@ -271,10 +270,9 @@ describe('Given・When・Then（Background と *）', () => {
 
   test('Rule の Background は、別の Rule のシナリオには付かない', () => {
     const body = '  Rule: 1つめ\n    Background:\n      Given 前提\n\n    @DISPATCH-001 @ready\n    Scenario: 例1\n      When 操作\n      Then 結果\n\n  Rule: 2つめ\n\n    @DISPATCH-002 @ready\n    Scenario: 例2\n      When 操作\n      Then 結果\n';
-    const { errors, warnings } = run({ 'spec/dispatch/a.feature': feature(body) });
-    expect(errors).toEqual([]);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('例2');
+    const errors = repo({ 'spec/dispatch/a.feature': feature(body) });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('例2');
   });
 
   test('* は直前と同じ種類。最初の手順が * だと種類が決まらない', () => {

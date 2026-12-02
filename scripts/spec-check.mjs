@@ -10,19 +10,17 @@
 //      （@実機 は `# 記録:`、再現が安定しない @バグ は `# Issue:` のコメントで代えてよい）
 //   5. テストが、仕様にない ID を使っていない（仕様で使っている ID の頭の部分に限って調べる）
 //   6. 状態遷移表（spec/**/states/*.md）の [ID] が、シナリオにある
-//   7. どのシナリオにも When・Then がある（Background の手順も含める。And・But・* は直前と同じ扱い）
+//   7. どのシナリオにも Given・When・Then がある（Background の手順も含める。And・But・* は直前と同じ扱い。spec/README.md の 6章）
 //   8. Feature の見出しの下に「目的:」「範囲外:」「状態遷移表:」の行が1つずつあり、中身が空でない。
 //      「状態遷移表:」には、表のパス（spec/…/states/….md。1行に並べていくつでも）か、「なし」（理由を添えてよい）を書く。
 //      パスの表は実在する。.feature に Feature が無いのも落とす
 //
 // 確かめること（警告だけ）
-//   9. どのシナリオにも Given がある。README 6章では @ready の条件だが、今の spec/ に Given の無い @done（DISPATCH-035・122 など）が
-//      あるので、仕様を直すまでの間は警告にとどめる
-//  10. 状態遷移表を指す Feature のシナリオの ID が、その表に1回も出てこない
+//   9. 状態遷移表を指す Feature のシナリオの ID が、その表に1回も出てこない
 //      （同時に起きる操作など、表に書けないシナリオがあるので落とさない。spec/README.md の 5章）。
 //      表のファイルの「表に書けないこと」などの本文（「## 表」の節の外）に [ID] を書けば、表に書けないと認めたものとして警告しない。
 //      別の表に出てくるときは、その表を教える
-//  11. `？？？` が残る表を指す Feature に、@ready・@done のシナリオがある（表ごとに1件にまとめる）
+//  10. `？？？` が残る表を指す Feature に、@ready・@done のシナリオがある（表ごとに1件にまとめる）
 //      （README 6章の「関わるマスがすべて埋まっている」は、どのマスがその機能に関わるかを機械で決められないので落とさない）
 //
 // 状態遷移表として読むのは、表のファイルの「## 表」の節にある表だけ（その節が無ければファイルの中の全部の表）。
@@ -274,13 +272,11 @@ export function check(root = ROOT) {
     }
   }
 
-  // 7・9：Given・When・Then。When・Then が無ければ落とす。Given だけが無いのは警告
-  //    （README 6章では @ready の条件だが、今の spec/ に Given の無い @done があるので、仕様を直すまでの間は警告）
+  // 7：Given・When・Then がそろっていなければ落とす（タグに関係なく。2026-12-02 に決めた）
   for (const s of scenarios) {
     const where = `${s.file}:${s.line}「${s.name}」`;
-    const missing = ['When', 'Then'].filter((k) => !s.stepKinds.has(k));
-    if (missing.length) err(where, `${missing.join('・')} がありません（Given・When・Then をそろえてください）`);
-    if (!s.stepKinds.has('Given')) warn(where, 'Given がありません（spec/README.md の 6章。@ready・@done にするなら書いてください）');
+    const missing = ['Given', 'When', 'Then'].filter((k) => !s.stepKinds.has(k));
+    if (missing.length) err(where, `${missing.join('・')} がありません（Given・When・Then をそろえてください。spec/README.md の 6章）`);
   }
 
   // 8：Feature の見出しの下の行
@@ -314,7 +310,7 @@ export function check(root = ROOT) {
     }
   }
 
-  // 10：表を持つ Feature のシナリオが、その表に出てくるか（警告）
+  // 9：表を持つ Feature のシナリオが、その表に出てくるか（警告）
   const allTables = new Map(tables.map((f) => [rel(f), parseStateTable(readFileSync(f, 'utf8'))]));
   for (const s of scenarios) {
     if (!s.id || !s.feature?.tables?.length) continue;
@@ -329,7 +325,7 @@ export function check(root = ROOT) {
     );
   }
 
-  // 11：？？？ が残る表を指す Feature の @ready・@done（警告。表ごとに1件）
+  // 10：？？？ が残る表を指す Feature の @ready・@done（警告。表ごとに1件）
   const byTable = new Map(); // 表のパス → { unknown, features: [] }
   for (const ft of features) {
     for (const t of ft.tables) {
