@@ -44,27 +44,14 @@ jobs:
       - name: 依存の向き
         run: npm run depcruise
 
-  # 本物の PostgreSQL を使うテスト（行ロックや、同時に起きた書き込み）。backend の *.db.test.ts
+  # 本物の PostgreSQL と MQTT のブローカーを使うテスト：シナリオのテスト（backend/test/scenarios。外の窓口だけを通す。
+  # 行ロックや、同時に起きた操作もここで確かめる）。DB とブローカーは Testcontainers が Docker で立てる
   db:
-    name: DB を使うテスト（PostgreSQL）
+    name: DB を使うテスト（PostgreSQL・Mosquitto）
     runs-on: ubuntu-24.04
-    services:
-      postgres:
-        image: postgres:15-alpine
-        env:
-          POSTGRES_USER: test
-          POSTGRES_PASSWORD: test
-          POSTGRES_DB: ve_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U test"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 20
     env:
-      DATABASE_URL: postgresql://test:test@localhost:5432/ve_test
-      TEST_DATABASE_URL: postgresql://test:test@localhost:5432/ve_test
+      # prisma generate が読む。テストは Testcontainers が立てた DB を使う
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
     steps:
       - uses: actions/checkout@v4.2.2
       - uses: actions/setup-node@v4.4.0
@@ -72,13 +59,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Prisma Client を作り、DB をいまの形にする
+      - name: Prisma Client を作る
+        run: npx prisma generate
         working-directory: backend
-        run: |
-          npx prisma generate
-          npx prisma migrate deploy
-      - name: テスト（Vitest・本物の DB）
-        run: npm run test:db -w backend
+      - name: シナリオのテスト（Vitest・本物の DB とブローカー）
+        run: npm run test:scenarios -w backend
 
   # 2：車両側（ROS 2）のテスト。ROS 2 Humble と同じ Python 3.10 で、ROS なしで回す
   python:

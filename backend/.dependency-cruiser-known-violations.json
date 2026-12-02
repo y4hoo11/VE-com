@@ -1,9 +1,9 @@
 [
   {
     "type": "cycle",
-    "from": "src/services/manualDriveService.ts",
-    "to": "src/services/mqttService.ts",
-    "unresolvedTo": "./mqttService",
+    "from": "src/dispatch/taskProgressService.ts",
+    "to": "src/shared/socketService.ts",
+    "unresolvedTo": "../shared/socketService",
     "dependencyTypes": [
       "local",
       "import"
@@ -14,21 +14,28 @@
     },
     "cycle": [
       {
-        "name": "src/services/mqttService.ts",
+        "name": "src/shared/socketService.ts",
         "dependencyTypes": [
           "local",
           "import"
         ]
       },
       {
-        "name": "src/services/socketService.ts",
+        "name": "src/remote-operation/manualDriveService.ts",
         "dependencyTypes": [
           "local",
           "import"
         ]
       },
       {
-        "name": "src/services/manualDriveService.ts",
+        "name": "src/shared/mqttService.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/dispatch/taskProgressService.ts",
         "dependencyTypes": [
           "local",
           "import"
@@ -38,8 +45,140 @@
   },
   {
     "type": "cycle",
-    "from": "src/services/mqttService.ts",
-    "to": "src/services/socketService.ts",
+    "from": "src/remote-operation/vehicleCommandService.ts",
+    "to": "src/remote-operation/manualDriveService.ts",
+    "unresolvedTo": "./manualDriveService",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/remote-operation/manualDriveService.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/shared/mqttService.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/dispatch/taskProgressService.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/shared/socketService.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/remote-operation/vehicleCommandService.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/remote-operation/vehicleCommandService.ts",
+    "to": "src/shared/mqttService.ts",
+    "unresolvedTo": "../shared/mqttService",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/shared/mqttService.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/dispatch/taskProgressService.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/shared/socketService.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/remote-operation/vehicleCommandService.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/shared/mqttService.ts",
+    "to": "src/dispatch/taskProgressService.ts",
+    "unresolvedTo": "../dispatch/taskProgressService",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/dispatch/taskProgressService.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/shared/socketService.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/shared/mqttService.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/shared/mqttService.ts",
+    "to": "src/shared/socketService.ts",
     "unresolvedTo": "./socketService",
     "dependencyTypes": [
       "local",
@@ -51,14 +190,14 @@
     },
     "cycle": [
       {
-        "name": "src/services/socketService.ts",
+        "name": "src/shared/socketService.ts",
         "dependencyTypes": [
           "local",
           "import"
         ]
       },
       {
-        "name": "src/services/mqttService.ts",
+        "name": "src/shared/mqttService.ts",
         "dependencyTypes": [
           "local",
           "import"
@@ -68,9 +207,9 @@
   },
   {
     "type": "cycle",
-    "from": "src/services/mqttService.ts",
-    "to": "src/services/taskProgressService.ts",
-    "unresolvedTo": "./taskProgressService",
+    "from": "src/shared/socketService.ts",
+    "to": "src/remote-operation/manualDriveService.ts",
+    "unresolvedTo": "../remote-operation/manualDriveService",
     "dependencyTypes": [
       "local",
       "import"
@@ -81,21 +220,21 @@
     },
     "cycle": [
       {
-        "name": "src/services/taskProgressService.ts",
+        "name": "src/remote-operation/manualDriveService.ts",
         "dependencyTypes": [
           "local",
           "import"
         ]
       },
       {
-        "name": "src/services/socketService.ts",
+        "name": "src/shared/mqttService.ts",
         "dependencyTypes": [
           "local",
           "import"
         ]
       },
       {
-        "name": "src/services/mqttService.ts",
+        "name": "src/shared/socketService.ts",
         "dependencyTypes": [
           "local",
           "import"
@@ -105,9 +244,9 @@
   },
   {
     "type": "cycle",
-    "from": "src/services/socketService.ts",
-    "to": "src/services/vehicleCommandService.ts",
-    "unresolvedTo": "./vehicleCommandService",
+    "from": "src/shared/socketService.ts",
+    "to": "src/remote-operation/vehicleCommandService.ts",
+    "unresolvedTo": "../remote-operation/vehicleCommandService",
     "dependencyTypes": [
       "local",
       "import"
@@ -118,109 +257,21 @@
     },
     "cycle": [
       {
-        "name": "src/services/vehicleCommandService.ts",
+        "name": "src/remote-operation/vehicleCommandService.ts",
         "dependencyTypes": [
           "local",
           "import"
         ]
       },
       {
-        "name": "src/services/manualDriveService.ts",
+        "name": "src/shared/mqttService.ts",
         "dependencyTypes": [
           "local",
           "import"
         ]
       },
       {
-        "name": "src/services/mqttService.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/services/socketService.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
-    "from": "src/services/taskProgressService.ts",
-    "to": "src/services/socketService.ts",
-    "unresolvedTo": "./socketService",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "src/services/socketService.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/services/manualDriveService.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/services/mqttService.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/services/taskProgressService.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
-    "from": "src/services/vehicleCommandService.ts",
-    "to": "src/services/mqttService.ts",
-    "unresolvedTo": "./mqttService",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "src/services/mqttService.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/services/socketService.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/services/vehicleCommandService.ts",
+        "name": "src/shared/socketService.ts",
         "dependencyTypes": [
           "local",
           "import"
@@ -230,9 +281,9 @@
   },
   {
     "type": "dependency",
-    "from": "src/services/autoDispatchService.ts",
-    "to": "src/controllers/settingsController.ts",
-    "unresolvedTo": "../controllers/settingsController",
+    "from": "src/dispatch/autoDispatchService.ts",
+    "to": "src/settings/settingsController.ts",
+    "unresolvedTo": "../settings/settingsController",
     "dependencyTypes": [
       "local",
       "import"
@@ -240,6 +291,104 @@
     "rule": {
       "severity": "error",
       "name": "services-not-to-controllers"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/shared/mqttService.ts",
+    "to": "src/dispatch/dispatchTrigger.ts",
+    "unresolvedTo": "../dispatch/dispatchTrigger",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-not-to-contexts"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/shared/mqttService.ts",
+    "to": "src/dispatch/taskProgressService.ts",
+    "unresolvedTo": "../dispatch/taskProgressService",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-not-to-contexts"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/shared/mqttService.ts",
+    "to": "src/safety/emergencyState.ts",
+    "unresolvedTo": "../safety/emergencyState",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-not-to-contexts"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/shared/socketService.ts",
+    "to": "src/auth/middleware/auth.ts",
+    "unresolvedTo": "../auth/middleware/auth",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-not-to-contexts"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/shared/socketService.ts",
+    "to": "src/remote-operation/manualDriveService.ts",
+    "unresolvedTo": "../remote-operation/manualDriveService",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-not-to-contexts"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/shared/socketService.ts",
+    "to": "src/remote-operation/vehicleCommandService.ts",
+    "unresolvedTo": "../remote-operation/vehicleCommandService",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-not-to-contexts"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/shared/socketService.ts",
+    "to": "src/safety/emergencyState.ts",
+    "unresolvedTo": "../safety/emergencyState",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "shared-not-to-contexts"
     }
   }
 ]

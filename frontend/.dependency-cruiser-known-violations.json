@@ -1,8 +1,8 @@
 [
   {
     "type": "cycle",
-    "from": "src/store/data.ts",
-    "to": "src/store/map.ts",
+    "from": "src/shared/store/data.ts",
+    "to": "src/shared/store/map.ts",
     "unresolvedTo": "./map",
     "dependencyTypes": [
       "local",
@@ -14,14 +14,14 @@
     },
     "cycle": [
       {
-        "name": "src/store/map.ts",
+        "name": "src/shared/store/map.ts",
         "dependencyTypes": [
           "local",
           "import"
         ]
       },
       {
-        "name": "src/store/data.ts",
+        "name": "src/shared/store/data.ts",
         "dependencyTypes": [
           "local",
           "type-only",
