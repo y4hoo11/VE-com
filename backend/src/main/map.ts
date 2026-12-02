@@ -28,6 +28,8 @@ function createMap() {
     waypoints: makeWaypointQueries(waypointFiles),
     /** MQTT につながるたびに、使う地図を配る（main/server.ts が、MQTT の購読のあとに呼ぶ） */
     startPublishing: () => startActiveMapPublishing(mqttClient, distribute),
+    /** 今の設定（無ければ既定の地図）をもう一度配る（シナリオのテストの起動待ちが、地図が届かないときに使う） */
+    publishFromSettings: () => distribute.publishFromSettings(),
   };
 }
 

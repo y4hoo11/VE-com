@@ -17,14 +17,14 @@ const RESEND_MAP_AFTER_MS = 2000;
  * backend を立て、MQTT の購読が済むまで待つ。
  * 購読が済んだかは、backend がつないだ直後に送る「使う地図」（agv/config/map）が届いたことで確かめる
  * （backend は購読を頼んでから地図を送るので、地図が届いたら購読は済んでいる）。
- * backend は、地図を送る前の DB の読み取りに失敗すると、記録だけして地図を送らない（map/activeMap.ts）。
+ * backend は、地図を送る前の DB の読み取りに失敗すると、記録だけして地図を送らない（map/application/distributeActiveMap.ts）。
  * そのときに待ち続けないよう、届かなければ、つながっている backend の MQTT の接続から同じ送り方でもう一度送らせる
  * （つながっていれば購読はもう頼んであるので、これが届いても購読は済んでいる。backend の動きは変えない）
  */
 export async function startTestBackend(vehicles: FakeVehicles): Promise<TestBackend> {
   const { startBackend, stopBackend } = await import('../../src/main/server');
   const { mqttClient } = await import('../../src/shared/config/mqtt');
-  const { publishActiveMapFromDb } = await import('../../src/map/activeMap');
+  const { map } = await import('../../src/main/map');
   const { httpServer } = startBackend();
   try {
     await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
@@ -34,7 +34,7 @@ export async function startTestBackend(vehicles: FakeVehicles): Promise<TestBack
         if (vehicles.maps.some((m) => !m.retained)) return;
         if (mqttClient.connected && Date.now() - lastSentAt >= RESEND_MAP_AFTER_MS) {
           lastSentAt = Date.now();
-          await publishActiveMapFromDb();
+          await map.publishFromSettings();
         }
         throw new Error(`backend が MQTT につながっていません（backend の MQTT の接続: ${mqttClient.connected ? 'つながっている' : 'つながっていない'}。地図が届いていません）`);
       },
