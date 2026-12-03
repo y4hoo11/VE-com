@@ -84,10 +84,54 @@ static void testTicks() {
   CHECK(pcaUsToTicks(100000, 27000000, 131) == 4095);  // はみ出さない
 }
 
+static void testStopBrake() {
+  printf("[stop brake]\n");
+  P = Params();
+  P.max_thr = 200;
+  P.stop_brake_pm = 400;  // max_thr（200）とは別に 400
+  P.stop_brake_ms = 300;
+  Drive d;
+  d.begin();
+  run(d, 500, 0, 200);
+  CHECK(g_pwm_us[P.ch_esc] > 1500);  // 前進
+  run(d, 20, 0, 0);                   // 止まれ
+  CHECK(g_pwm_us[P.ch_esc] < 1500);  // ブレーキ（後退側）
+  CHECK(d.appliedThr() == 0);
+  CHECK(g_pwm_us[P.ch_esc] == 1500 - (P.esc_deadband_us + 400 * (P.esc_rev_us - P.esc_deadband_us) / 1000));  // 400‰
+  run(d, 300, 0, 0);
+  CHECK(g_pwm_us[P.ch_esc] == 1500);  // 時間が過ぎたら中立
+  run(d, 500, 0, 0);
+  CHECK(g_pwm_us[P.ch_esc] == 1500);  // もう一度ブレーキにはならない
+  // ブレーキ中に走れが来たらすぐ前進
+  run(d, 500, 0, 200);
+  run(d, 50, 0, 0);
+  run(d, 50, 0, 200);
+  CHECK(g_pwm_us[P.ch_esc] > 1500);
+  // 後退中に止まれ → ブレーキの信号（前進側）は出さない
+  run(d, 50, 0, 0);
+  run(d, 400, 0, 0);
+  run(d, 800, 0, -200);
+  CHECK(d.reversing());
+  run(d, 20, 0, 0);
+  CHECK(g_pwm_us[P.ch_esc] == 1500);
+  // 800 より強くはならない
+  P.stop_brake_pm = 1000;
+  run(d, 500, 0, 200);
+  run(d, 20, 0, 0);
+  CHECK(g_pwm_us[P.ch_esc] == 1500 - (P.esc_deadband_us + 800 * (P.esc_rev_us - P.esc_deadband_us) / 1000));
+  run(d, 400, 0, 0);
+  // 0 にすると使わない
+  P.stop_brake_ms = 0;
+  run(d, 500, 0, 200);
+  run(d, 20, 0, 0);
+  CHECK(g_pwm_us[P.ch_esc] == 1500);
+}
+
 static void testDrive() {
   printf("[drive]\n");
   P = Params();
   P.max_thr = 1000;
+  P.stop_brake_ms = 0;  // 止まるときのブレーキは testStopBrake で確かめる
   Drive d;
   d.begin();
   CHECK(g_pwm_us[PCA_CH_ESC] == 1500 && g_pwm_us[PCA_CH_STEER] == 1500);
@@ -154,6 +198,7 @@ int main() {
   testParams();
   testTicks();
   testDrive();
+  testStopBrake();
   if (fails) {
     printf("失敗 %d 件\n", fails);
     return 1;
