@@ -30,7 +30,7 @@ ROBOT_DEFAULTS = {
     "laser": {"x": 0.05, "y": 0.0, "z": 0.12, "yaw_deg": 0.0, "min_range": 0.12, "max_range": 8.0},
     "camera_mount": {"x": 0.18, "y": 0.0, "z": 0.15, "pitch_deg": 15.0, "yaw_deg": 0.0},
     "safety": {
-        "side_margin": 0.05, "stop_distance": 0.22, "speed_gain": 0.35, "slow_distance": 0.55,
+        "side_margin": 0.05, "stop_distance": 0.22, "speed_gain": 0.35, "slow_distance": 0.55, "curve_scale": 1.0,
         "block_escalate_s": 15.0, "require_lidar": True, "lidar_timeout_s": 0.6,
         "drive_timeout_s": 0.5, "max_throttle": 0.6,
     },

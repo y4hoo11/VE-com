@@ -104,6 +104,22 @@ class TestSafety(unittest.TestCase):
         left = self.ev(1.0, 0.3, side)
         self.assertIn(left.state, (HOLD, SLOW))
 
+    def test_curve_scale_shortens_distance(self):
+        # まっすぐ: 停止距離 0.22+0.35*0.3=0.325 → 0.30 先の物で止まる
+        pts = np.array([[0.21 + 0.30, 0.0]])
+        self.assertEqual(self.ev(0.0, 0.3, pts).state, HOLD)
+        # ハンドルいっぱい・curve_scale 0.6: 円弧の先 0.30m の物 → 0.325*0.6=0.195 より遠いので止まらない
+        c = guard_cfg()
+        c["curve_scale"] = 0.6
+        g = SafetyGuard(c)
+        R = 0.257 / math.tan(math.radians(25.0))
+        ang = (0.21 + 0.30) / R
+        p = np.array([[R * math.sin(ang), R - R * math.cos(ang)]])
+        r_full = g.evaluate(self.now, 1.0, 0.3, self.now, p, self.now)
+        self.assertNotEqual(r_full.state, HOLD)
+        r_no_scale = self.g.evaluate(self.now, 1.0, 0.3, self.now, p, self.now)
+        self.assertEqual(r_no_scale.state, HOLD)
+
     def test_blocked_escalation(self):
         pts = np.array([[0.4, 0.0]])
         self.assertEqual(self.ev(0.0, 0.3, pts).state, HOLD)

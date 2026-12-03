@@ -39,6 +39,7 @@ setup(
             'scan_check = agv_main.scan_check:main',
             'esp32_console = agv_main.esp32_console:main',
             'wasd_teleop = agv_main.wasd_teleop:main',
+            'drive_window = agv_main.drive_window:main',
         ],
     },
 )

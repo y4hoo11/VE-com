@@ -70,6 +70,7 @@ class SafetyGuard:
         self.lidar_timeout = float(cfg.get("lidar_timeout_s", 0.6))
         self.drive_timeout = float(cfg.get("drive_timeout_s", 0.5))
         self.max_thr = float(cfg.get("max_throttle", 0.6))
+        self.curve_scale = float(cfg.get("curve_scale", 1.0))
 
         self.estop_latched = False
         self.estop_reason = ""
@@ -135,12 +136,15 @@ class SafetyGuard:
         reverse = throttle < 0
         curv = math.tan(steer * self.max_steer) / self.wheelbase
         clearance = path_clearance(points, curv, self.half_width, self.half_length, reverse=reverse)
-        stop_d = self.stop_d + self.speed_gain * abs(throttle)
+        # ハンドルを切るほど距離を短くする（小さく回るとき、横の壁まで「進む先」に入って止まりすぎるため）
+        k_curve = 1.0 - (1.0 - self.curve_scale) * abs(steer)
+        stop_d = (self.stop_d + self.speed_gain * abs(throttle)) * k_curve
+        slow_d = (self.slow_d + self.speed_gain * abs(throttle)) * k_curve
         side = "後方" if reverse else "前方"
         if clearance <= stop_d:
             res = SafetyResult(steer, 0.0, HOLD, f"{side}障害物 {clearance:.2f}m", clearance, events)
-        elif clearance < self.slow_d + self.speed_gain * abs(throttle):
-            span = max(1e-3, self.slow_d - self.stop_d)
+        elif clearance < slow_d:
+            span = max(1e-3, (self.slow_d - self.stop_d) * k_curve)
             k = max(0.4, min(1.0, (clearance - stop_d) / span))
             res = SafetyResult(steer, throttle * k, SLOW, f"{side}障害物で減速 {clearance:.2f}m", clearance, events)
         else:
