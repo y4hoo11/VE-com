@@ -54,6 +54,20 @@ describe('問い', () => {
     expect(errors.some((e) => e.includes('# 問い:'))).toBe(true);
   });
 
+  test('タグと Scenario の間の # 問い: は、そのシナリオのもので、前のシナリオのものではない', () => {
+    const next = `  @DISPATCH-002 @未確認
+    # 問い: これでよいか
+  Scenario: 例2
+    Given 前提
+    When 操作
+    Then 結果
+`;
+    const errors = repo({ 'spec/dispatch/a.feature': feature(scenario('@DISPATCH-001 @ready') + next) });
+    expect(errors).toEqual([]);
+    const errors2 = repo({ 'spec/dispatch/a.feature': feature(scenario('@DISPATCH-001 @未確認') + next.replace('@未確認', '@ready')) });
+    expect(errors2.some((e) => e.includes('# 問い:'))).toBe(true);
+  });
+
   test('@未確認 なら # 問い: が残っていてよい', () => {
     const errors = repo({ 'spec/dispatch/a.feature': feature(scenario('@DISPATCH-001 @未確認', '    # 問い: これでよいか\n')) });
     expect(errors).toEqual([]);
