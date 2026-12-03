@@ -81,12 +81,14 @@ function parseFeature(file) {
     }
   };
   collect(doc.feature?.children, []);
-  // コメントを、そのコメントより前で一番近いシナリオに付ける
-  const starts = scenarios.map((s) => s.location.line).sort((a, b) => a - b);
+  // コメントを、そのコメントより前で一番近いシナリオに付ける。
+  // シナリオはタグの行から始まるとみなす（タグと Scenario の間のコメントは、そのシナリオのもの）
+  const startOf = (s) => Math.min(s.location.line, ...s.tags.map((t) => t.location.line));
+  const starts = scenarios.map((s) => [startOf(s), s.location.line]).sort((a, b) => a[0] - b[0]);
   const comments = new Map(scenarios.map((s) => [s.location.line, []]));
   for (const c of doc.comments ?? []) {
-    const owner = starts.filter((l) => l <= c.location.line).pop();
-    if (owner != null) comments.get(owner).push(c.text.trim());
+    const owner = starts.filter(([start]) => start <= c.location.line).pop();
+    if (owner != null) comments.get(owner[1]).push(c.text.trim());
   }
   const feature = doc.feature && {
     file: rel(file),
