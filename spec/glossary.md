@@ -95,7 +95,7 @@ DB の列や MQTT の項目との対応は、ここではなく `docs/data-dicti
 | サイン | 反映や直接の変更のときに付ける、自分のユーザー名そのもの | `signature`・`isSignedBy` | settings |
 | 直接の変更 | 管理者が L1・L2 の項目を、申請せずサインだけで変えること。直接の変更の印が付いた変更済みの申請として残る | `changeSettingDirectly`（`direct`） | settings |
 | 効果／安全のルール案／誓約 | 申請に添えるもの。効果は L2 から、安全のルール案と誓約（3項目）は L3 で要る。誓約した日時を残す | `effect`／`safetyRule`／`pledged`・`pledgedAt` | settings |
-| ログの保存期間・稼働時間帯・登録地点・最高速度・障害物の距離・立入禁止エリア | 設定項目。今は保存するだけで、どこにも効いていない（SETTINGS-064） | `logRetention`・`hours`・`waypoints`・`maxSpeed`・`obstacle`・`keepout` | settings |
+| ログの保存期間・稼働時間帯・登録地点・最高速度・障害物の距離・立入禁止エリア・ログインが有効な時間 | 設定項目。どれも運行に効かせる（2026-12-04 に決めた。今は保存するだけで、どこにも効いていない）。ログの保存期間を過ぎた車両の記録は1日に1回消す。稼働時間帯は時刻の幅で、外はタスクを割り当てない。登録地点は地点のファイルに書く。最高速度（m/s）・障害物の距離・立入禁止エリアは全車両に送る。ログインが有効な時間は次のログインから効く（SETTINGS-064・076〜082） | `logRetention`・`hours`・`waypoints`・`maxSpeed`・`obstacle`・`keepout` | settings |
 | 設定「自動割り当て」 | 自動割り当てを動かすかの ON / OFF。初めは OFF。OFF のときは待ちの理由を出さない | `autoDispatch` | settings・dispatch |
 
 ## 案（遠隔操作・地図。AI が今のコードから書き出した。人間がまだ確かめていない）
