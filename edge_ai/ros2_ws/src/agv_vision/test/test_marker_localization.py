@@ -24,7 +24,7 @@ from agv_vision.marker_correction import (CorrectionSettings, MarkerCorrector, c
                                           localization_quality)
 
 MARKERS = ROOT / "config" / "markers.yaml"
-VISION = {"aruco_dict": "DICT_4X4_50", "marker_size": 0.15, "max_marker_distance": 2.5, "min_size_px": 60.0}
+VISION = {"aruco_dict": "DICT_4X4_50", "marker_size": 0.25, "max_marker_distance": 2.5, "min_size_px": 60.0}
 # 下を向けずに取り付けたカメラ（マーカーが画像の真ん中に映るように）
 LEVEL_MOUNT = {"x": 0.18, "y": 0.0, "z": 0.15, "pitch_deg": 0.0, "yaw_deg": 0.0}
 W, H = 640, 480
@@ -39,7 +39,7 @@ def facing_marker0(camera_distance: float) -> Pose2D:
 
 
 def camera_for(size_px: float, distance: float) -> ArucoLocalizer:
-    """camera_distance 先の一辺 0.15 m のマーカーが、一辺 size_px 画素に映るカメラ"""
+    """camera_distance 先の一辺 0.25 m のマーカーが、一辺 size_px 画素に映るカメラ"""
     loc = ArucoLocalizer(VISION, LEVEL_MOUNT, None, load_markers(MARKERS))
     f = size_px * distance / VISION["marker_size"]
     loc.set_intrinsics([[f, 0, W / 2], [0, f, H / 2], [0, 0, 1]], [0, 0, 0, 0, 0], W, H)
@@ -68,6 +68,13 @@ def seen(loc: ArucoLocalizer, draw_id: int, distance: float):
 # ----------------------------------------------------------------------
 #  補正に使えるマーカー
 # ----------------------------------------------------------------------
+# Background: マーカーは一辺 250 mm（自律走行PC の設定と、テストの値がそろっていること）
+def test_マーカーの大きさは250mm():
+    import yaml
+    cfg = yaml.safe_load((ROOT / "config" / "vision.yaml").read_text(encoding="utf-8"))
+    assert cfg["/**"]["ros__parameters"]["marker_size"] == 0.25 == VISION["marker_size"]
+
+
 # VCTRL-100
 @pytest.mark.parametrize("draw_id, distance, size_px", [
     (0, 3.0, 80),    # カメラから 3.0 m 先のマーカー 0（一辺 80 画素）

@@ -50,7 +50,7 @@ DEFAULTS = {
     "image_transport": "compressed",          # compressed / raw
     "process_hz": 5.0,
     "aruco_dict": "DICT_4X4_50",
-    "marker_size": 0.15,                      # 印刷したマーカーの黒い四角の一辺 [m]
+    "marker_size": 0.25,                      # 印刷したマーカーの黒い四角の一辺 [m]（250 mm。VCTRL の Background）
     "max_marker_distance": 2.5,
     "min_size_px": 60.0,                      # これより小さく映ったマーカーは向きが信用できないので補正に使わない
     "camera_mount": {"x": 0.18, "y": 0.0, "z": 0.15, "pitch_deg": 15.0, "yaw_deg": 0.0},  # TF が無いとき用
