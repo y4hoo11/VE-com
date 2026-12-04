@@ -85,12 +85,12 @@ DB の列や MQTT の項目との対応は、ここではなく `docs/data-dicti
 | 言葉 | 意味（条件まで書く） | コードの英語名 | 関係するコンテキスト |
 |---|---|---|---|
 | 設定 | 運行に効く値。項目ごとに危険度・既定値・範囲を持つ（10項目。spec/settings/setting-values.feature） | `SETTING_ITEMS` | settings |
-| 危険度（L1・L2・L3） | 設定項目の危なさ。承認は L1・L2 が1人、L3 が2人。L2 からは効果、L3 は安全のルール案と誓約が要る。直接の変更は L2 まで | `rank`・`approvalsNeeded`・`canChangeDirectly` | settings |
+| 危険度（L1・L2・L3） | 設定項目の危なさ。承認は L1・L2 が1人、L3 が2人。L2 からは効果、L3 は安全のルール案と誓約が要る。直接の変更は L2 まで。立入禁止エリアは、足すのが L2、消すのが L3（SETTINGS-113・114） | `rank`・`approvalsNeeded`・`canChangeDirectly` | settings |
 | 申請 | 設定の変更を求めるもの。今の値・希望する値・理由・申請者を持つ | `SettingChangeRequest` | settings |
 | 承認待ち／変更待ち／不承認／取り下げ済み／変更済み | 申請の状態（spec/settings/states/change-request.md） | `PENDING`／`APPROVED`／`REJECTED`／`WITHDRAWN`／`APPLIED` | settings |
 | 処理中の申請 | 承認待ちか変更待ちの申請。同じ項目に1つまで | `OPEN_CHANGE_REQUEST_STATUSES` | settings |
-| 審査 | 申請者以外の管理者が、1つの申請に1回だけ承認か不承認を返すこと。不承認には理由が要る | `decideReview` | settings |
-| 取り下げ | 申請者本人が、承認待ちの申請をやめること | `decideWithdraw` | settings |
+| 審査 | 申請者以外の管理者が、1つの申請に1回だけ承認か不承認を返すこと。不承認には理由が要る。変更待ちになったあとは、承認した管理者も不承認にできる（SETTINGS-111） | `decideReview` | settings |
+| 取り下げ | 申請者本人が、処理中（承認待ち・変更待ち）の申請をやめること（変更待ちは 2026-12-04 に足した。SETTINGS-110） | `decideWithdraw` | settings |
 | 反映 | 承認した管理者がサインを付けて、変更待ちの申請の値を設定に書くこと。直前に値をもう一度確かめる | `applyChangeRequest`・`decideApply` | settings |
 | サイン | 反映や直接の変更のときに付ける、自分のユーザー名そのもの | `signature`・`isSignedBy` | settings |
 | 直接の変更 | 管理者が L1・L2 の項目を、申請せずサインだけで変えること。直接の変更の印が付いた変更済みの申請として残る | `changeSettingDirectly`（`direct`） | settings |
