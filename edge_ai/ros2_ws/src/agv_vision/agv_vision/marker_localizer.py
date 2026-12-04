@@ -38,7 +38,9 @@ from tf2_ros import Buffer, TransformListener
 
 from agv_main.ros_utils import SENSOR, declare_tree, json_msg, quat_to_yaw
 
-from .aruco_core import ArucoLocalizer, Pose2D, T_from_tf, load_markers, wrap_angle
+from .aruco_core import ArucoLocalizer, Pose2D, T_from_tf, load_markers
+from .marker_correction import (Correction, CorrectionSettings, MarkerCorrector, correction_covariance,
+                                localization_quality)
 
 DEFAULTS = {
     "agv_id": "AGV-01",
@@ -139,8 +141,7 @@ class MarkerLocalizer(Node):
         self.speed = 0.0
         self.yaw_rate = 0.0
         self._last_proc = 0.0
-        self._last_corr = 0.0
-        self._jump_buf: list[Pose2D] = []
+        self.corrector = MarkerCorrector(CorrectionSettings.from_cfg(self.cfg["correction"]))
         self._frame_n = 0
         self._jpeg_lock = threading.Lock()
         self._latest_jpeg: bytes | None = None
@@ -216,10 +217,7 @@ class MarkerLocalizer(Node):
             self.info_received = True
 
     def _on_amcl(self, msg: PoseWithCovarianceStamped) -> None:
-        c = msg.pose.covariance
-        sxy = math.sqrt(max(0.0, c[0]) + max(0.0, c[7]))
-        syaw = math.sqrt(max(0.0, c[35]))
-        self.quality = 1.0 / (1.0 + (sxy / 0.20) ** 2 + (syaw / 0.35) ** 2)
+        self.quality = localization_quality(msg.pose.covariance)
         self.amcl_seen = True
 
     def _on_odom(self, msg: Odometry) -> None:
@@ -300,46 +298,19 @@ class MarkerLocalizer(Node):
             self._busy = False
 
     def _maybe_correct(self, obs, header) -> dict | None:
-        cc = self.cfg["correction"]
+        """補正するかは MarkerCorrector が決める（spec/vehicle-control/marker-localization.feature）"""
         poses = [o.robot_pose for o in obs if o.pose_reliable]
-        if not poses or not bool(cc["enabled"]):
+        if not poses or not bool(self.cfg["correction"]["enabled"]):
             return None
-        mx = sum(p.x for p in poses) / len(poses)
-        my = sum(p.y for p in poses) / len(poses)
-        mth = math.atan2(sum(math.sin(p.theta) for p in poses), sum(math.cos(p.theta) for p in poses))
-        then = self._pose_at(header.stamp)
-        now_pose = self._pose_at(Time().to_msg())
-        if then is None or now_pose is None:
-            # AMCL がまだ動いていない（地図上の位置が分からない）→ マーカーの位置をそのまま教える
-            if self.amcl_seen:
-                return None
-            return self._send(Pose2D(mx, my, mth), "初期位置（AMCL 未初期化）", 0.0)
-        # 撮影した時刻の推定位置との差を、今の推定位置に足す（映像の遅れの補正）
-        dx, dy, dth = mx - then.x, my - then.y, wrap_angle(mth - then.theta)
-        err = math.hypot(dx, dy)
-        target = Pose2D(now_pose.x + dx, now_pose.y + dy, wrap_angle(now_pose.theta + dth))
-        if abs(self.speed) > float(cc["max_speed"]) or abs(self.yaw_rate) > float(cc["max_yaw_rate"]):
-            return None
-        need = (self.quality < float(cc["when_quality_below"]) or err > float(cc["when_error_above"])
-                or abs(math.degrees(dth)) > float(cc["when_yaw_error_above_deg"]))
-        if not need or time.time() - self._last_corr < float(cc["cooldown_s"]):
-            return None
-        if err > float(cc["big_jump"]) and self.quality > 0.4:
-            # 大きく違う → 誤検出かもしれない。同じ場所が続けて見えたら信じる
-            self._jump_buf.append(target)
-            n = int(cc["big_jump_frames"])
-            if len(self._jump_buf) < n:
-                return None
-            a, b = self._jump_buf[-1], self._jump_buf[-n]
-            self._jump_buf.clear()
-            if math.hypot(a.x - b.x, a.y - b.y) > 0.3:
-                return None
-        else:
-            self._jump_buf.clear()
-        return self._send(target, f"ずれ {err:.2f}m / {math.degrees(dth):.0f}°, 確からしさ {self.quality:.2f}", err)
+        c = self.corrector.decide(
+            poses, pose_then=self._pose_at(header.stamp), pose_now=self._pose_at(Time().to_msg()),
+            estimation_started=self.amcl_seen, quality=self.quality, speed=self.speed, yaw_rate=self.yaw_rate,
+            now=time.time())
+        return None if c is None else self._send(c)
 
-    def _send(self, pose: Pose2D, why: str, err: float) -> dict:
+    def _send(self, c: Correction) -> dict:
         cc = self.cfg["correction"]
+        pose = c.pose
         m = PoseWithCovarianceStamped()
         m.header.frame_id = self.map_frame
         m.header.stamp = self.get_clock().now().to_msg()
@@ -347,14 +318,11 @@ class MarkerLocalizer(Node):
         m.pose.pose.position.y = float(pose.y)
         m.pose.pose.orientation.z = math.sin(pose.theta / 2.0)
         m.pose.pose.orientation.w = math.cos(pose.theta / 2.0)
-        cov = [0.0] * 36
-        cov[0] = cov[7] = float(cc["cov_xy"]) ** 2
-        cov[35] = math.radians(float(cc["cov_deg"])) ** 2
-        m.pose.covariance = cov
+        m.pose.covariance = correction_covariance(cc["cov_xy"], cc["cov_deg"])
         self.pub_initial.publish(m)
-        self._last_corr = time.time()
-        self.get_logger().info(f"マーカーで自己位置を補正: ({pose.x:.2f}, {pose.y:.2f}, {math.degrees(pose.theta):.0f}°) {why}")
-        return {"x": round(pose.x, 3), "y": round(pose.y, 3), "theta": round(pose.theta, 3), "error": round(err, 3), "why": why}
+        self.get_logger().info(f"マーカーで自己位置を補正: ({pose.x:.2f}, {pose.y:.2f}, {math.degrees(pose.theta):.0f}°) {c.reason}")
+        return {"x": round(pose.x, 3), "y": round(pose.y, 3), "theta": round(pose.theta, 3), "error": round(c.error, 3),
+                "why": c.reason}
 
     def _publish_debug(self, frame, obs, corrected) -> None:
         self.pub_vision.publish(json_msg({
