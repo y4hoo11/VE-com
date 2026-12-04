@@ -226,7 +226,7 @@ Feature: 使用する地図を全車両にそろえ、地点を地図ごとに�
       When warehouse_a の地点のファイルに、地点 Dock-C を書き足す
       Then 次に自動割り当てが走ったとき、Dock-C の場所を使って割り当て先を探す
 
-    # 決まったこと（2026-12-04）: マーカーの位置は地図ごとに持つ（車両の作り直し。spec/vehicle-control/marker-localization.feature にも同じ問いがある）
+    # 決まったこと（2026-12-04）: マーカーの位置は地図ごとに持つ（車両の作り直し。車両の中の補正の動きは spec/vehicle-control/marker-localization.feature の VCTRL-109）
     @MAP-022 @ready @実機
     # 今は、マーカーの位置のファイルは1つで、地図を切り替えても同じものを使う（作り直す）
     Scenario: 車両は地図を切り替えたら、切り替えた地図のためのマーカーの位置で、自分の位置を補正する
