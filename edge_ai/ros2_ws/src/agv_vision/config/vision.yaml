@@ -8,7 +8,7 @@
     image_transport: "compressed"  # compressed（ラズパイの camera_node）/ raw（Gazebo の TurtleBot3 など）
     process_hz: 5.0                # 1秒に何枚解析するか
     aruco_dict: "DICT_4X4_50"
-    marker_size: 0.15              # 印刷したマーカーの黒い四角の一辺 [m]（make_markers --size-mm 150）
+    marker_size: 0.25              # 印刷したマーカーの黒い四角の一辺 [m]（make_markers --size-mm 250。2026-12-04 に決めた）
     max_marker_distance: 2.5       # これより遠いマーカーは使わない [m]
     min_size_px: 60.0              # 映ったマーカーの一辺がこれ未満なら向きが信用できないので補正しない
 
