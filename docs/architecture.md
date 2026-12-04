@@ -380,12 +380,12 @@ frontend/src/
 
 - **ROS 2（Python）**：「ROS に依存しない中心部」と「ROS のノード」が、ある程度分かれている。この形を正式なルールにする
   - **中心部の条件**：ROS・ファイル・時計・カメラやセンサーに直接触らない
-  - 対象：`mission.py`、`safety.py`、`robot_core.py`、`drive_model.py`、`protocol.py`、`waypoints.py`、`aruco_core.py`、`sim_world.py`
+  - 対象：`mission.py`、`safety.py`、`robot_core.py`、`drive_model.py`、`protocol.py`、`waypoints.py`、`aruco_core.py`、`marker_correction.py`（マーカーで自己位置を補正するかの判断。VCTRL-100〜109。ROS のノード `marker_localizer.py` から 2026-12-04 に切り出した。時刻は `now` で受け取る）、`sim_world.py`
   - 今は中心部にも、ファイルの読み込み（`waypoints.py`、`aruco_core.py`、`sim_world.py`）や `time.time()`（`mission.py`、`sim_world.py`）がある。`mission.py` はすでに `now` を引数で受け取れる形になっているので、呼ぶ側から必ず渡すようにする。ファイルの読み込みはノード側に移す
   - パッケージをまたぐ依存（`agv_main.ros_utils`）があり、テストは `sys.path` を書き換えて読み込んでいる。作り直しのときに整理する
   - 変異テストは mutmut。ただし画像処理（`aruco_core.py`）は、変えても結果が変わらない変異が多く出るので、変異テストの対象から外し、決まった画像を使った例のテストで確かめる
   - `sim_world.py`（シミュレーター）も変異テストの対象から外す。実機の代わりに動く試験用の部品で、車両の判断や安全には効かない。乱数・スレッド・時計を使うので、変異の判定も安定しない
-  - mutmut の対象とテストは、パッケージごとの `setup.cfg` の `[mutmut]` に書く（`agv_main`：`safety.py`・`robot_core.py`・`drive_model.py`・`protocol.py`、`agv_navigation`：`mission.py`・`waypoints.py`）。`agv_navigation` は `agv_main` を読むので、`PYTHONPATH="$PWD/../agv_main" mutmut run` で回す
+  - mutmut の対象とテストは、パッケージごとの `setup.cfg` の `[mutmut]` に書く（`agv_main`：`safety.py`・`robot_core.py`・`drive_model.py`・`protocol.py`、`agv_navigation`：`mission.py`・`waypoints.py`、`agv_vision`：`marker_correction.py`）。`agv_navigation` は `agv_main` を読むので、`PYTHONPATH="$PWD/../agv_main" mutmut run` で回す
 - **ESP32（C++）**：`test_host/` でパソコン上のテストができている。実機に依存しない部分を増やす。変異テストは準備が重いので後回しにするが、**ESP32 は安全の最後の層（緊急停止、watchdog）なので、その代わりに `@安全` のシナリオをすべてテスト（または `@実機` の記録）で確かめることを必須にする**
 - **安全の上限**（案。まだ決めていない）：手動操縦の速さの上限は、今 backend（`packages/domain/src/remote-operation/manualDrive.ts`）と ROS（`mission.yaml`）の両方にあり、値は一致している（0.3 m/s、1.0 rad/s）。車両側を正とし、backend の値は使い勝手のための重ねがけと位置づける案
 - 層の分け方を無理に TypeScript とそろえる必要はない。そろえるのは **仕様の書き方（`.feature`・状態遷移表・ID）** の方
