@@ -96,6 +96,12 @@ jobs:
         run: |
           PYTHONPATH="$PWD/../agv_main" mutmut run
           mutmut results --all true > mutants/results.txt
+      - name: 変異テスト（agv_vision）
+        if: always()
+        working-directory: edge_ai/ros2_ws/src/agv_vision
+        run: |
+          mutmut run
+          mutmut results --all true > mutants/results.txt
       - name: 結果の要約を出す（Actions の画面の Summary に出る）
         if: always()
         working-directory: edge_ai/ros2_ws/src

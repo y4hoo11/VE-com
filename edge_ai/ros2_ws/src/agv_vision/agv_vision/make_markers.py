@@ -1,12 +1,12 @@
 """印刷用の ArUco マーカー画像を作る。
 
-    ros2 run agv_vision make_markers --ids 0 1 2 3 --size-mm 150
+    ros2 run agv_vision make_markers --ids 0 1 2 3 --size-mm 250
     → markers_out/marker_0.png … と、印刷用の markers_out/markers_print.pdf（1ページ1枚・実寸）ができる
 
 印刷のコツ:
   - 「実際のサイズ」「拡大縮小なし」で印刷し、黒い四角の一辺を定規で測って
     agv_vision/config/vision.yaml の marker_size [m] に書く（ここがずれると距離がずれる）
-  - 大きいほど遠くから正確に読める。2m 先から読むなら 15cm 以上がおすすめ
+  - 大きいほど遠くから正確に読める。今は 250mm に決めている（spec/vehicle-control/marker-localization.feature）
   - 白い余白（フチ）を切り落とさないこと。光沢紙より普通紙（反射しにくい）
 """
 from __future__ import annotations
@@ -24,7 +24,7 @@ DPI = 300
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ids", type=int, nargs="+", default=[0, 1, 2, 3])
-    ap.add_argument("--size-mm", type=float, default=150.0, help="黒い四角の一辺 [mm]")
+    ap.add_argument("--size-mm", type=float, default=250.0, help="黒い四角の一辺 [mm]")
     ap.add_argument("--dict", default="DICT_4X4_50")
     ap.add_argument("--out", default="markers_out")
     a = ap.parse_args()
@@ -33,7 +33,7 @@ def main() -> None:
     out.mkdir(exist_ok=True)
     d = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, a.dict))
     px = int(round(a.size_mm / 25.4 * DPI))
-    margin = px // 6   # 白いフチ（マーカーの1マス分）。150mm なら全体 200mm で A4 に収まる
+    margin = px // 6   # 白いフチ（マーカーの1マス分）。250mm なら全体 約 333mm で、A3 には収まらない（B3・A2 なら収まる）
     tiles = []
     for mid in a.ids:
         img = marker_image(d, mid, px)
