@@ -1,5 +1,6 @@
 // 車両の登録・編集・削除・一覧、車両の記録の一覧、テスト用のオンライン切り替えの、今の動きを外から固定するテスト。
-// シナリオ（spec/）はまだ無いので、ID は付けず「（今の動き）」の名前にする（FLEET-040・041 は vehicle-status.test.ts）。
+// シナリオ（spec/）の無いところだけ、ID は付けず「（今の動き）」の名前にする（FLEET-040・041 は vehicle-status.test.ts、
+// vehicle-management.feature の @done のシナリオは vehicle-management.test.ts）。
 // 外の窓口（HTTP の API・画面の Socket.IO・DB）だけを通す（docs/architecture.md の 16.1）
 import { expect, test } from 'vitest';
 import { LogLevel, TaskStatus, VehicleStatus } from '@prisma/client';
@@ -87,10 +88,9 @@ test('（今の動き）車両の編集：表示名と、送られたカメラ�
   });
 });
 
-test('（今の動き）車両の編集：無い車両は 404、形の違う値は 400', async () => {
+test('（今の動き）車両の編集：形の違う値は 400（無い車両は FLEET-104）', async () => {
   await givenVehicle({ id: 'AGV-19', name: '名前' });
   const admin = await world.api.loginAs('ADMIN');
-  expect(await admin.patch('/vehicles/AGV-98', { name: 'x' })).toEqual({ status: 404, body: { error: '車両が見つかりません' } });
   expect(await admin.patch('/vehicles/AGV-19', { name: '' })).toEqual({ status: 400, body: { error: ERROR_NAME } });
   expect(await admin.patch('/vehicles/AGV-19', { name: 'x', cameraUrl: 'cam' })).toEqual({ status: 400, body: { error: ERROR_CAMERA } });
   expect((await vehicle('AGV-19'))?.name).toBe('名前');
@@ -98,6 +98,7 @@ test('（今の動き）車両の編集：無い車両は 404、形の違う値�
 
 // ---- 削除 ----
 
+// FLEET-066（@ready）では記録を残すことになった。作り直すまで、今の動き（記録も消す）を固定しておく
 test('（今の動き）車両の削除：記録も消し、画面に知らせる', async () => {
   await givenVehicle({ id: 'AGV-20' });
   await testDb().vehicleLog.create({ data: { vehicleId: 'AGV-20', logLevel: LogLevel.INFO, message: '記録' } });
@@ -110,18 +111,6 @@ test('（今の動き）車両の削除：記録も消し、画面に知らせ�
   // 終わったタスクは残る（担当の車両は外れる）
   expect((await testDb().task.findUniqueOrThrow({ where: { id: 'T20' } })).assignedVehicleId).toBeNull();
   await screen.waitForEvent('vehicles:changed');
-});
-
-test.each([TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS])('（今の動き）車両の削除：%s のタスクがある車両は 409', async (status) => {
-  const id = `AGV-2${status === TaskStatus.ASSIGNED ? 1 : 2}`;
-  await givenVehicle({ id });
-  await givenTask({ id: `T-${id}`, assignedVehicleId: id, status });
-  const admin = await world.api.loginAs('ADMIN');
-  expect(await admin.delete(`/vehicles/${id}`)).toEqual({
-    status: 409,
-    body: { error: '割り当て済み・実行中のタスクがあるため削除できません。先にタスクを中止してください' },
-  });
-  expect(await vehicle(id)).not.toBeNull();
 });
 
 test('（今の動き）車両の削除：無い車両は 404', async () => {
@@ -160,21 +149,9 @@ test('（今の動き）テスト用にオンラインにすると、待機中�
   await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.OFFLINE));
 });
 
-test('（今の動き）テスト用にオンラインにしても、作業中の車両の状態はそのまま', async () => {
-  const id = 'AGV-25';
-  await givenVehicle({ id, status: VehicleStatus.RUNNING });
-  const admin = await world.api.loginAs('ADMIN');
-  const res = await admin.post<Record<string, unknown>>(`/vehicles/${id}/test-online`, { online: true });
-  expect(res.body).toMatchObject({ id, status: 'RUNNING' });
-});
-
-test('（今の動き）テスト用の切り替え：異常停止中は 409、無い車両は 404、online が真偽値でなければ 400', async () => {
+test('（今の動き）テスト用の切り替え：無い車両は 404、online が真偽値でなければ 400（異常停止中は FLEET-069）', async () => {
   await givenVehicle({ id: 'AGV-26', status: VehicleStatus.ERROR });
   const admin = await world.api.loginAs('ADMIN');
-  expect(await admin.post('/vehicles/AGV-26/test-online', { online: true })).toEqual({
-    status: 409,
-    body: { error: '異常中の車両は切り替えられません。先に緊急状態を解除してください' },
-  });
   expect(await admin.post('/vehicles/AGV-96/test-online', { online: true })).toEqual({ status: 404, body: { error: '車両が見つかりません' } });
   expect(await admin.post('/vehicles/AGV-26/test-online', { online: 'yes' })).toEqual({ status: 400, body: { error: 'online は true / false で指定してください' } });
   expect((await vehicle('AGV-26'))?.status).toBe(VehicleStatus.ERROR);
