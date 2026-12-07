@@ -4,11 +4,12 @@
 import type { AssignConflict } from '../application/assignTask';
 import type { AssignTaskManuallyResult } from '../application/assignTaskManually';
 import type { CancelTaskResult } from '../application/cancelTask';
+import type { CreateTaskResult } from '../application/createTask';
 import type { ReissueTaskResult } from '../application/reissueTask';
 import type { AutoWaitingReason } from '../application/runAutoDispatch';
 import type { TaskView } from '../application/ports';
 import type { UpdateTaskResult } from '../application/updateTask';
-import { cannotAssignText, taskRejectionText, waitingText } from '../wording';
+import { cannotAssignText, newTaskRejectionText, taskRejectionText, waitingText } from '../wording';
 
 export interface HttpResponse {
   status: number;
@@ -94,6 +95,12 @@ export function presentUpdateTask(result: UpdateTaskResult): HttpResponse {
     case 'done':
       return { status: 200, body: result.task };
   }
+}
+
+/** POST /api/tasks の応答 */
+export function presentCreateTask(result: CreateTaskResult): HttpResponse {
+  if (result.kind === 'done') return { status: 201, body: result.task };
+  return { status: 400, body: { error: newTaskRejectionText(result) } };
 }
 
 /** POST /api/tasks/:id/reissue の応答 */
