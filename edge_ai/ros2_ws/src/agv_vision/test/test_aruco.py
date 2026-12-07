@@ -20,7 +20,8 @@ from agv_vision.aruco_core import (ArucoLocalizer, Pose2D, T_from_tf, camera_mou
                                    marker_image, wrap_angle)
 
 MARKERS = ROOT / "config" / "markers.yaml"
-CALIB = ROOT.parent / "agv_main" / "config" / "camera_calib.yaml"
+# テスト専用のカメラの値（実機用の agv_main/config/camera_calib.yaml を変えてもテストが変わらないように）
+CALIB = Path(__file__).resolve().parent / "calib_wide_640.yaml"
 MOUNT = {"x": 0.18, "y": 0.0, "z": 0.15, "pitch_deg": 15.0, "yaw_deg": 0.0}
 VISION = {"aruco_dict": "DICT_4X4_50", "marker_size": 0.15, "max_marker_distance": 2.5, "min_size_px": 60.0}
 

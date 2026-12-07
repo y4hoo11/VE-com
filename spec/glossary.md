@@ -113,8 +113,8 @@ DB の列や MQTT の項目との対応は、ここではなく `docs/data-dicti
 | 手動操縦 | 人が車両を直接動かすこと。始めてから、やめるか打ち切られるまでが1回。1台につき1つの端末だけ。記録は開始と終了だけ | `DriveSession` | remote-operation |
 | 操縦している端末 | その車両の手動操縦を始めた端末 | `screenId` | remote-operation |
 | 前へ進む操作・後ろへ進む操作・左／右へ曲がる操作 | 手動操縦で車両を動かす操作。続けている間だけ車両が動き、やめると止まる指示を1回送る（今は端末の側が決める） | `manual_drive`（端末の側は `KEY_OF`） | remote-operation |
-| 手動操縦の速さ | 前後の速さ[m/s]と回転の速さ[rad/s]。上限は 0.3 m/s・1.0 rad/s。操作を続けている間、0.2 秒ごとに送る | `MAX_LINEAR`・`MAX_ANGULAR`・`clampSpeed` | remote-operation |
-| 速さの段階 | 手動操縦で選べる速さ。0.12 m/s（回転 0.5 rad/s）・0.2 m/s（0.8）・0.3 m/s（1.0）の3つ。選ばなければ 0.2 m/s（今は端末の側が決める） | `SPEEDS` | remote-operation |
+| 手動操縦の速さ | 前後の速さ[m/s]と回転の速さ[rad/s]。上限は 0.3 m/s・1.0 rad/s（端末の側では 0.34 m/s まで選べるが、運行管理システムと車両が 0.3 m/s に抑える）。操作を続けている間、0.2 秒ごとに送る | `MAX_LINEAR`・`MAX_ANGULAR`・`clampSpeed` | remote-operation |
+| 速さの段階 | 手動操縦で選べる曲がる速さ。0.5・0.8・1.0 rad/s の3つで、選ばなければ 0.8 rad/s。前後の速さは段階ではなく、0.08〜0.34 m/s を 0.01 刻みで選ぶ（選ばなければ 0.08 m/s）。どちらも端末の側が決める（REMOTE-031。2026-12-07 に決めた） | `TURN_SPEEDS`・`LINEAR_MIN`・`LINEAR_MAX` | remote-operation |
 | 止まる指示 | 前後 0 m/s・回転 0 rad/s の手動操縦の速さ。車両の状態にかかわらず送る | `manualDrive(id, 0, 0)` | remote-operation |
 | 地点 | 地図の上の名前の付いた場所（位置・向き・別名・充電の印を持つ）。タスクの出発地・目的地に使う。管理者が地図の画面で、足し・動かし・名前と別名と充電の印を変え・消せる（MAP-043〜051。2026-12-07 に決めた。今は人が地点のファイルを手で書く） | `Waypoint`・`WaypointBook` | map・dispatch |
 | 別名 | 地点のもう1つの名前。地点名と同じく、大文字・小文字を区別せずに引ける | `aliases` | map |

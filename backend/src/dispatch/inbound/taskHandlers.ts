@@ -12,7 +12,7 @@ import type { ReissueTask } from '../application/reissueTask';
 import type { TaskQueries } from '../application/taskQueries';
 import type { UpdateTask } from '../application/updateTask';
 import { getStringParam } from '../../shared/httpParams';
-import { TASK_NOT_FOUND, presentAssignTaskManually, presentReissueTask, presentTaskList, presentUpdateTask, type HttpResponse } from './presenters';
+import { TASK_NOT_FOUND, presentAssignTaskManually, presentCreateTask, presentReissueTask, presentTaskList, presentUpdateTask, type HttpResponse } from './presenters';
 
 export interface TaskHandlersDeps {
   queries: TaskQueries;
@@ -67,7 +67,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
     /** POST /api/tasks */
     create: async (req: Request, res: Response) => {
       try {
-        const { title, name, startLocation, targetLocation, priority, scheduledAt, createdByUserId, autoAssign } = req.body ?? {};
+        const { title, name, startLocation, targetLocation, priority, scheduledAt, autoAssign } = req.body ?? {};
         const taskTitle = getStringParam(title) || getStringParam(name);
         if (!taskTitle) return res.status(400).json({ error: 'タスクタイトル (title) は必須です' });
         const parsedScheduledAt = scheduledAt ? new Date(String(scheduledAt)) : null;
@@ -75,18 +75,18 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         if (parsedScheduledAt && Number.isNaN(parsedScheduledAt.getTime())) return res.status(400).json({ error: SCHEDULED_AT_INVALID });
         if (autoAssign !== undefined && typeof autoAssign !== 'boolean') return res.status(400).json({ error: AUTO_ASSIGN_INVALID });
 
-        const { task, events } = await deps.createTask({
+        const result = await deps.createTask({
           title: taskTitle,
           startLocation: getStringParam(startLocation) ?? null,
           targetLocation: getStringParam(targetLocation) ?? null,
           priority: parsePriority(priority),
           scheduledAt: parsedScheduledAt,
           autoAssign,
-          // ログイン中のユーザーを優先する（bodyの値は書き換えられるので信用しない）
-          userId: req.user?.id || getStringParam(createdByUserId),
+          // 作った人はログインしている人だけ（作った人を指定する項目は無い。DISPATCH-137）
+          userId: req.user?.id,
         });
-        deps.events.publish(events);
-        res.status(201).json(task);
+        if (result.kind === 'done') deps.events.publish(result.events);
+        send(res, presentCreateTask(result));
       } catch (error) {
         console.error('タスク作成エラー:', error);
         res.status(500).json({ error: 'タスクの作成に失敗しました' });

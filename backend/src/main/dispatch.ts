@@ -76,7 +76,7 @@ function createDispatch() {
   const cancelTask = makeCancelTask({ uow, reader, commands, vehicleLog, clock, logger });
   const runAutoDispatch = makeRunAutoDispatch({ reader, settings, conditions: vehicleConditions, waypoints, commands, vehicleLog, clock, logger, assignTask });
   const assignTaskManually = makeAssignTaskManually({ reader, settings, conditions: vehicleConditions, assignTask });
-  const createTask = makeCreateTask({ uow, reader });
+  const createTask = makeCreateTask({ uow, reader, settings, waypoints });
   const reissueTask = makeReissueTask({ uow, reader });
   const updateTask = makeUpdateTask({ uow, reader, clock });
   const taskProgress = makeTaskProgress({ uow, reader, vehicleLog, clock, logger });

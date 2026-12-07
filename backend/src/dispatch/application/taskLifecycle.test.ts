@@ -15,8 +15,10 @@ import { FakeWorld, NOW, eventTypes, taskRecord, vehicleRecord } from './fakes.t
 
 test('作成：割り当て待ちで作り、優先度を丸め、いないユーザーは作成者にしない', async () => {
   const w = new FakeWorld();
-  const create = makeCreateTask({ uow: w.uow, reader: w.reader });
-  const { task, events } = await create({ title: 'T', startLocation: null, targetLocation: null, priority: 9, scheduledAt: null, userId: 'ghost' });
+  const create = makeCreateTask({ uow: w.uow, reader: w.reader, settings: w.settings, waypoints: w.waypoints });
+  const result = await create({ title: 'T', startLocation: null, targetLocation: null, priority: 9, scheduledAt: null, userId: 'ghost' });
+  if (result.kind !== 'done') throw new Error(result.code);
+  const { task, events } = result;
   expect(task).toMatchObject({ status: 'PENDING', priority: 5, autoAssign: true, createdByUserId: null });
   expect(w.histories).toEqual([{ taskId: task.id, status: 'PENDING', event: { kind: 'CREATED', userId: null } }]);
   expect(eventTypes(events)).toEqual(['TasksChanged', 'TaskCreated']);
@@ -25,9 +27,17 @@ test('作成：割り当て待ちで作り、優先度を丸め、いないユ�
 test('作成：いるユーザーは作成者にする。自動割り当ての対象から外せる', async () => {
   const w = new FakeWorld();
   w.users.add('u1');
-  const create = makeCreateTask({ uow: w.uow, reader: w.reader });
-  const { task } = await create({ title: 'T', startLocation: null, targetLocation: null, priority: Number.NaN, scheduledAt: null, autoAssign: false, userId: 'u1' });
-  expect(task).toMatchObject({ priority: 3, autoAssign: false, createdByUserId: 'u1' });
+  const create = makeCreateTask({ uow: w.uow, reader: w.reader, settings: w.settings, waypoints: w.waypoints });
+  const result = await create({ title: 'T', startLocation: null, targetLocation: null, priority: Number.NaN, scheduledAt: null, autoAssign: false, userId: 'u1' });
+  expect(result.kind === 'done' && result.task).toMatchObject({ priority: 3, autoAssign: false, createdByUserId: 'u1' });
+});
+
+test('作成：断ったら、保存も履歴もイベントも無い', async () => {
+  const w = new FakeWorld();
+  const create = makeCreateTask({ uow: w.uow, reader: w.reader, settings: w.settings, waypoints: w.waypoints });
+  const result = await create({ title: 'T', startLocation: 'Dock-A', targetLocation: 'Dock-Z', priority: 3, scheduledAt: null });
+  expect(result).toEqual({ kind: 'reject', code: 'TARGET_NOT_ON_MAP', location: 'Dock-Z', mapId: 'demo_map' });
+  expect(w.histories).toEqual([]);
 });
 
 // ---- 再発行 ----

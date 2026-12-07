@@ -112,9 +112,10 @@ def test_cruise_s_stops_then_reverses_faster():
     st.key("w", 0.0)
     st.key("s", 1.0)                              # 前進中の S → 止まる
     assert st.twist(1.05)[0] == 0.0
-    st.key("s", 2.0)                              # もう一度 S → 後退（1.5 倍）
+    st.key("s", 2.0)                              # もう一度 S → 後退（前進と同じ速さ）
     v, _ = st.twist(2.05)
     assert math.isclose(v, -0.12 * REVERSE_GAIN)
+    assert math.isclose(v, -0.12)
     st.key("w", 3.0)                              # 後退中の W → まず止まる
     assert st.twist(3.05)[0] == 0.0
 
