@@ -37,7 +37,7 @@ const tooLong = (s: string) => s.length > CHANGE_REQUEST_TEXT_MAX;
 
 // ---- 申請 ----
 
-/** L3 の申請で同意を求める誓約の3項目。同意した文を申請に残す（SETTINGS-071）。画面（frontend の Settings.tsx の PLEDGES）も同じ文を出す */
+/** L3 の申請で同意を求める誓約の3項目。同意した文を申請に残す（SETTINGS-071）。画面（frontend の shared/store/data.ts の CHANGE_PLEDGES）も同じ文を出す（frontend の pledges.test.ts で確かめる） */
 export const CHANGE_REQUEST_PLEDGES = ['上記の安全ルールを守り、関係者に周知します。', '問題が起きたときは、直ちに報告し、元の値へ戻す申請をします。', '安全上限を超える運用は行いません。'] as const;
 
 export type SubmitRefusal = 'REASON_REQUIRED' | 'EFFECT_REQUIRED' | 'SAFETY_RULE_REQUIRED' | 'PLEDGE_REQUIRED' | 'TEXT_TOO_LONG';
