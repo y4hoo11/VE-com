@@ -7,7 +7,7 @@
 ターミナルの WASD（wasd_teleop）と違い、ウィンドウは「押した」「離した」が正確に分かるので、
 W + A の同時押しができる。押している間だけ走る（離すと止まる）。
 
-    W / ↑     前進（押している間だけ）        S / ↓  後退（前進の 1.5 倍の速さ）
+    W / ↑     前進（押している間だけ）        S / ↓  後退（前進と同じ速さ）
     A / ←     ハンドル左                      D / →  ハンドル右
               押した瞬間に 10%、押している間に少しずつ切れる（最大 60%）。Shift を押しながらでいっぱいまで。
               離すとまっすぐに戻る（走るのはそのまま）
@@ -217,7 +217,8 @@ def main(argv=None) -> None:
         canvas.create_rectangle(min(x, 260), 4, max(x, 260), 24, fill="#4a8", width=0)
         pct = int(round(abs(st.steer) * 100))
         canvas.create_text(260, 14, text=("左 " if st.steer > 0.005 else "右 " if st.steer < -0.005 else "") + f"{pct}%")
-        lbl_speed.config(text=f"速さ {st.speed:.2f} m/s（後退 {st.speed * REVERSE_GAIN:.2f}）   + / - で変える")
+        back = "" if REVERSE_GAIN == 1.0 else f"（後退 {st.speed * REVERSE_GAIN:.2f}）"
+        lbl_speed.config(text=f"速さ {st.speed:.2f} m/s{back}   + / - で変える（前進・後退とも）")
         s = info["safety"]
         if s and now - info["safety_t"] < 3.0:
             reason = f"  {s.get('reason')}" if s.get("reason") else ""
