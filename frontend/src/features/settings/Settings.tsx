@@ -1,7 +1,7 @@
 // 設定：左にメニュー。一覧はページ内、追加・編集はモーダル。項目の分類は setting_classification.xlsx に合わせる
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useParams } from 'react-router-dom';
-import { approvalsOf, CHANGE_TEXT_MAX, fmtSetting, isOpenReq, needApprovals, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, textLimitHint, valueError, type ChangeRequest, type Rank, type SettingItem } from '../../shared/store/data';
+import { approvalsOf, CHANGE_TEXT_MAX, fmtSetting, isOpenReq, needApprovals, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, TEXT_LIMIT_HINT, valueError, type ChangeRequest, type Rank, type SettingItem } from '../../shared/store/data';
 import { askDeleteUser, askDeleteVehicle, emit, MAP_ZOOMS, openModal, playAlarm, reqNotes, restartDemo, savePrefs, setDemoMode, setTestOnline, submitChangeRequest, toast, useStore, withdrawRequest, type MapZoom } from '../../shared/store/store';
 import { Btn, Card, FormRow, inputCls, Kv, LockIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput, VChip } from '../../shared/ui/ui';
 import { cx, fmtDT, fmtT } from '../../shared/ui/uiUtils';
@@ -605,20 +605,20 @@ function RequestFields({ item, cur, open, userName, role, onReset }: { item: Set
   return (
     <>
       <div className="px-5">
-        <FormRow label={item.type === 'number' ? '数値' : '変更内容'} hint="変更前 → 変更後" required>
+        <FormRow label={item.type === 'number' ? '数値' : '変更内容'} required>
           <ValueInput item={item} cur={cur} value={value} onChange={setValue} />
         </FormRow>
-        <FormRow label="理由" hint={textLimitHint(reason)} required>
+        <FormRow label="理由" hint={TEXT_LIMIT_HINT} required>
           <textarea rows={2} className={area} placeholder="変更が必要になった理由を書いてください" value={reason} onChange={(e) => setReason(e.target.value)} />
         </FormRow>
         {item.rank >= 2 && (
-          <FormRow label="それがもたらす効果" hint={textLimitHint(effect)} required>
+          <FormRow label="それがもたらす効果" hint={TEXT_LIMIT_HINT} required>
             <textarea rows={2} className={area} placeholder="変更によって見込める効果を書いてください" value={effect} onChange={(e) => setEffect(e.target.value)} />
           </FormRow>
         )}
         {item.rank === 3 && (
           <>
-            <FormRow label="安全に関するルール案" hint={`変更後に守ること。${textLimitHint(rule)}`} required>
+            <FormRow label="安全に関するルール案" hint={`変更後に守ること。${TEXT_LIMIT_HINT}`} required>
               <textarea rows={2} className={area} placeholder="変更後に守る安全ルールを書いてください" value={rule} onChange={(e) => setRule(e.target.value)} />
             </FormRow>
             <FormRow label="誓約" hint="3 項目すべてに同意が必要" required>

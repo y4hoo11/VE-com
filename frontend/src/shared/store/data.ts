@@ -252,8 +252,8 @@ export function valueError(item: SettingItem, raw: string, cur: string): string 
 
 /** 申請の理由・効果・安全のルール案、不承認の理由、承認に添える言葉の長さの上限（運行管理システムと同じ。前後の空白は数えない） */
 export const CHANGE_TEXT_MAX = 500;
-/** 入力欄に添える「500字以内」の目安（いまの字数も示す） */
-export const textLimitHint = (text: string) => `${CHANGE_TEXT_MAX}字以内（いま ${text.trim().length} 字）`;
+/** 入力欄に添える「500字以内」の目安 */
+export const TEXT_LIMIT_HINT = `${CHANGE_TEXT_MAX}字以内`;
 
 // 必要な承認の人数（申請者以外の管理者）
 export const needApprovals = (rank: number) => (rank >= 3 ? 2 : 1);
