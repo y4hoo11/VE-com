@@ -65,6 +65,30 @@ export function decideTaskEdit(current: TaskStatus, change: { contentChange: boo
   return { kind: 'accept', statusTo: to };
 }
 
+// ---- 作成（DISPATCH-135・173・175）----
+
+export type NewTaskDecision =
+  | { kind: 'accept'; title: string }
+  | { kind: 'reject'; code: 'TITLE_BLANK' | 'SAME_START_AND_TARGET' }
+  | { kind: 'reject'; code: 'START_NOT_ON_MAP' | 'TARGET_NOT_ON_MAP'; location: string; mapId: string };
+
+/**
+ * タスクを作ってよいか。タイトルは前後の空白を取ってから確かめ、取ったものを返す（DISPATCH-173）。
+ * 指定された出発地・目的地が使用する地図に無ければ断る（DISPATCH-135）。出発地と目的地が同じなら断る（DISPATCH-175）。
+ * 地点を指定しないタスクは今どおり作る（割り当てのときに待ちの理由を付ける。DISPATCH-010・011）
+ */
+export function decideNewTask(
+  task: { title: string; startLocation: string | null; targetLocation: string | null },
+  map: { mapId: string; has: (name: string) => boolean },
+): NewTaskDecision {
+  const title = task.title.trim();
+  if (!title) return { kind: 'reject', code: 'TITLE_BLANK' };
+  if (task.startLocation !== null && !map.has(task.startLocation)) return { kind: 'reject', code: 'START_NOT_ON_MAP', location: task.startLocation, mapId: map.mapId };
+  if (task.targetLocation !== null && !map.has(task.targetLocation)) return { kind: 'reject', code: 'TARGET_NOT_ON_MAP', location: task.targetLocation, mapId: map.mapId };
+  if (task.startLocation !== null && task.startLocation === task.targetLocation) return { kind: 'reject', code: 'SAME_START_AND_TARGET' };
+  return { kind: 'accept', title };
+}
+
 // ---- 再発行（DISPATCH-120〜125）----
 
 /** 再発行できる状態（失敗・取り消し済み） */

@@ -3,7 +3,7 @@
 // 使うのは入口（応答の文）と出口（履歴・記録に保存する文）。
 // 画面の文言は frontend だけで作り、backend はコードを返す・保存する形に移す（docs/architecture.md の 11章・11.4）。
 // それは応答と DB の形が変わるので別の PR にする（12.0）。そのときにこのファイルは消す
-import type { TaskPhase, TaskStatus, VehicleBlocker } from '@ve-con/domain';
+import type { NewTaskDecision, TaskPhase, TaskStatus, VehicleBlocker } from '@ve-con/domain';
 import type { AutoWaitingReason } from './application/runAutoDispatch';
 import type { AssignBasis, TaskHistoryEvent, VehicleLogEvent } from './application/ports';
 
@@ -46,6 +46,19 @@ export function taskRejectionText(r: { code: 'TASK_NOT_EDITABLE' | 'TASK_NOT_REI
       return '失敗・取り消し済みのタスクだけ再発行できます';
     case 'ALREADY_REISSUED':
       return 'このタスクはもう再発行しました';
+  }
+}
+
+/** タスクを作るのを断った理由（DISPATCH-135・173・175。地図に無い地点は、割り当ての待ちの理由と同じ文） */
+export function newTaskRejectionText(r: Extract<NewTaskDecision, { kind: 'reject' }>): string {
+  switch (r.code) {
+    case 'TITLE_BLANK':
+      return 'タイトルを入力してください';
+    case 'SAME_START_AND_TARGET':
+      return '出発地と目的地が同じです';
+    case 'START_NOT_ON_MAP':
+    case 'TARGET_NOT_ON_MAP':
+      return waitingText(r);
   }
 }
 

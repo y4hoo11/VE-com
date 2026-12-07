@@ -182,18 +182,21 @@ test('DISPATCH-060 予定日時ちょうどになったら、割り当てる', a
   await expectAssigned(taskId, 'A060');
 });
 
+// 今の地図に無い地点のタスクは、API では作れない（DISPATCH-135）。作ったあとで地図を切り替えて地点が無くなったときに起こるので、DB に直接置く
 test('DISPATCH-010 出発地が今の地図に無いタスクは待つ', async () => {
   const operator = await background();
   await givenVehicle({ id: 'A010' });
-  const taskId = await createTask(operator, { startLocation: 'Station-9' });
-  await expectWaiting(operator, taskId, `出発地「Station-9」が地図 ${MAP_ID} にありません`);
+  await givenTask({ id: 'X010', startLocation: 'Station-9', targetLocation: DOCK_B });
+  await operator.post('/dispatch/auto/run');
+  await expectWaiting(operator, 'X010', `出発地「Station-9」が地図 ${MAP_ID} にありません`);
 });
 
 test('DISPATCH-011 目的地が今の地図に無いタスクは待つ', async () => {
   const operator = await background();
   await givenVehicle({ id: 'A011' });
-  const taskId = await createTask(operator, { startLocation: DOCK_A, targetLocation: 'Station-9' });
-  await expectWaiting(operator, taskId, `目的地「Station-9」が地図 ${MAP_ID} にありません`);
+  await givenTask({ id: 'X011', startLocation: DOCK_A, targetLocation: 'Station-9' });
+  await operator.post('/dispatch/auto/run');
+  await expectWaiting(operator, 'X011', `目的地「Station-9」が地図 ${MAP_ID} にありません`);
 });
 
 test('DISPATCH-015 自動割り当ての対象から外したタスクは割り当てない', async () => {
