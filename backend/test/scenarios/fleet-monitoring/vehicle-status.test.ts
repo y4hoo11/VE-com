@@ -100,12 +100,13 @@ test('FLEET-004 車両が異常停止中だと知らせてきたら、異常停�
   await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.ERROR));
 });
 
-test('FLEET-005 通信断の車両から、状態の入っていない定期報告が届いたら、待機中に戻す', async () => {
+test('FLEET-005 通信断の車両から、状態の入っていない定期報告が届いても、通信断のままにし、電池などの値だけ写す', async () => {
   const id = 'A005';
-  await givenVehicle({ id, status: VehicleStatus.OFFLINE, lastHeartbeat: longAgo() });
-  await world.vehicles.telemetry(id, { battery: 50 });
-  await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE));
-  await eventually(async () => expect(await logsOf(id)).toEqual([{ level: LogLevel.INFO, message: LOG_BACK_ONLINE }]));
+  await givenVehicle({ id, status: VehicleStatus.OFFLINE, lastHeartbeat: longAgo(), batteryLevel: 80 });
+  await world.vehicles.telemetry(id, { battery: 70 });
+  await eventually(async () => expect((await vehicle(id))?.batteryLevel).toBe(70));
+  expect((await vehicle(id))?.status).toBe(VehicleStatus.OFFLINE);
+  expect(await logsOf(id)).not.toContainEqual({ level: LogLevel.INFO, message: LOG_BACK_ONLINE });
 });
 
 test.each(STATUS_ROWS)('FLEET-008 通信断の車両から、状態は %s だという定期報告が届いたら、その状態にして記録に残す', async (_label, status) => {
@@ -292,10 +293,11 @@ test('（今の動き）車両がつながったという知らせ（online: tru
   const id = 'A020-online';
   await givenVehicle({ id, status: VehicleStatus.OFFLINE, lastHeartbeat: longAgo(), batteryLevel: 80 });
   await world.vehicles.publish(id, 'online', { online: true });
-  // 同じ車両の定期報告（状態なし）で、知らせの処理が済んだことを確かめる。定期報告で待機中に戻る（FLEET-005）が、知らせでは変わらない
+  // 同じ車両の定期報告（状態なし）で、知らせの処理が済んだことを確かめる。状態なしの定期報告でも、知らせでも、通信断のまま（FLEET-005）
   await world.vehicles.telemetry(id, { battery: 70 });
   await eventually(async () => expect((await vehicle(id))?.batteryLevel).toBe(70));
-  expect(await logsOf(id)).toEqual([{ level: LogLevel.INFO, message: LOG_BACK_ONLINE }]);
+  expect((await vehicle(id))?.status).toBe(VehicleStatus.OFFLINE);
+  expect(await logsOf(id)).toEqual([]);
 });
 
 test.each(STATUS_ROWS.slice(0, 3))('FLEET-022 %s の車両の定期報告が5秒届かなければ、通信断にする', async (_label, status) => {

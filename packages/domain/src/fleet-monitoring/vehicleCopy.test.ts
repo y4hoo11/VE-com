@@ -27,8 +27,9 @@ describe('定期報告で写しを更新する', () => {
     expect(telemetryStatusUpdate('RUNNING', 'ERROR')).toEqual({ next: 'ERROR', backOnline: false });
   });
 
-  test('FLEET-005 通信断に状態の無い報告が届いたら、待機中に戻す', () => {
-    expect(telemetryStatusUpdate('OFFLINE', undefined)).toEqual({ next: 'IDLE', backOnline: true });
+  test('FLEET-005 通信断に状態の無い報告が届いても、通信断のままにし、戻ったとはしない', () => {
+    expect(telemetryStatusUpdate('OFFLINE', undefined)).toEqual({ next: undefined, backOnline: false });
+    expect(telemetryStatusUpdate('OFFLINE', 'FLYING')).toEqual({ next: undefined, backOnline: false });
   });
 
   test('FLEET-008 通信断に状態の入った報告が届いたら、その状態にして戻ったと記録する', () => {
