@@ -7,6 +7,7 @@ import { VehiclePanel } from './Drawer';
 import { Camera } from './Camera';
 import { MapView } from '../map/MapView';
 import { SonarView } from './SonarView';
+import { LINEAR_CAP, LINEAR_DEFAULT, LINEAR_MAX, LINEAR_MIN, LINEAR_STEP, TURN_DEFAULT, TURN_SPEEDS, clampLinear, driveVelocity, type DriveKey } from './manualDriveSpeed';
 import { Btn, Card, LvChip, Tag, VChip } from '../../shared/ui/ui';
 import { cx, fmtT } from '../../shared/ui/uiUtils';
 
@@ -109,14 +110,8 @@ export function VehicleDetail() {
 // 手動操縦（WASD）。「操縦を始める」を押してから、キーを押している間だけ動く。
 // 離す・別のウィンドウに移る・ページを離れると止まる。SPACE は緊急停止
 // ---------------------------------------------------------------
-type DriveKey = 'W' | 'A' | 'S' | 'D';
 const KEY_OF: Record<string, DriveKey> = { KeyW: 'W', KeyA: 'A', KeyS: 'S', KeyD: 'D' };
-// TT-02 は 0.12 m/s より遅いと車両側で 0.12 に上がるので、低速は 0.12 にしておく（docs/agv_protocol.md の MANUAL_DRIVE）
-const SPEEDS = [
-  { label: '低速', linear: 0.12, angular: 0.5 },
-  { label: '標準', linear: 0.2, angular: 0.8 },
-  { label: '最大', linear: 0.3, angular: 1.0 }, // サーバーの上限と同じ
-];
+// 前後の速さはスライダー、曲がる速さは3段階（manualDriveSpeed.ts。REMOTE-031・071）
 const SEND_MS = 200;
 
 // 自動で戻る異常（自己位置を見失った・障害物で進めないなど）。手で動かして立て直せるよう、操縦は許す。
@@ -137,17 +132,18 @@ function ManualDrive({ v }: { v: Vehicle }) {
   useStore();
   const [armed, setArmed] = useState(false);
   const [keys, setKeys] = useState<Set<DriveKey>>(new Set());
-  const [speed, setSpeed] = useState(1);
+  const [linear, setLinear] = useState(LINEAR_DEFAULT);
+  const [turn, setTurn] = useState(TURN_DEFAULT);
   const reason = whyCannotDrive(v);
   const active = armed && !reason; // 車両が止められない状態になったら、操縦も自動で終わる
 
   // 送信ループから最新の値を読むための入れ物
   const keysRef = useRef(keys);
-  const speedRef = useRef(speed);
+  const speedRef = useRef({ linear, angular: TURN_SPEEDS[turn].angular });
   const movingRef = useRef(false);
   useEffect(() => {
     keysRef.current = keys;
-    speedRef.current = speed;
+    speedRef.current = { linear, angular: TURN_SPEEDS[turn].angular };
   });
 
   useEffect(() => {
@@ -181,10 +177,8 @@ function ManualDrive({ v }: { v: Vehicle }) {
       void manualDrive(v.id, 0, 0);
     };
     const timer = setInterval(() => {
-      const k = keysRef.current;
-      const sp = SPEEDS[speedRef.current];
-      const linear = ((k.has('W') ? 1 : 0) - (k.has('S') ? 1 : 0)) * sp.linear;
-      const angular = ((k.has('A') ? 1 : 0) - (k.has('D') ? 1 : 0)) * sp.angular;
+      const sp = speedRef.current;
+      const { linear, angular } = driveVelocity(keysRef.current, sp.linear, sp.angular);
       if (linear === 0 && angular === 0) return stop();
       movingRef.current = true;
       manualDrive(v.id, linear, angular).then((r) => {
@@ -257,19 +251,35 @@ function ManualDrive({ v }: { v: Vehicle }) {
           ) : (
             <p className="m-0 text-slate-500">「操縦を始める」を押すと、WASD キーで動かせます。</p>
           )}
+          <label className="flex items-center gap-2">
+            <span className="text-xs text-slate-500">前後の速さ</span>
+            <input
+              type="range"
+              min={LINEAR_MIN}
+              max={LINEAR_MAX}
+              step={LINEAR_STEP}
+              value={linear}
+              onChange={(e) => setLinear(clampLinear(Number(e.currentTarget.value)))}
+              // 選び終わったらフォーカスを外す（入力欄にフォーカスがあると WASD・SPACE が効かない）
+              onPointerUp={(e) => e.currentTarget.blur()}
+              className="w-40"
+            />
+            <span className="w-16 text-xs tabular-nums">{linear.toFixed(2)} m/s</span>
+          </label>
+          {linear > LINEAR_CAP && <p className="m-0 text-xs text-amber-600">{LINEAR_CAP.toFixed(2)} m/s より速くしても、今は {LINEAR_CAP.toFixed(2)} m/s で走ります（運行管理システムと車両の上限）。</p>}
           <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-500">速さ</span>
-            {SPEEDS.map((sp, i) => (
+            <span className="text-xs text-slate-500">曲がる速さ</span>
+            {TURN_SPEEDS.map((t, i) => (
               <button
-                key={sp.label}
+                key={t.label}
                 type="button"
                 onClick={(e) => {
-                  setSpeed(i);
+                  setTurn(i);
                   e.currentTarget.blur();
                 }}
-                className={cx('rounded border px-2 py-0.5 text-xs', speed === i ? 'border-blue-500 bg-blue-50 font-bold text-blue-700 dark:bg-blue-950 dark:text-blue-300' : 'border-slate-300 dark:border-slate-600')}
+                className={cx('rounded border px-2 py-0.5 text-xs', turn === i ? 'border-blue-500 bg-blue-50 font-bold text-blue-700 dark:bg-blue-950 dark:text-blue-300' : 'border-slate-300 dark:border-slate-600')}
               >
-                {sp.label}（{sp.linear} m/s）
+                {t.label}（{t.angular} rad/s）
               </button>
             ))}
           </div>
