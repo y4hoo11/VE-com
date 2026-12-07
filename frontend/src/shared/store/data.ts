@@ -252,6 +252,8 @@ export function valueError(item: SettingItem, raw: string, cur: string): string 
 
 /** 申請の理由・効果・安全のルール案、不承認の理由、承認に添える言葉の長さの上限（運行管理システムと同じ。前後の空白は数えない） */
 export const CHANGE_TEXT_MAX = 500;
+/** L3 の申請で同意を求める誓約の3項目。運行管理システムは、同意した文を申請に残し、3項目そろっているかを確かめる（packages/domain の CHANGE_REQUEST_PLEDGES と同じ文。pledges.test.ts で確かめる） */
+export const CHANGE_PLEDGES = ['上記の安全ルールを守り、関係者に周知します。', '問題が起きたときは、直ちに報告し、元の値へ戻す申請をします。', '安全上限を超える運用は行いません。'];
 /** 入力欄に添える「500字以内」の目安 */
 export const TEXT_LIMIT_HINT = `${CHANGE_TEXT_MAX}字以内`;
 

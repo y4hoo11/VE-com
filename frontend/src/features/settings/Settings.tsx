@@ -1,7 +1,7 @@
 // 設定：左にメニュー。一覧はページ内、追加・編集はモーダル。項目の分類は setting_classification.xlsx に合わせる
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useParams } from 'react-router-dom';
-import { approvalsOf, CHANGE_TEXT_MAX, fmtSetting, isOpenReq, needApprovals, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, TEXT_LIMIT_HINT, valueError, type ChangeRequest, type Rank, type SettingItem } from '../../shared/store/data';
+import { approvalsOf, CHANGE_PLEDGES, CHANGE_TEXT_MAX, fmtSetting, isOpenReq, needApprovals, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, TEXT_LIMIT_HINT, valueError, type ChangeRequest, type Rank, type SettingItem } from '../../shared/store/data';
 import { askDeleteUser, askDeleteVehicle, emit, MAP_ZOOMS, openModal, playAlarm, reqNotes, restartDemo, savePrefs, setDemoMode, setTestOnline, submitChangeRequest, toast, useStore, withdrawRequest, type MapZoom } from '../../shared/store/store';
 import { Btn, Card, FormRow, inputCls, Kv, LockIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput, VChip } from '../../shared/ui/ui';
 import { cx, fmtDT, fmtT } from '../../shared/ui/uiUtils';
@@ -484,8 +484,6 @@ const L4_ITEMS: { key: string; label: string; reason: string }[] = [
   { key: 'l4-mapping', label: '地図作成（マッピング走行）と地図の新規登録', reason: '現地作業で、検収と合わせて行う' },
 ];
 
-// 誓約の3項目。運行管理システムは、同意した文を申請に残し、3項目そろっているかを確かめる（packages/domain の CHANGE_REQUEST_PLEDGES と同じ文にする）
-const PLEDGES = ['上記の安全ルールを守り、関係者に周知します。', '問題が起きたときは、直ちに報告し、元の値へ戻す申請をします。', '安全上限を超える運用は行いません。'];
 
 function ChangeRequest() {
   const s = useStore();
@@ -586,7 +584,7 @@ function RequestFields({ item, cur, open, userName, role, onReset }: { item: Set
   const [reason, setReason] = useState('');
   const [effect, setEffect] = useState('');
   const [rule, setRule] = useState('');
-  const [pledged, setPledged] = useState(PLEDGES.map(() => false));
+  const [pledged, setPledged] = useState(CHANGE_PLEDGES.map(() => false));
   const [sending, setSending] = useState(false);
   const area = cx(inputCls, 'block resize-none rounded-lg px-3 py-2');
   const d = new Date();
@@ -597,7 +595,7 @@ function RequestFields({ item, cur, open, userName, role, onReset }: { item: Set
     const missing = missingOf(item, cur, { value, reason, effect, rule, pledged });
     if (missing) return toast(missing, 'error');
     setSending(true);
-    const r = await submitChangeRequest({ key: item.key, value: value.trim(), reason: reason.trim(), effect: effect.trim(), safetyRule: rule.trim(), pledges: PLEDGES.filter((_, i) => pledged[i]) });
+    const r = await submitChangeRequest({ key: item.key, value: value.trim(), reason: reason.trim(), effect: effect.trim(), safetyRule: rule.trim(), pledges: CHANGE_PLEDGES.filter((_, i) => pledged[i]) });
     setSending(false);
     if (r) onReset();
   };
@@ -623,7 +621,7 @@ function RequestFields({ item, cur, open, userName, role, onReset }: { item: Set
             </FormRow>
             <FormRow label="誓約" hint="3 項目すべてに同意が必要" required>
               <div className="space-y-2.5 text-sm">
-                {PLEDGES.map((p, i) => (
+                {CHANGE_PLEDGES.map((p, i) => (
                   <label key={p} className="flex items-center gap-2.5">
                     <input type="checkbox" className="h-4 w-4" checked={pledged[i]} onChange={(e) => setPledged(pledged.map((x, j) => (j === i ? e.target.checked : x)))} />
                     {p}

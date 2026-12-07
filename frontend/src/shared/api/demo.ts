@@ -3,7 +3,7 @@
 // データはメモリにあるだけで、再読み込みやデモの切り替えで最初に戻る。
 // 実機で確認できるようになったら、このファイルと【仮】の付いた呼び出しを消す。
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
-import { needApprovals, pathLen, SETTING_ITEMS, settingItem, valueError, type Level, type Phase, type Pt, type ReqStatus, type TStatus, type VStatus } from '../store/data';
+import { CHANGE_PLEDGES, needApprovals, pathLen, SETTING_ITEMS, settingItem, valueError, type Level, type Phase, type Pt, type ReqStatus, type TStatus, type VStatus } from '../store/data';
 import { DEFAULT_MAP_ID, mapApi } from '../store/map';
 
 const TICK_MS = 200;
@@ -738,8 +738,6 @@ const allValues = (): Record<string, string> => ({ ...values, battWarn: String(o
 const reqChanged = () => fire('change-requests:changed');
 const settingsChanged = () => fire('settings:changed', { ops, values: allValues() });
 
-// 誓約の3項目（Settings.tsx の PLEDGES・運行管理システムの CHANGE_REQUEST_PLEDGES と同じ文）
-const DEMO_PLEDGES = ['上記の安全ルールを守り、関係者に周知します。', '問題が起きたときは、直ちに報告し、元の値へ戻す申請をします。', '安全上限を超える運用は行いません。'];
 // 理由・効果・安全のルール案・承認に添える言葉の長さの上限（運行管理システムと同じ）
 const TEXT_MAX = 500;
 const TOO_LONG = `内容が長すぎます（${TEXT_MAX}文字まで）`;
@@ -757,7 +755,7 @@ function makeReq(key: string, value: string, by: string, d: { reason: string; ef
     effect: d.effect ?? null,
     safetyRule: d.safetyRule ?? null,
     pledgedAt: item.rank === 3 ? iso(at) : null,
-    pledges: item.rank === 3 ? [...DEMO_PLEDGES] : [],
+    pledges: item.rank === 3 ? [...CHANGE_PLEDGES] : [],
     status: 'PENDING',
     direct: false,
     requestedByName: by,
@@ -818,7 +816,7 @@ function createRequest(body: Record<string, unknown>): Result {
   if (item.rank >= 2 && !str(body.effect)) return fail(400, '変更による効果を入力してください');
   if (item.rank === 3 && !str(body.safetyRule)) return fail(400, '安全に関するルール案を入力してください');
   const pledges = Array.isArray(body.pledges) ? body.pledges.map(str) : [];
-  if (item.rank === 3 && !DEMO_PLEDGES.every((p) => pledges.includes(p))) return fail(400, '誓約の3項目すべてに同意してください');
+  if (item.rank === 3 && !CHANGE_PLEDGES.every((p) => pledges.includes(p))) return fail(400, '誓約の3項目すべてに同意してください');
   if ([body.reason, body.effect, body.safetyRule].some((t) => str(t).length > TEXT_MAX)) return fail(400, TOO_LONG);
   if (hasOpen(key)) return fail(409, 'この項目には、処理中の申請がすでにあります');
   const r = makeReq(key, str(body.value), demoUser.name, { reason: str(body.reason), effect: str(body.effect) || undefined, safetyRule: str(body.safetyRule) || undefined });
