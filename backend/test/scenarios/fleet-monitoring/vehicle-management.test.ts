@@ -7,7 +7,7 @@ import { givenTask, givenVehicle, setupScenario, testDb } from '../../support';
 
 const world = setupScenario();
 
-const vehicle = (id: string) => testDb().vehicle.findUniqueOrThrow({ where: { id } });
+const savedVehicle = (id: string) => testDb().vehicle.findUniqueOrThrow({ where: { id } });
 const logsOf = (id: string) => testDb().vehicleLog.findMany({ where: { vehicleId: id }, orderBy: { timestamp: 'asc' } });
 
 test('FLEET-064 表示名を変えると保存し、開いているすべての画面の表示名が変わる', async () => {
@@ -20,10 +20,9 @@ test('FLEET-064 表示名を変えると保存し、開いているすべての�
   const res = await admin.patch<Record<string, unknown>>(`/vehicles/${id}`, { name: '北棟1号機' });
 
   expect(res.status).toBe(200);
-  expect((await vehicle(id)).name).toBe('北棟1号機');
+  expect((await savedVehicle(id)).name).toBe('北棟1号機');
   for (const screen of screens) {
-    const change = await screen.waitForEvent<Record<string, unknown>>('vehicle:update', (p) => p.id === id);
-    expect(change).toMatchObject({ id, name: '北棟1号機' });
+    await screen.waitForEvent<Record<string, unknown>>('vehicle:update', (p) => p.id === id && p.name === '北棟1号機');
   }
   // 「北棟1号機 を保存しました」は端末の側で出す（frontend/src/shared/store/vehicleSave.test.ts）
 });
@@ -45,7 +44,7 @@ test('FLEET-105 変更の頼みにカメラの映像の場所が入っていな�
   const res = await admin.patch(`/vehicles/${id}`, { name: '北棟1号機' });
 
   expect(res.status).toBe(200);
-  const saved = await vehicle(id);
+  const saved = await savedVehicle(id);
   expect(saved.name).toBe('北棟1号機');
   expect(saved.cameraUrl).toBe(cameraUrl);
 });
@@ -72,10 +71,11 @@ test('FLEET-107 作業中の車両を手でつながっている扱いにして�
   await givenVehicle({ id, status: VehicleStatus.RUNNING });
   const admin = await world.api.loginAs('ADMIN', 'admin');
 
-  const res = await admin.post(`/vehicles/${id}/test-online`, { online: true });
+  const res = await admin.post<Record<string, unknown>>(`/vehicles/${id}/test-online`, { online: true });
 
   expect(res.status).toBe(200);
-  expect((await vehicle(id)).status).toBe(VehicleStatus.RUNNING);
+  expect(res.body).toMatchObject({ id, status: 'RUNNING' });
+  expect((await savedVehicle(id)).status).toBe(VehicleStatus.RUNNING);
   expect((await logsOf(id)).map((l) => ({ level: l.logLevel, message: l.message }))).toEqual([
     { level: LogLevel.INFO, message: '【テスト】手動でオンラインにしました（操作: admin）' },
   ]);
@@ -86,15 +86,22 @@ test('FLEET-108 手でつながっている扱いにした車両を手で通信�
   await givenVehicle({ id, status: VehicleStatus.OFFLINE, lastHeartbeat: null });
   const admin = await world.api.loginAs('ADMIN', 'admin');
   expect((await admin.post(`/vehicles/${id}/test-online`, { online: true })).status).toBe(200);
-  expect((await vehicle(id)).status).toBe(VehicleStatus.IDLE);
+  expect((await savedVehicle(id)).status).toBe(VehicleStatus.IDLE);
   const operator = await world.api.loginAs('OPERATOR');
   const screens = [await world.openScreen(admin), await world.openScreen(operator)];
 
   const res = await admin.post(`/vehicles/${id}/test-online`, { online: false });
 
   expect(res.status).toBe(200);
-  expect((await vehicle(id)).status).toBe(VehicleStatus.OFFLINE);
-  expect((await logsOf(id)).at(-1)).toMatchObject({ logLevel: LogLevel.INFO, message: '【テスト】手動でオフラインにしました（操作: admin）' });
+  expect((await savedVehicle(id)).status).toBe(VehicleStatus.OFFLINE);
+  // 2件の記録は同じミリ秒に書かれることがあり、時刻の順では並びが決まらないので、中身だけを比べる
+  expect((await logsOf(id)).map((l) => ({ level: l.logLevel, message: l.message }))).toEqual(
+    expect.arrayContaining([
+      { level: LogLevel.INFO, message: '【テスト】手動でオンラインにしました（操作: admin）' },
+      { level: LogLevel.INFO, message: '【テスト】手動でオフラインにしました（操作: admin）' },
+    ]),
+  );
+  expect(await logsOf(id)).toHaveLength(2);
   for (const screen of screens) {
     await screen.waitForEvent<Record<string, unknown>>('vehicle:update', (p) => p.id === id && p.status === 'OFFLINE');
   }
@@ -111,6 +118,6 @@ test.each([
     status: 409,
     body: { error: '異常中の車両は切り替えられません。先に緊急状態を解除してください' },
   });
-  expect((await vehicle(id)).status).toBe(VehicleStatus.ERROR);
+  expect((await savedVehicle(id)).status).toBe(VehicleStatus.ERROR);
   expect(await logsOf(id)).toEqual([]);
 });

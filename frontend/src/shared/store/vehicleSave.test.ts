@@ -1,11 +1,18 @@
 // spec/fleet-monitoring/vehicle-management.feature の FLEET-064 のうち、端末の側で知らせるところ。
 // 保存と、開いているすべての画面への知らせは、運行管理システムのシナリオのテスト（backend/test/scenarios/fleet-monitoring/vehicle-management.test.ts）
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { api } from '../api/api';
 import { S, saveVehicle } from './store';
 import type { Vehicle } from './data';
 
+// 知らせは 4 秒後に消える（setTimeout）。テストのあとに残らないよう、偽の時計で走らせて片付ける
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
 afterEach(() => {
+  vi.runOnlyPendingTimers();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   S.vehicles = [];
   S.toasts = [];

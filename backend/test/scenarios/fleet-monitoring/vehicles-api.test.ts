@@ -88,10 +88,9 @@ test('（今の動き）車両の編集：表示名と、送られたカメラ�
   });
 });
 
-test('（今の動き）車両の編集：無い車両は 404、形の違う値は 400', async () => {
+test('（今の動き）車両の編集：形の違う値は 400（無い車両は FLEET-104）', async () => {
   await givenVehicle({ id: 'AGV-19', name: '名前' });
   const admin = await world.api.loginAs('ADMIN');
-  expect(await admin.patch('/vehicles/AGV-98', { name: 'x' })).toEqual({ status: 404, body: { error: '車両が見つかりません' } });
   expect(await admin.patch('/vehicles/AGV-19', { name: '' })).toEqual({ status: 400, body: { error: ERROR_NAME } });
   expect(await admin.patch('/vehicles/AGV-19', { name: 'x', cameraUrl: 'cam' })).toEqual({ status: 400, body: { error: ERROR_CAMERA } });
   expect((await vehicle('AGV-19'))?.name).toBe('名前');
@@ -99,6 +98,7 @@ test('（今の動き）車両の編集：無い車両は 404、形の違う値�
 
 // ---- 削除 ----
 
+// FLEET-066（@ready）では記録を残すことになった。作り直すまで、今の動き（記録も消す）を固定しておく
 test('（今の動き）車両の削除：記録も消し、画面に知らせる', async () => {
   await givenVehicle({ id: 'AGV-20' });
   await testDb().vehicleLog.create({ data: { vehicleId: 'AGV-20', logLevel: LogLevel.INFO, message: '記録' } });
@@ -149,13 +149,9 @@ test('（今の動き）テスト用にオンラインにすると、待機中�
   await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.OFFLINE));
 });
 
-test('（今の動き）テスト用の切り替え：異常停止中は 409、無い車両は 404、online が真偽値でなければ 400', async () => {
+test('（今の動き）テスト用の切り替え：無い車両は 404、online が真偽値でなければ 400（異常停止中は FLEET-069）', async () => {
   await givenVehicle({ id: 'AGV-26', status: VehicleStatus.ERROR });
   const admin = await world.api.loginAs('ADMIN');
-  expect(await admin.post('/vehicles/AGV-26/test-online', { online: true })).toEqual({
-    status: 409,
-    body: { error: '異常中の車両は切り替えられません。先に緊急状態を解除してください' },
-  });
   expect(await admin.post('/vehicles/AGV-96/test-online', { online: true })).toEqual({ status: 404, body: { error: '車両が見つかりません' } });
   expect(await admin.post('/vehicles/AGV-26/test-online', { online: 'yes' })).toEqual({ status: 400, body: { error: 'online は true / false で指定してください' } });
   expect((await vehicle('AGV-26'))?.status).toBe(VehicleStatus.ERROR);
