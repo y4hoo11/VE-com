@@ -1,5 +1,6 @@
 // 車両の登録・編集・削除・一覧、車両の記録の一覧、テスト用のオンライン切り替えの、今の動きを外から固定するテスト。
-// シナリオ（spec/）はまだ無いので、ID は付けず「（今の動き）」の名前にする（FLEET-040・041 は vehicle-status.test.ts）。
+// シナリオ（spec/）の無いところだけ、ID は付けず「（今の動き）」の名前にする（FLEET-040・041 は vehicle-status.test.ts、
+// vehicle-management.feature の @done のシナリオは vehicle-management.test.ts）。
 // 外の窓口（HTTP の API・画面の Socket.IO・DB）だけを通す（docs/architecture.md の 16.1）
 import { expect, test } from 'vitest';
 import { LogLevel, TaskStatus, VehicleStatus } from '@prisma/client';
@@ -112,18 +113,6 @@ test('（今の動き）車両の削除：記録も消し、画面に知らせ�
   await screen.waitForEvent('vehicles:changed');
 });
 
-test.each([TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS])('（今の動き）車両の削除：%s のタスクがある車両は 409', async (status) => {
-  const id = `AGV-2${status === TaskStatus.ASSIGNED ? 1 : 2}`;
-  await givenVehicle({ id });
-  await givenTask({ id: `T-${id}`, assignedVehicleId: id, status });
-  const admin = await world.api.loginAs('ADMIN');
-  expect(await admin.delete(`/vehicles/${id}`)).toEqual({
-    status: 409,
-    body: { error: '割り当て済み・実行中のタスクがあるため削除できません。先にタスクを中止してください' },
-  });
-  expect(await vehicle(id)).not.toBeNull();
-});
-
 test('（今の動き）車両の削除：無い車両は 404', async () => {
   const admin = await world.api.loginAs('ADMIN');
   expect(await admin.delete('/vehicles/AGV-97')).toEqual({ status: 404, body: { error: '車両が見つかりません' } });
@@ -158,14 +147,6 @@ test('（今の動き）テスト用にオンラインにすると、待機中�
   expect(off.body).toMatchObject({ id, status: 'OFFLINE' });
   await testDb().vehicle.update({ where: { id }, data: { status: VehicleStatus.IDLE } });
   await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.OFFLINE));
-});
-
-test('（今の動き）テスト用にオンラインにしても、作業中の車両の状態はそのまま', async () => {
-  const id = 'AGV-25';
-  await givenVehicle({ id, status: VehicleStatus.RUNNING });
-  const admin = await world.api.loginAs('ADMIN');
-  const res = await admin.post<Record<string, unknown>>(`/vehicles/${id}/test-online`, { online: true });
-  expect(res.body).toMatchObject({ id, status: 'RUNNING' });
 });
 
 test('（今の動き）テスト用の切り替え：異常停止中は 409、無い車両は 404、online が真偽値でなければ 400', async () => {
