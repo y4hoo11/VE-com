@@ -7,7 +7,7 @@ import { VehiclePanel } from './Drawer';
 import { Camera } from './Camera';
 import { MapView } from '../map/MapView';
 import { SonarView } from './SonarView';
-import { LINEAR_CAP, LINEAR_DEFAULT, LINEAR_MAX, LINEAR_MIN, LINEAR_STEP, TURN_DEFAULT, TURN_SPEEDS, clampLinear, driveVelocity, type DriveKey } from './manualDriveSpeed';
+import { LINEAR_DEFAULT, LINEAR_MAX, LINEAR_MIN, LINEAR_STEP, TURN_DEFAULT, TURN_SPEEDS, clampLinear, driveVelocity, type DriveKey } from './manualDriveSpeed';
 import { Btn, Card, LvChip, Tag, VChip } from '../../shared/ui/ui';
 import { cx, fmtT } from '../../shared/ui/uiUtils';
 
@@ -266,7 +266,6 @@ function ManualDrive({ v }: { v: Vehicle }) {
             />
             <span className="w-16 text-xs tabular-nums">{linear.toFixed(2)} m/s</span>
           </label>
-          {linear > LINEAR_CAP && <p className="m-0 text-xs text-amber-600">{LINEAR_CAP.toFixed(2)} m/s より速くしても、今は {LINEAR_CAP.toFixed(2)} m/s で走ります（運行管理システムと車両の上限）。</p>}
           <div className="flex items-center gap-2">
             <span className="text-xs text-slate-500">曲がる速さ</span>
             {TURN_SPEEDS.map((t, i) => (

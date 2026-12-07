@@ -9,8 +9,6 @@ export const LINEAR_MIN = 0.08;
 export const LINEAR_MAX = 0.34;
 export const LINEAR_STEP = 0.01;
 export const LINEAR_DEFAULT = 0.08;
-/** 運行管理システムと車両が抑える前後の速さの上限（これより速く選んでも、この速さで走る） */
-export const LINEAR_CAP = 0.3;
 
 export const TURN_SPEEDS = [
   { label: '低速', angular: 0.5 },
