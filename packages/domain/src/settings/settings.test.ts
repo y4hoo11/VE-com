@@ -12,6 +12,9 @@ import { checkBatteryOrder, checkSettingValue } from './validation.js';
 import {
   approvalsNeeded,
   canChangeDirectly,
+  CHANGE_REQUEST_PLEDGES,
+  CHANGE_REQUEST_TEXT_MAX,
+  lacksApprovers,
   decideApply,
   decideReview,
   decideSubmit,
@@ -57,8 +60,10 @@ describe('値のチェック', () => {
   test('数の項目：整数・範囲', () => {
     expect(checkSettingValue('logRetention', '30.5')).toEqual({ ok: false, refusal: { code: 'NOT_A_NUMBER', label: SETTING_ITEMS.logRetention.label, int: true } });
     expect(checkSettingValue('maxSpeed', 'abc')).toEqual({ ok: false, refusal: { code: 'NOT_A_NUMBER', label: SETTING_ITEMS.maxSpeed.label, int: false } });
-    expect(checkSettingValue('maxSpeed', '7')).toEqual({ ok: false, refusal: { code: 'OUT_OF_RANGE', label: SETTING_ITEMS.maxSpeed.label, min: 1, max: 6 } });
-    expect(checkSettingValue('maxSpeed', '6')).toEqual({ ok: true });
+    expect(checkSettingValue('maxSpeed', '0.51')).toEqual({ ok: false, refusal: { code: 'OUT_OF_RANGE', label: SETTING_ITEMS.maxSpeed.label, min: 0.12, max: 0.5 } });
+    expect(checkSettingValue('maxSpeed', '0.11')).toEqual({ ok: false, refusal: { code: 'OUT_OF_RANGE', label: SETTING_ITEMS.maxSpeed.label, min: 0.12, max: 0.5 } });
+    expect(checkSettingValue('maxSpeed', '0.50')).toEqual({ ok: true });
+    expect(checkSettingValue('maxSpeed', '0.12')).toEqual({ ok: true });
   });
   test('電池の2つは、今の設定と比べる（割り当てない残量 < 警告する残量）', () => {
     expect(checkSettingValue('battMin', '25')).toEqual({ ok: 'NEEDS_OPS', key: 'battMin', value: 25 });
@@ -81,17 +86,36 @@ describe('承認のルール', () => {
     expect(seesAllChangeRequests('OPERATOR')).toBe(false);
   });
   test('申請の中身はランクに合わせる', () => {
-    const base = { reason: 'r', effect: 'e', safetyRule: 's', pledged: true };
+    const base = { reason: 'r', effect: 'e', safetyRule: 's', pledges: [...CHANGE_REQUEST_PLEDGES] };
     expect(decideSubmit(SETTING_ITEMS.logRetention, { ...base, effect: '' })).toBeNull();
     expect(decideSubmit(SETTING_ITEMS.battWarn, { ...base, reason: '' })).toBe('REASON_REQUIRED');
     expect(decideSubmit(SETTING_ITEMS.battWarn, { ...base, effect: '' })).toBe('EFFECT_REQUIRED');
     expect(decideSubmit(SETTING_ITEMS.maxSpeed, { ...base, safetyRule: '' })).toBe('SAFETY_RULE_REQUIRED');
-    expect(decideSubmit(SETTING_ITEMS.maxSpeed, { ...base, pledged: false })).toBe('PLEDGE_REQUIRED');
+    expect(decideSubmit(SETTING_ITEMS.maxSpeed, { ...base, pledges: CHANGE_REQUEST_PLEDGES.slice(0, 2) })).toBe('PLEDGE_REQUIRED');
+    expect(decideSubmit(SETTING_ITEMS.maxSpeed, { ...base, pledges: [] })).toBe('PLEDGE_REQUIRED');
+    expect(decideSubmit(SETTING_ITEMS.maxSpeed, base)).toBeNull();
+  });
+  test('申請の理由・効果・安全のルール案は 500 文字まで', () => {
+    const base = { reason: 'r', effect: 'e', safetyRule: 's', pledges: [...CHANGE_REQUEST_PLEDGES] };
+    const max = 'あ'.repeat(CHANGE_REQUEST_TEXT_MAX);
+    expect(decideSubmit(SETTING_ITEMS.maxSpeed, { ...base, reason: max, effect: max, safetyRule: max })).toBeNull();
+    for (const f of ['reason', 'effect', 'safetyRule'] as const) {
+      expect(decideSubmit(SETTING_ITEMS.maxSpeed, { ...base, [f]: max + 'あ' })).toBe('TEXT_TOO_LONG');
+    }
+  });
+  test('申請した人を除いた管理者が、要る承認の数より少なければ、要る数を返す', () => {
+    expect(lacksApprovers(3, 1)).toBe(2);
+    expect(lacksApprovers(3, 2)).toBeNull();
+    expect(lacksApprovers(1, 0)).toBe(1);
+    expect(lacksApprovers(2, 1)).toBeNull();
   });
   test('承認・不承認の読み方（不承認はコメント必須）', () => {
     expect(readReviewDecision('X', '')).toEqual({ refusal: 'DECISION_REQUIRED' });
     expect(readReviewDecision('REJECT', '')).toEqual({ refusal: 'REJECT_COMMENT_REQUIRED' });
     expect(readReviewDecision('APPROVE', '')).toEqual({ decision: 'APPROVE' });
+    expect(readReviewDecision('APPROVE', 'あ'.repeat(501))).toEqual({ refusal: 'TEXT_TOO_LONG' });
+    expect(readReviewDecision('REJECT', 'あ'.repeat(501))).toEqual({ refusal: 'TEXT_TOO_LONG' });
+    expect(readReviewDecision('REJECT', 'あ'.repeat(500))).toEqual({ decision: 'REJECT' });
   });
   test('承認：本人は不可・二重は不可・人数がそろうと承認済み・1人でも不承認なら不承認', () => {
     expect(decideReview(request({ status: 'APPROVED' }), 'u2', 'APPROVE')).toEqual({ refusal: 'NOT_PENDING' });

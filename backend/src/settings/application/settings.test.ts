@@ -1,6 +1,6 @@
 // 設定と承認の application の単体テスト（ポートを偽物にして、主な分かれ道だけ。外から見た動きはシナリオのテストが確かめる）
 import { describe, expect, test } from 'vitest';
-import type { StoredSettings } from '@ve-con/domain';
+import { CHANGE_REQUEST_PLEDGES, type StoredSettings } from '@ve-con/domain';
 import type { SettingsEvent } from './events';
 import type { Actor, ChangeRequestRecord, ChangeRequests, NewChangeRequest, SettingsRepositories, SettingsUnitOfWork } from './ports';
 import { makeSubmitChangeRequest } from './submitChangeRequest';
@@ -51,15 +51,17 @@ function setup(stored: StoredSettings = {}) {
     createChangeRequest: async (data) => record(data),
   };
   const uow: SettingsUnitOfWork = { run: (work) => work(repos) };
-  const deps = { uow, store: { readStored: async () => ({ ...stored }) }, requests, events: { publish: (list: readonly SettingsEvent[]) => events.push(...list) }, clock: { now: () => NOW } };
-  return { deps, rows, written, events };
+  // 申請した人を除いた管理者の数（承認できる人が足りるかを見る）。既定は2人
+  const approvers = { others: 2, countAdminsExcept: async () => approvers.others };
+  const deps = { uow, store: { readStored: async () => ({ ...stored }) }, requests, approvers, events: { publish: (list: readonly SettingsEvent[]) => events.push(...list) }, clock: { now: () => NOW } };
+  return { deps, rows, written, events, approvers };
 }
 
 describe('申請', () => {
   test('今の値と同じ・処理中の申請があるときは断り、申請したら申請の知らせだけ', async () => {
     const { deps, rows, events } = setup();
     const submit = makeSubmitChangeRequest(deps);
-    const input = { key: 'battWarn', value: '30', reason: 'r', effect: 'e', safetyRule: '', pledged: false };
+    const input = { key: 'battWarn', value: '30', reason: 'r', effect: 'e', safetyRule: '', pledges: [] };
     expect(await submit(admin, input)).toEqual({ kind: 'refused', refusal: { code: 'SAME_AS_CURRENT' } });
     const done = await submit(admin, { ...input, value: '35' });
     expect(done.kind).toBe('done');
@@ -70,13 +72,26 @@ describe('申請', () => {
 
   test('電池の順番は今の値と比べる', async () => {
     const { deps } = setup({ battWarn: '25' });
-    const result = await makeSubmitChangeRequest(deps)(admin, { key: 'battMin', value: '25', reason: 'r', effect: 'e', safetyRule: '', pledged: false });
+    const result = await makeSubmitChangeRequest(deps)(admin, { key: 'battMin', value: '25', reason: 'r', effect: 'e', safetyRule: '', pledges: [] });
     expect(result).toEqual({ kind: 'refused', refusal: { code: 'INVALID_VALUE', refusal: { code: 'BATTERY_ORDER' } } });
+  });
+
+  test('申請した人を除いた管理者が、要る承認の数より少なければ断り、申請は作らない', async () => {
+    const { deps, rows, approvers } = setup();
+    approvers.others = 1;
+    const submit = makeSubmitChangeRequest(deps);
+    const l3 = { key: 'maxSpeed', value: '0.30', reason: 'r', effect: 'e', safetyRule: 's', pledges: [...CHANGE_REQUEST_PLEDGES] };
+    expect(await submit(admin, l3)).toEqual({ kind: 'refused', refusal: { code: 'NOT_ENOUGH_APPROVERS', needed: 2 } });
+    expect(rows).toEqual([]);
+    approvers.others = 2;
+    expect((await submit(admin, l3)).kind).toBe('done');
+    // 同意した誓約の文を、決まった3項目の順で残す
+    expect(rows[0]).toMatchObject({ pledgedAt: NOW, pledges: [...CHANGE_REQUEST_PLEDGES] });
   });
 
   test('知らない項目は断る', async () => {
     const { deps } = setup();
-    expect(await makeSubmitChangeRequest(deps)(admin, { key: 'nope', value: '1', reason: 'r', effect: '', safetyRule: '', pledged: false })).toEqual({
+    expect(await makeSubmitChangeRequest(deps)(admin, { key: 'nope', value: '1', reason: 'r', effect: '', safetyRule: '', pledges: [] })).toEqual({
       kind: 'refused',
       refusal: { code: 'UNKNOWN_ITEM' },
     });
@@ -86,7 +101,7 @@ describe('申請', () => {
 describe('反映・直接の変更', () => {
   test('承認した管理者が反映すると書き、設定 → 申請 → 地図の順に知らせる', async () => {
     const { deps, rows, written, events } = setup();
-    await makeSubmitChangeRequest(deps)(admin, { key: 'map', value: 'warehouse_a', reason: 'r', effect: 'e', safetyRule: '', pledged: false });
+    await makeSubmitChangeRequest(deps)(admin, { key: 'map', value: 'warehouse_a', reason: 'r', effect: 'e', safetyRule: '', pledges: [] });
     rows[0].status = 'APPROVED';
     rows[0].reviews.push({ id: 1n, requestId: 'r1', userId: admin2.id, reviewerName: admin2.username, decision: 'APPROVE', comment: null, createdAt: NOW });
     events.length = 0;
@@ -104,7 +119,7 @@ describe('反映・直接の変更', () => {
   test('L3 は直接変えられない。L2 は直接変えて、反映済みの記録を残す（地図でなければ地図の知らせは無い）', async () => {
     const { deps, rows, events } = setup();
     const direct = makeChangeSettingDirectly(deps);
-    expect(await direct(admin, { key: 'maxSpeed', value: '4', reason: 'x', signature: 'admin' })).toEqual({ kind: 'refused', refusal: { code: 'NEEDS_APPROVAL' } });
+    expect(await direct(admin, { key: 'maxSpeed', value: '0.30', reason: 'x', signature: 'admin' })).toEqual({ kind: 'refused', refusal: { code: 'NEEDS_APPROVAL' } });
     const done = await direct(admin, { key: 'autoDispatch', value: 'ON', reason: 'x', signature: 'admin' });
     expect(done.kind).toBe('done');
     expect(rows[0]).toMatchObject({ status: 'APPLIED', direct: true, currentValue: 'OFF', appliedValue: 'ON', appliedAt: NOW });

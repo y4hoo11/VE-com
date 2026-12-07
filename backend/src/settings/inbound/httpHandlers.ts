@@ -60,7 +60,7 @@ export function makeSettingsHttpHandlers(deps: {
       }
     },
 
-    /** POST /api/change-requests — ボディ: { key, value, reason, effect?, safetyRule?, pledged? } */
+    /** POST /api/change-requests — ボディ: { key, value, reason, effect?, safetyRule?, pledges?（同意した誓約の文の配列） } */
     submit: (req: Request, res: Response) =>
       respond(res, 'submit', 201, () =>
         deps.submit(actorOf(req), {
@@ -69,7 +69,7 @@ export function makeSettingsHttpHandlers(deps: {
           reason: text(req.body?.reason),
           effect: text(req.body?.effect),
           safetyRule: text(req.body?.safetyRule),
-          pledged: req.body?.pledged === true,
+          pledges: Array.isArray(req.body?.pledges) ? req.body.pledges.map(text) : [],
         }),
       ),
 
