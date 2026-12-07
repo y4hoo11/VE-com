@@ -70,8 +70,10 @@ DEFAULTS = {
         "fail_after_blocked_s": 60.0,         # この秒数進めなければタスク失敗
     },
     "manual": {                               # Web のキーボード操縦（MANUAL_DRIVE）
-        "max_linear": 0.3,                    # 前後の速さの上限 [m/s]
-        "max_angular": 1.0,                   # 回転の上限 [rad/s]
+        "max_linear": 0.2,                    # 前後の速さの上限 [m/s]
+        "max_angular": 1.0,                   # （使っていない。回転は向きだけ見る）
+        "wheelbase": 0.257,                   # ハンドルの計算用（robot.yaml の drive と同じ値）
+        "max_steer_deg": 25.0,
         "timeout_s": 0.5,                     # Web から届かなければ止める [s]
     },
     "localization": {

@@ -179,10 +179,25 @@ class TestMission(unittest.TestCase):
     def drive(self, linear, angular):
         self.m.handle_command({"action": "MANUAL_DRIVE", "linear": linear, "angular": angular}, self.t)
 
+    def hold(self, linear, angular, seconds):
+        """Web と同じように、キーを押している間 0.2 秒ごとに送る（mission_manager は 0.1 秒ごとに tick）"""
+        for _ in range(int(round(seconds / 0.2))):
+            self.drive(linear, angular)
+            self.tick(0.1, 2)
+
+    @staticmethod
+    def steer_of(v, w):
+        """/cmd_vel から実際のハンドル（-1〜1、+ が左）に直す（serial_bridge と同じ計算）"""
+        if abs(v) < 1e-6:
+            return w / 0.5
+        return math.degrees(math.atan(w * 0.257 / v)) / 25.0
+
     def test_manual_drive_clamps_and_publishes(self):
-        self.drive(1.0, -5.0)                           # 上限 0.3 m/s・1.0 rad/s に抑える
+        self.drive(1.0, -5.0)                           # 速さは 0.2 m/s に抑える。ハンドルは押した瞬間 10% だけ
         self.tick()
-        self.assertEqual(self.cmds[-1], (0.3, -1.0))
+        v, w = self.cmds[-1]
+        self.assertAlmostEqual(v, 0.2)
+        self.assertAlmostEqual(self.steer_of(v, w), -0.1, places=3)
         self.assertEqual(self.m.summary()["mode"], "MANUAL")
         self.drive(0.0, 0.0)                            # キーを離した → 0 を送って終わり
         self.assertEqual(self.cmds[-1], (0.0, 0.0))
@@ -190,6 +205,58 @@ class TestMission(unittest.TestCase):
         self.tick(n=3)
         self.assertEqual(len(self.cmds), n)             # 終わったら何も出さない（Nav2 の邪魔をしない）
         self.assertEqual(self.m.summary()["mode"], "IDLE")
+
+    def test_manual_steer_ramps_like_drive_window(self):
+        """Web の W + A: いきなり全開にせず、少しずつ切れて 60% で止まる。A を離すと少しずつ戻る（走るのはそのまま）"""
+        self.hold(0.2, 0.8, 0.2)
+        first = self.steer_of(*self.cmds[-1])
+        self.assertGreater(first, 0.0)
+        self.assertLess(first, 0.4)                     # 0.2 秒ではまだ少し
+        steers = []
+        for _ in range(10):
+            self.hold(0.2, 0.8, 0.2)
+            steers.append(self.steer_of(*self.cmds[-1]))
+        self.assertEqual(steers, sorted(steers))        # 減らない
+        self.assertAlmostEqual(steers[-1], 0.6, places=3)   # 最大 60%
+        self.assertTrue(all(abs(v - 0.2) < 1e-9 for v, _ in self.cmds))
+        self.hold(0.2, 0.0, 0.2)                        # A を離す
+        mid = self.steer_of(*self.cmds[-1])
+        self.assertGreater(mid, 0.0)
+        self.assertLess(mid, 0.6)
+        self.hold(0.2, 0.0, 0.4)
+        self.assertAlmostEqual(self.cmds[-1][1], 0.0)   # まっすぐに戻った
+        self.assertAlmostEqual(self.cmds[-1][0], 0.2)   # 走るのは続く
+
+    def test_manual_reverse_left_is_tires_left(self):
+        """後退しながら A: drive_window と同じく、タイヤが左"""
+        self.hold(-0.2, 0.8, 0.6)
+        v, w = self.cmds[-1]
+        self.assertAlmostEqual(v, -0.2)
+        self.assertGreater(self.steer_of(v, w), 0.0)
+
+    def test_manual_steer_only_while_stopped(self):
+        """A だけ: 止まったままハンドルだけ切る（いきなり全開にしない）"""
+        self.hold(0.0, 0.8, 0.2)
+        v, w = self.cmds[-1]
+        self.assertEqual(v, 0.0)
+        self.assertGreater(self.steer_of(v, w), 0.0)
+        self.assertLess(self.steer_of(v, w), 0.4)
+
+    def test_manual_switch_side_starts_from_straight(self):
+        """左に切っている途中で D: いったんまっすぐにしてから右へ（drive_window と同じ）"""
+        self.hold(0.2, 0.8, 1.0)
+        self.drive(0.2, -0.8)
+        self.tick()
+        st = self.steer_of(*self.cmds[-1])
+        self.assertLess(st, 0.0)                        # もう右
+        self.assertGreater(st, -0.3)                    # 左 60% から一気に右へ振らない（10% ＋ 0.1 秒ぶん）
+
+    def test_manual_speed_follows_web_level(self):
+        """Web の「低速」0.12 はそのまま、0.3 は上限の 0.2 に抑える"""
+        self.hold(0.12, 0.0, 0.2)
+        self.assertAlmostEqual(self.cmds[-1][0], 0.12)
+        self.hold(0.3, 0.0, 0.2)
+        self.assertAlmostEqual(self.cmds[-1][0], 0.2)
 
     def test_manual_drive_timeout(self):
         self.drive(0.2, 0.0)
