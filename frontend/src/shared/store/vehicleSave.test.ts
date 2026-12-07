@@ -19,4 +19,6 @@ test('FLEET-064 表示名を変えて保存できたら、「北棟1号機 を�
 
   expect(patch).toHaveBeenCalledWith('/vehicles/AGV-01', expect.objectContaining({ name: '北棟1号機' }));
   expect(S.toasts.map((t) => t.msg)).toEqual(['北棟1号機 を保存しました']);
+  // 保存した端末の表示名は、運行管理システムからの知らせを待たずに変わる
+  expect(S.vehicles[0].name).toBe('北棟1号機');
 });
