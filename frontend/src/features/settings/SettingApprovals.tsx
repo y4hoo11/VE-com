@@ -4,7 +4,7 @@
 //   /settings/approvals/direct-<項目> … 申請なしの変更（管理者・L1/L2 のみ）
 import { useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
-import { approvalsOf, fmtSetting, isOpenReq, needApprovals, RANKS, SETTING_ITEMS, settingItem, valueError, type ChangeRequest, type SettingItem } from '../../shared/store/data';
+import { approvalsOf, fmtSetting, isOpenReq, needApprovals, RANKS, SETTING_ITEMS, settingItem, TEXT_LIMIT_HINT, valueError, type ChangeRequest, type SettingItem } from '../../shared/store/data';
 import { applyRequest, demoApproveAs, directChange, nav, reviewRequest, useStore } from '../../shared/store/store';
 import { Btn, Card, FormRow, inputCls, PersonIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput } from '../../shared/ui/ui';
 import { cx, fmtDT } from '../../shared/ui/uiUtils';
@@ -251,7 +251,7 @@ function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
         <div className="px-5">
           <RequestDetail r={r} item={item} />
           {canReview && (
-            <FormRow label="不承認の理由" hint="不承認にするときは必須。申請者に通知されます">
+            <FormRow label="不承認の理由" hint={`不承認にするときは必須。申請者に通知されます。承認に添えるときも ${TEXT_LIMIT_HINT}`}>
               <textarea rows={2} className={cx(inputCls, 'block resize-none rounded-lg px-3 py-2')} placeholder="例：安全ルール案が具体的でないため" value={comment} onChange={(e) => setComment(e.target.value)} />
             </FormRow>
           )}

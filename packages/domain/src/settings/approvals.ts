@@ -30,21 +30,42 @@ export const seesAllChangeRequests = (role: string): boolean => role === 'ADMIN'
 /** サインは「自分のユーザー名」をそのまま入力する簡易なもの */
 export const isSignedBy = (signature: string, username: string): boolean => signature === username;
 
+/** 申請の理由・効果・安全のルール案、不承認の理由、承認に添える言葉、直接の変更の理由の長さの上限（前後の空白を除いて数える。SETTINGS-094・072・096） */
+export const CHANGE_REQUEST_TEXT_MAX = 500;
+
+const tooLong = (s: string) => s.length > CHANGE_REQUEST_TEXT_MAX;
+
 // ---- 申請 ----
 
-export type SubmitRefusal = 'REASON_REQUIRED' | 'EFFECT_REQUIRED' | 'SAFETY_RULE_REQUIRED' | 'PLEDGE_REQUIRED';
+/** L3 の申請で同意を求める誓約の3項目。同意した文を申請に残す（SETTINGS-071）。画面（frontend の Settings.tsx の PLEDGES）も同じ文を出す */
+export const CHANGE_REQUEST_PLEDGES = ['上記の安全ルールを守り、関係者に周知します。', '問題が起きたときは、直ちに報告し、元の値へ戻す申請をします。', '安全上限を超える運用は行いません。'] as const;
 
-/** 申請の中身がランクに合っているか（L2 以上は効果、L3 は安全のルール案と誓約が要る）。値のチェックは validation.ts */
-export function decideSubmit(item: SettingItem, input: { reason: string; effect: string; safetyRule: string; pledged: boolean }): SubmitRefusal | null {
+export type SubmitRefusal = 'REASON_REQUIRED' | 'EFFECT_REQUIRED' | 'SAFETY_RULE_REQUIRED' | 'PLEDGE_REQUIRED' | 'TEXT_TOO_LONG';
+
+/**
+ * 申請の中身がランクに合っているか（L2 以上は効果、L3 は安全のルール案と、誓約の3項目すべてへの同意が要る）。値のチェックは validation.ts。
+ * pledges は、同意した誓約の文（画面が送ってくる）。文は前後の空白を取ってから渡す
+ */
+export function decideSubmit(item: SettingItem, input: { reason: string; effect: string; safetyRule: string; pledges: readonly string[] }): SubmitRefusal | null {
   if (!input.reason) return 'REASON_REQUIRED';
   if (item.rank >= 2 && !input.effect) return 'EFFECT_REQUIRED';
   if (item.rank === 3 && !input.safetyRule) return 'SAFETY_RULE_REQUIRED';
-  if (item.rank === 3 && !input.pledged) return 'PLEDGE_REQUIRED';
+  if (item.rank === 3 && !CHANGE_REQUEST_PLEDGES.every((p) => input.pledges.includes(p))) return 'PLEDGE_REQUIRED';
+  if (tooLong(input.reason) || tooLong(input.effect) || tooLong(input.safetyRule)) return 'TEXT_TOO_LONG';
   return null;
 }
 
-/** L3 の項目は誓約した日時を残す */
+/** L3 の項目は誓約した日時と、同意した誓約の文を残す */
 export const needsPledge = (item: SettingItem): boolean => item.rank === 3;
+
+/**
+ * 申請した人を除いた管理者の数で、要る承認がそろいうるか（SETTINGS-078・079）。だれも承認できない申請は作らない。
+ * そろわなければ、要る承認の数
+ */
+export function lacksApprovers(rank: number, adminsOtherThanApplicant: number): number | null {
+  const needed = approvalsNeeded(rank);
+  return adminsOtherThanApplicant < needed ? needed : null;
+}
 
 // ---- 承認・不承認 ----
 
@@ -60,13 +81,14 @@ export interface ChangeRequestSummary {
   reviews: readonly ReviewSummary[];
 }
 
-export type ReviewInputRefusal = 'DECISION_REQUIRED' | 'REJECT_COMMENT_REQUIRED';
+export type ReviewInputRefusal = 'DECISION_REQUIRED' | 'REJECT_COMMENT_REQUIRED' | 'TEXT_TOO_LONG';
 
-/** 送られた承認・不承認を読む。不承認はコメント必須 */
+/** 送られた承認・不承認を読む。不承認はコメント必須。コメントは承認でも不承認でも 500 文字まで（前後の空白を取ってから渡す） */
 export function readReviewDecision(decision: unknown, comment: string): { decision: ReviewDecision } | { refusal: ReviewInputRefusal } {
   const d = decision === 'APPROVE' ? ReviewDecision.APPROVE : decision === 'REJECT' ? ReviewDecision.REJECT : null;
   if (!d) return { refusal: 'DECISION_REQUIRED' };
   if (d === ReviewDecision.REJECT && !comment) return { refusal: 'REJECT_COMMENT_REQUIRED' };
+  if (tooLong(comment)) return { refusal: 'TEXT_TOO_LONG' };
   return { decision: d };
 }
 

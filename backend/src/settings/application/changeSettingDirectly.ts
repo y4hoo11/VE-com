@@ -40,6 +40,7 @@ export function makeChangeSettingDirectly(deps: {
         effect: null,
         safetyRule: null,
         pledgedAt: null,
+        pledges: [],
         requestedByUserId: actor.id,
         requestedByName: actor.username,
         applied: { direct: true, appliedValue: input.value, appliedByName: actor.username, signature: actor.username, appliedAt: now },

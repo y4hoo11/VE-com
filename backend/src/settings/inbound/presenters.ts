@@ -29,6 +29,7 @@ export function presentChangeRequest(r: ChangeRequestRecord) {
     effect: r.effect,
     safetyRule: r.safetyRule,
     pledgedAt: r.pledgedAt,
+    pledges: r.pledges,
     status: r.status,
     direct: r.direct,
     requestedByUserId: r.requestedByUserId,

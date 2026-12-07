@@ -710,6 +710,7 @@ type DemoReq = {
   effect: string | null;
   safetyRule: string | null;
   pledgedAt: string | null;
+  pledges: string[];
   status: ReqStatus;
   direct: boolean;
   requestedByName: string;
@@ -737,6 +738,12 @@ const allValues = (): Record<string, string> => ({ ...values, battWarn: String(o
 const reqChanged = () => fire('change-requests:changed');
 const settingsChanged = () => fire('settings:changed', { ops, values: allValues() });
 
+// 誓約の3項目（Settings.tsx の PLEDGES・運行管理システムの CHANGE_REQUEST_PLEDGES と同じ文）
+const DEMO_PLEDGES = ['上記の安全ルールを守り、関係者に周知します。', '問題が起きたときは、直ちに報告し、元の値へ戻す申請をします。', '安全上限を超える運用は行いません。'];
+// 理由・効果・安全のルール案・承認に添える言葉の長さの上限（運行管理システムと同じ）
+const TEXT_MAX = 500;
+const TOO_LONG = `内容が長すぎます（${TEXT_MAX}文字まで）`;
+
 function makeReq(key: string, value: string, by: string, d: { reason: string; effect?: string; safetyRule?: string }, at = Date.now()): DemoReq {
   const item = settingItem(key)!;
   return {
@@ -750,6 +757,7 @@ function makeReq(key: string, value: string, by: string, d: { reason: string; ef
     effect: d.effect ?? null,
     safetyRule: d.safetyRule ?? null,
     pledgedAt: item.rank === 3 ? iso(at) : null,
+    pledges: item.rank === 3 ? [...DEMO_PLEDGES] : [],
     status: 'PENDING',
     direct: false,
     requestedByName: by,
@@ -769,7 +777,7 @@ function resetRequests() {
   values = Object.fromEntries(SETTING_ITEMS.map((i) => [i.key, i.def]));
   const t = Date.now();
   requests = [
-    makeReq('maxSpeed', '6', 'sato', { reason: '直線の広い通路での搬送に時間がかかり、1日の搬送回数が目標に届かないため。', effect: '1回あたりの搬送時間が短くなり、1日の搬送回数を増やせる見込み。', safetyRule: '入荷口付近は従来の速度を維持し、変更後1週間は監視担当を置く。' }, t - 20 * 60_000),
+    makeReq('maxSpeed', '0.50', 'sato', { reason: '直線の広い通路での搬送に時間がかかり、1日の搬送回数が目標に届かないため。', effect: '1回あたりの搬送時間が短くなり、1日の搬送回数を増やせる見込み。', safetyRule: '入荷口付近は従来の速度を維持し、変更後1週間は監視担当を置く。' }, t - 20 * 60_000),
     makeReq('battWarn', '35', 'sato', { reason: '警告が出てから充電に戻るまでの時間が足りず、走行中に電池が切れる車両があるため。', effect: '警告が早く出るため、充電に戻る余裕ができ、電池切れによる停止が減る見込み。' }, t - 45 * 60_000),
   ];
 }
@@ -807,9 +815,11 @@ function createRequest(body: Record<string, unknown>): Result {
   const err = checkValue(key, str(body.value));
   if (err) return fail(400, err);
   if (!str(body.reason)) return fail(400, '理由を入力してください');
-  if (item.rank >= 2 && !str(body.effect)) return fail(400, 'それがもたらす効果を入力してください');
+  if (item.rank >= 2 && !str(body.effect)) return fail(400, '変更による効果を入力してください');
   if (item.rank === 3 && !str(body.safetyRule)) return fail(400, '安全に関するルール案を入力してください');
-  if (item.rank === 3 && body.pledged !== true) return fail(400, '誓約の3項目すべてに同意してください');
+  const pledges = Array.isArray(body.pledges) ? body.pledges.map(str) : [];
+  if (item.rank === 3 && !DEMO_PLEDGES.every((p) => pledges.includes(p))) return fail(400, '誓約の3項目すべてに同意してください');
+  if ([body.reason, body.effect, body.safetyRule].some((t) => str(t).length > TEXT_MAX)) return fail(400, TOO_LONG);
   if (hasOpen(key)) return fail(409, 'この項目には、処理中の申請がすでにあります');
   const r = makeReq(key, str(body.value), demoUser.name, { reason: str(body.reason), effect: str(body.effect) || undefined, safetyRule: str(body.safetyRule) || undefined });
   requests.unshift(r);
@@ -831,6 +841,7 @@ function reviewRequest(r: DemoReq, body: Record<string, unknown>): Result {
   const comment = str(body.comment);
   if (!decision) return fail(400, '承認か不承認かを指定してください');
   if (decision === 'REJECT' && !comment) return fail(400, '不承認の理由を入力してください');
+  if (comment.length > TEXT_MAX) return fail(400, TOO_LONG);
   if (r.status !== 'PENDING') return fail(409, 'この申請は承認待ちではありません');
   if (r.requestedByName === demoUser.name) return fail(403, '自分の申請は承認・不承認できません');
   if (r.reviews.some((v) => v.reviewerName === demoUser.name)) return fail(409, 'この申請にはすでに回答しています');

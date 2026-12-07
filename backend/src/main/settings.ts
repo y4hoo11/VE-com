@@ -12,7 +12,7 @@ import { makeReviewChangeRequest } from '../settings/application/reviewChangeReq
 import { makeWithdrawChangeRequest } from '../settings/application/withdrawChangeRequest';
 import { makeApplyChangeRequest } from '../settings/application/applyChangeRequest';
 import { makeChangeSettingDirectly } from '../settings/application/changeSettingDirectly';
-import { PrismaChangeRequests, PrismaSettingsStore, settingsRepositories } from '../settings/outbound/prismaSettings';
+import { PrismaApprovers, PrismaChangeRequests, PrismaSettingsStore, settingsRepositories } from '../settings/outbound/prismaSettings';
 import { makeSocketSettingsNotifier } from '../settings/outbound/socketSettingsNotifier';
 import { makeSettingsHttpHandlers } from '../settings/inbound/httpHandlers';
 import { makeEventBus } from './eventBus';
@@ -22,6 +22,7 @@ function createSettings() {
   const uow = new PrismaUnitOfWork(prisma, settingsRepositories);
   const store = new PrismaSettingsStore(prisma);
   const requests = new PrismaChangeRequests(prisma);
+  const approvers = new PrismaApprovers(prisma);
   const clock = systemClock;
 
   // ---- イベント：画面に知らせる（＋ main/map.ts が地図を配り、main/dispatch.ts が自動割り当てをやり直す） ----
@@ -37,7 +38,7 @@ function createSettings() {
     queries,
     httpHandlers: makeSettingsHttpHandlers({
       queries,
-      submit: makeSubmitChangeRequest({ store, requests, events, clock }),
+      submit: makeSubmitChangeRequest({ store, requests, approvers, events, clock }),
       review: makeReviewChangeRequest({ requests, events }),
       withdraw: makeWithdrawChangeRequest({ requests, events }),
       apply: makeApplyChangeRequest({ uow, store, requests, events, clock }),

@@ -1,7 +1,7 @@
 // settings/wording.ts
 // 【仮置き】設定と承認の言葉の表。domain と application はコードで返し、ここで今までと同じ日本語の文にする（HTTP の応答）。
 // frontend で文にする形へ移すのは、応答と DB の形が変わるので別の PR（docs/architecture.md の 11章・12.3。dispatch/wording.ts と同じ）
-import type { SettingValueRefusal } from '@ve-con/domain';
+import { CHANGE_REQUEST_TEXT_MAX, type SettingValueRefusal } from '@ve-con/domain';
 import type { SettingsRefusal, SettingsRefusalCode } from './application/settingChanges';
 
 /** HTTP の操作（同じ理由でも、操作によって文が違うものがある） */
@@ -34,9 +34,10 @@ const REFUSALS: Record<SettingsRefusalCode, { status: number; error: string }> =
   SIGNATURE_MISMATCH: { status: 400, error: 'サインには、あなたのユーザー名を入力してください' },
   NEEDS_APPROVAL: { status: 403, error: 'L3 の項目は、管理者でも申請と2人の承認が必要です' },
   REASON_REQUIRED: { status: 400, error: '理由を入力してください' },
-  EFFECT_REQUIRED: { status: 400, error: 'それがもたらす効果を入力してください' },
+  EFFECT_REQUIRED: { status: 400, error: '変更による効果を入力してください' },
   SAFETY_RULE_REQUIRED: { status: 400, error: '安全に関するルール案を入力してください' },
   PLEDGE_REQUIRED: { status: 400, error: '誓約の3項目すべてに同意してください' },
+  TEXT_TOO_LONG: { status: 400, error: `内容が長すぎます（${CHANGE_REQUEST_TEXT_MAX}文字まで）` },
   DECISION_REQUIRED: { status: 400, error: '承認か不承認かを指定してください' },
   REJECT_COMMENT_REQUIRED: { status: 400, error: '不承認の理由を入力してください' },
   NOT_PENDING: { status: 409, error: 'この申請は承認待ちではありません' },
@@ -60,6 +61,9 @@ const BY_OPERATION: Partial<Record<SettingsOperation, Partial<Record<SettingsRef
 
 /** 断ったときの HTTP の応答（状態コードと文） */
 export function settingsRefusalResponse(op: SettingsOperation, refusal: SettingsRefusal): { status: number; error: string } {
+  if (refusal.code === 'NOT_ENOUGH_APPROVERS') {
+    return { status: 409, error: `承認できる管理者が足りないため、申請できません（この項目は、申請した人以外の管理者 ${refusal.needed} 人の承認が要ります）` };
+  }
   if (refusal.code === 'INVALID_VALUE') {
     const message = settingValueMessage(refusal.refusal);
     // 反映のときは、申請のあとに条件が変わったことを添えて 409

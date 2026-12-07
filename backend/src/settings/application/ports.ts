@@ -36,6 +36,8 @@ export interface ChangeRequestRecord {
   effect: string | null;
   safetyRule: string | null;
   pledgedAt: Date | null;
+  /** L3 で同意した誓約の文（L1・L2 と、文を残す前の申請は空） */
+  pledges: string[];
   status: ChangeRequestStatus;
   direct: boolean;
   requestedByUserId: string | null;
@@ -60,6 +62,7 @@ export interface NewChangeRequest {
   effect: string | null;
   safetyRule: string | null;
   pledgedAt: Date | null;
+  pledges: string[];
   requestedByUserId: string;
   requestedByName: string;
   applied?: { direct: true; appliedValue: string; appliedByName: string; signature: string; appliedAt: Date };
@@ -77,6 +80,12 @@ export interface ChangeRequests {
   addReview(id: string, review: { userId: string; reviewerName: string; decision: ReviewDecision; comment: string | null }, status: ChangeRequestStatus): Promise<void>;
   /** 取り下げる */
   withdraw(id: string): Promise<void>;
+}
+
+/** 申請を審査できる人を数える口（利用者の表を読む） */
+export interface Approvers {
+  /** その人を除いた管理者の数 */
+  countAdminsExcept(userId: string): Promise<number>;
 }
 
 /** 設定を書き換えるトランザクションの中で使う口 */

@@ -221,7 +221,8 @@ export const SETTING_ITEMS: SettingItem[] = [
   { key: 'battMin', label: '割り当てない残量（充電に戻る基準）', rank: 2, scope: '全車両', def: '20', type: 'number', unit: '%', deltaUnit: 'ポイント', min: 10, max: 50, step: 1 },
   { key: 'hours', label: '稼働時間帯（走行を許可する時間）', rank: 2, scope: '全車両', def: '終日', type: 'text', placeholder: '例：08:00〜18:00' },
   { key: 'waypoints', label: '登録地点（経由地・目的地）の追加・位置変更', rank: 2, scope: '全車両', def: '現在の登録地点', type: 'text', placeholder: '追加・移動する地点と、その位置' },
-  { key: 'maxSpeed', label: '最高速度', rank: 3, scope: '全車両', def: '5', type: 'number', unit: 'km/h', min: 1, max: 6, step: 0.5, hardLimit: true },
+  // m/s。車両の自律走行の速さにそろえた（spec/settings/setting-values.feature の冒頭。前は km/h）
+  { key: 'maxSpeed', label: '最高速度', rank: 3, scope: '全車両', def: '0.40', type: 'number', unit: 'm/s', min: 0.12, max: 0.5, step: 0.01, hardLimit: true },
   { key: 'obstacle', label: '障害物検知で減速・停止を始める距離', rank: 3, scope: '全車両', def: '0.45', type: 'number', unit: 'm', min: 0.2, max: 2, step: 0.05 },
   { key: 'keepout', label: '立入禁止エリアの追加・削除', rank: 3, scope: '全車両', def: '未設定', type: 'text', placeholder: '追加・削除するエリアと、その範囲' },
   // 変更が適用されると全車両の地図が切り替わる（走行中の車両は止まってから。docs/agv_protocol.md 2-8）
@@ -248,6 +249,11 @@ export function valueError(item: SettingItem, raw: string, cur: string): string 
   }
   return null;
 }
+
+/** 申請の理由・効果・安全のルール案、不承認の理由、承認に添える言葉の長さの上限（運行管理システムと同じ。前後の空白は数えない） */
+export const CHANGE_TEXT_MAX = 500;
+/** 入力欄に添える「500字以内」の目安 */
+export const TEXT_LIMIT_HINT = `${CHANGE_TEXT_MAX}字以内`;
 
 // 必要な承認の人数（申請者以外の管理者）
 export const needApprovals = (rank: number) => (rank >= 3 ? 2 : 1);

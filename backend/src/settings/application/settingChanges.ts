@@ -30,7 +30,11 @@ export type SettingsRefusalCode =
   | WithdrawRefusal
   | ApplyRefusal;
 
-export type SettingsRefusal = { code: 'INVALID_VALUE'; refusal: SettingValueRefusal } | { code: SettingsRefusalCode };
+export type SettingsRefusal =
+  | { code: 'INVALID_VALUE'; refusal: SettingValueRefusal }
+  /** 申請した人を除いた管理者が、要る承認の数より少ない（needed は要る承認の数） */
+  | { code: 'NOT_ENOUGH_APPROVERS'; needed: number }
+  | { code: SettingsRefusalCode };
 
 export type ChangeRequestResult = { kind: 'refused'; refusal: SettingsRefusal } | { kind: 'done'; request: ChangeRequestRecord };
 

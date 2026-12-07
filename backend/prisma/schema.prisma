@@ -178,6 +178,7 @@ model SettingChangeRequest {
   effect            String?
   safetyRule        String?             @map("safety_rule")
   pledgedAt         DateTime?           @map("pledged_at") // L3 の誓約をした日時
+  pledges           String[]            @default([]) // L3 で同意した誓約の文（SETTINGS-071）
   status            ChangeRequestStatus @default(PENDING)
   direct            Boolean             @default(false)
   requestedByUserId String?             @map("requested_by_user_id")
