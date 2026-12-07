@@ -83,9 +83,13 @@ export function decideNewTask(
 ): NewTaskDecision {
   const title = task.title.trim();
   if (!title) return { kind: 'reject', code: 'TITLE_BLANK' };
-  if (task.startLocation !== null && !map.has(task.startLocation)) return { kind: 'reject', code: 'START_NOT_ON_MAP', location: task.startLocation, mapId: map.mapId };
-  if (task.targetLocation !== null && !map.has(task.targetLocation)) return { kind: 'reject', code: 'TARGET_NOT_ON_MAP', location: task.targetLocation, mapId: map.mapId };
-  if (task.startLocation !== null && task.startLocation === task.targetLocation) return { kind: 'reject', code: 'SAME_START_AND_TARGET' };
+  // 空の文字は、指定していないのと同じに扱う
+  const start = task.startLocation || null;
+  const target = task.targetLocation || null;
+  // 確かめる順は端末の側と同じ（タイトル → 出発地と目的地が同じ → 地図に無い）
+  if (start !== null && start === target) return { kind: 'reject', code: 'SAME_START_AND_TARGET' };
+  if (start !== null && !map.has(start)) return { kind: 'reject', code: 'START_NOT_ON_MAP', location: start, mapId: map.mapId };
+  if (target !== null && !map.has(target)) return { kind: 'reject', code: 'TARGET_NOT_ON_MAP', location: target, mapId: map.mapId };
   return { kind: 'accept', title };
 }
 

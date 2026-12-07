@@ -119,11 +119,15 @@ test('DISPATCH-135 使用する地図に無い出発地・目的地なら断る'
   expect(newTask({ targetLocation: 'Dock-Z' })).toEqual({ kind: 'reject', code: 'TARGET_NOT_ON_MAP', location: 'Dock-Z', mapId: 'demo_map' });
 });
 
-test('DISPATCH-175 出発地と目的地が同じなら断る', () => {
+test('DISPATCH-175 出発地と目的地が同じなら、地図に無い地点でも先に「同じ」で断る（端末の側と同じ順）', () => {
   expect(newTask({ targetLocation: 'Dock-A' })).toEqual({ kind: 'reject', code: 'SAME_START_AND_TARGET' });
+  expect(newTask({ startLocation: 'Dock-Z', targetLocation: 'Dock-Z' })).toEqual({ kind: 'reject', code: 'SAME_START_AND_TARGET' });
 });
 
 test('地点を指定しないタスクは、今どおり作る（割り当てのときに待ちの理由を付ける）', () => {
   expect(newTask({ startLocation: null })).toEqual({ kind: 'accept', title: '部品運搬' });
   expect(newTask({ startLocation: null, targetLocation: null })).toEqual({ kind: 'accept', title: '部品運搬' });
+  // 空の文字も、指定していないのと同じ
+  expect(newTask({ startLocation: '', targetLocation: '' })).toEqual({ kind: 'accept', title: '部品運搬' });
+  expect(newTask({ startLocation: '' })).toEqual({ kind: 'accept', title: '部品運搬' });
 });

@@ -97,12 +97,13 @@ export function presentUpdateTask(result: UpdateTaskResult): HttpResponse {
   }
 }
 
-/** POST /api/tasks/:id/reissue の応答 */
+/** POST /api/tasks の応答 */
 export function presentCreateTask(result: CreateTaskResult): HttpResponse {
   if (result.kind === 'done') return { status: 201, body: result.task };
   return { status: 400, body: { error: newTaskRejectionText(result) } };
 }
 
+/** POST /api/tasks/:id/reissue の応答 */
 export function presentReissueTask(result: ReissueTaskResult): HttpResponse {
   switch (result.kind) {
     case 'not_found':
