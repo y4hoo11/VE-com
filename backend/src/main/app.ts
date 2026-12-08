@@ -11,11 +11,10 @@ const log = loggerFor('shared');
 // 記録のファイルの置き場所（既定は backend/logs。src/main でも dist/main でも 2 つ上が backend）
 logSink.startFiles(process.env.LOG_DIR || path.join(__dirname, '..', '..', 'logs'));
 
-// 設定「ログの保存期間」を過ぎた記録のファイルを、起動したときと1日に1回消す（SETTINGS-116）
-const DAY_MS = 24 * 60 * 60 * 1000;
+// 日付が替わって、その日の最初の記録を書いたら、設定「ログの保存期間」を過ぎた日のファイルを消す（SETTINGS-116）。
+// 起動した日も、最初の記録で消す。消し終わるのを、記録を書く処理は待たない
 const deleteOldLogFiles = makeLogFileCleanup({ sink: logSink, retentionDays: () => settings.queries.logRetentionDays(), log });
-void deleteOldLogFiles();
-setInterval(() => void deleteOldLogFiles(), DAY_MS).unref();
+logSink.onNewDay(() => void deleteOldLogFiles());
 
 const { httpServer } = startBackend();
 

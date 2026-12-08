@@ -76,18 +76,42 @@ test('日が替わったら、新しいファイルに書く', () => {
   expect(readLines('backend-2026-12-09.jsonl').map((l) => l.msg)).toEqual(['2日目']);
 });
 
-test('SETTINGS-116 1日に1回、「ログの保存期間」を過ぎた日の開発者向けの記録を消す（今日を含めて保存期間の日数分を残す）', async () => {
+test('SETTINGS-116 日付が替わって、その日の最初の開発者向けの記録を残すとき、「ログの保存期間」を過ぎた日の記録を消す（今日を含めて保存期間の日数分を残す）', async () => {
   // 「ログの保存期間」が 90 日で、今は 2026-12-08。記録の名前でないファイルは触らない
   const sink = makeSink();
   sink.startFiles(dir);
-  for (const name of ['backend-2026-09-09.jsonl', 'backend-2026-09-10.jsonl', 'backend-2026-12-08.jsonl', 'memo.txt']) fs.writeFileSync(path.join(dir, name), '');
+  for (const name of ['backend-2026-09-09.jsonl', 'backend-2026-09-10.jsonl', 'memo.txt']) fs.writeFileSync(path.join(dir, name), '');
   const written: LogEntry[] = [];
   const log = { info: (e: LogEntry) => void written.push(e), warn: () => {}, error: (e: LogEntry) => void written.push(e) };
+  const cleanup = makeLogFileCleanup({ sink, retentionDays: async () => 90, log });
+  const runs: Promise<void>[] = [];
+  sink.onNewDay(() => void runs.push(cleanup()));
 
-  await makeLogFileCleanup({ sink, retentionDays: async () => 90, log })();
+  // 2026-12-08 の最初の記録
+  sink.logger('shared').info({ event: 'SERVER_STARTED', msg: '起動した' });
+  await Promise.all(runs);
 
   expect(fs.readdirSync(dir).sort()).toEqual(['backend-2026-09-10.jsonl', 'backend-2026-12-08.jsonl', 'memo.txt']);
   expect(written).toEqual([expect.objectContaining({ event: 'LOG_FILES_DELETED', detail: { days: 90, files: ['backend-2026-09-09.jsonl'] } })]);
+
+  // 同じ日の2件目からの記録では、消す処理は走らない
+  sink.logger('shared').info({ event: 'SOCKET_CONNECTED', msg: '2件目' });
+  expect(runs).toHaveLength(1);
+
+  // 日付が替わったら、その日の最初の記録で、もう一度走る
+  now = new Date(2026, 11, 9, 0, 0, 0, 1);
+  sink.logger('shared').info({ event: 'SOCKET_CONNECTED', msg: '次の日' });
+  await Promise.all(runs);
+  expect(runs).toHaveLength(2);
+  expect(fs.readdirSync(dir).sort()).toEqual(['backend-2026-12-08.jsonl', 'backend-2026-12-09.jsonl', 'memo.txt']);
+});
+
+test('ファイルに書き始めるまでは、日付が替わった知らせを出さない', () => {
+  const sink = makeSink();
+  let called = 0;
+  sink.onNewDay(() => void called++);
+  sink.logger('shared').info({ event: 'SERVER_STARTED', msg: '起動した' });
+  expect(called).toBe(0);
 });
 
 test('保存期間を読めなくても、止まらずに記録に残す', async () => {

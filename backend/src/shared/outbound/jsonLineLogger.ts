@@ -3,7 +3,8 @@
 //   - 標準出力：人が読める1行（開発中にターミナルで読むため）
 //   - ファイル：1件を1行の JSON。日ごとに分ける（backend-2026-12-08.jsonl）。startFiles を呼んだあとだけ書く（テストではファイルを作らない）
 //   - 1件ずつ書き終えてから次へ進む（落ちる直前の行まで残すため）。ファイルに書けないときは、標準出力にだけ出して続ける
-//   - 保存期間を過ぎたファイルは deleteOlderThan で消す（いつ呼ぶかは main が決める）
+//   - 日付が替わって、その日の最初の記録をファイルに書いたら onNewDay で知らせる（main がここで保存期間を過ぎたファイルを消す。SETTINGS-116）。
+//     消すためのタイマーは持たない（ずっと動かし続けても、日付が替わった直後に1日1回だけ走る）
 import fs from 'node:fs';
 import path from 'node:path';
 import type { LogContext, LogEntry, Logger } from '../application/logger';
@@ -105,6 +106,9 @@ export interface LogSinkOptions {
 export class LogSink {
   private dir: string | null = null;
   private failing = false;
+  /** 最後にファイルへ書いた日付（YYYY-MM-DD） */
+  private lastDate: string | null = null;
+  private newDayListener: (() => void) | null = null;
   private readonly now: () => Date;
   private readonly out: (line: string) => void;
   private readonly errOut: (line: string) => void;
@@ -121,6 +125,11 @@ export class LogSink {
     this.dir = dir;
   }
 
+  /** 日付が替わって、その日の最初の記録をファイルに書いたら呼ぶ（起動した日も、最初の記録で呼ぶ）。記録を書く処理は待たない */
+  onNewDay(listener: () => void) {
+    this.newDayListener = listener;
+  }
+
   /** コンテキストを付けた口を作る */
   logger(context: LogContext): Logger {
     return {
@@ -134,7 +143,13 @@ export class LogSink {
     const now = this.now();
     const record = toRecord(now, level, context, entry);
     (level === 'info' ? this.out : this.errOut)(toReadableLine(record));
-    if (this.dir) this.append(path.join(this.dir, `${FILE_PREFIX}${localDate(now)}${FILE_SUFFIX}`), toJsonLine(record));
+    if (!this.dir) return;
+    const date = localDate(now);
+    this.append(path.join(this.dir, `${FILE_PREFIX}${date}${FILE_SUFFIX}`), toJsonLine(record));
+    if (date !== this.lastDate) {
+      this.lastDate = date;
+      this.newDayListener?.();
+    }
   }
 
   /** days 日より前の日付のファイルを消し、消したファイルの名前を返す（今日を含めて days 日分を残す） */
