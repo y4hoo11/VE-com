@@ -3,7 +3,7 @@
 // データはメモリにあるだけで、再読み込みやデモの切り替えで最初に戻る。
 // 実機で確認できるようになったら、このファイルと【仮】の付いた呼び出しを消す。
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
-import { needApprovals, pathLen, SETTING_ITEMS, settingItem, valueError, type Level, type Phase, type Pt, type ReqStatus, type TStatus, type VStatus } from '../store/data';
+import { CHANGE_PLEDGES, needApprovals, pathLen, SETTING_ITEMS, settingItem, valueError, type Level, type Phase, type Pt, type ReqStatus, type TStatus, type VStatus } from '../store/data';
 import { DEFAULT_MAP_ID, mapApi } from '../store/map';
 
 const TICK_MS = 200;
@@ -710,12 +710,14 @@ type DemoReq = {
   effect: string | null;
   safetyRule: string | null;
   pledgedAt: string | null;
+  pledges: string[];
   status: ReqStatus;
   direct: boolean;
   requestedByName: string;
   appliedValue: string | null;
   appliedByName: string | null;
   signature: string | null;
+  withdrawnAt: string | null;
   appliedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -737,6 +739,10 @@ const allValues = (): Record<string, string> => ({ ...values, battWarn: String(o
 const reqChanged = () => fire('change-requests:changed');
 const settingsChanged = () => fire('settings:changed', { ops, values: allValues() });
 
+// 理由・効果・安全のルール案・承認に添える言葉の長さの上限（運行管理システムと同じ）
+const TEXT_MAX = 500;
+const TOO_LONG = `内容が長すぎます（${TEXT_MAX}文字まで）`;
+
 function makeReq(key: string, value: string, by: string, d: { reason: string; effect?: string; safetyRule?: string }, at = Date.now()): DemoReq {
   const item = settingItem(key)!;
   return {
@@ -750,12 +756,14 @@ function makeReq(key: string, value: string, by: string, d: { reason: string; ef
     effect: d.effect ?? null,
     safetyRule: d.safetyRule ?? null,
     pledgedAt: item.rank === 3 ? iso(at) : null,
+    pledges: item.rank === 3 ? [...CHANGE_PLEDGES] : [],
     status: 'PENDING',
     direct: false,
     requestedByName: by,
     appliedValue: null,
     appliedByName: null,
     signature: null,
+    withdrawnAt: null,
     appliedAt: null,
     createdAt: iso(at),
     updatedAt: iso(at),
@@ -769,7 +777,7 @@ function resetRequests() {
   values = Object.fromEntries(SETTING_ITEMS.map((i) => [i.key, i.def]));
   const t = Date.now();
   requests = [
-    makeReq('maxSpeed', '6', 'sato', { reason: '直線の広い通路での搬送に時間がかかり、1日の搬送回数が目標に届かないため。', effect: '1回あたりの搬送時間が短くなり、1日の搬送回数を増やせる見込み。', safetyRule: '入荷口付近は従来の速度を維持し、変更後1週間は監視担当を置く。' }, t - 20 * 60_000),
+    makeReq('maxSpeed', '0.50', 'sato', { reason: '直線の広い通路での搬送に時間がかかり、1日の搬送回数が目標に届かないため。', effect: '1回あたりの搬送時間が短くなり、1日の搬送回数を増やせる見込み。', safetyRule: '入荷口付近は従来の速度を維持し、変更後1週間は監視担当を置く。' }, t - 20 * 60_000),
     makeReq('battWarn', '35', 'sato', { reason: '警告が出てから充電に戻るまでの時間が足りず、走行中に電池が切れる車両があるため。', effect: '警告が早く出るため、充電に戻る余裕ができ、電池切れによる停止が減る見込み。' }, t - 45 * 60_000),
   ];
 }
@@ -807,9 +815,11 @@ function createRequest(body: Record<string, unknown>): Result {
   const err = checkValue(key, str(body.value));
   if (err) return fail(400, err);
   if (!str(body.reason)) return fail(400, '理由を入力してください');
-  if (item.rank >= 2 && !str(body.effect)) return fail(400, 'それがもたらす効果を入力してください');
+  if (item.rank >= 2 && !str(body.effect)) return fail(400, '変更による効果を入力してください');
   if (item.rank === 3 && !str(body.safetyRule)) return fail(400, '安全に関するルール案を入力してください');
-  if (item.rank === 3 && body.pledged !== true) return fail(400, '誓約の3項目すべてに同意してください');
+  const pledges = Array.isArray(body.pledges) ? body.pledges.map(str) : [];
+  if (item.rank === 3 && !CHANGE_PLEDGES.every((p) => pledges.includes(p))) return fail(400, '誓約の3項目すべてに同意してください');
+  if ([body.reason, body.effect, body.safetyRule].some((t) => str(t).length > TEXT_MAX)) return fail(400, TOO_LONG);
   if (hasOpen(key)) return fail(409, 'この項目には、処理中の申請がすでにあります');
   const r = makeReq(key, str(body.value), demoUser.name, { reason: str(body.reason), effect: str(body.effect) || undefined, safetyRule: str(body.safetyRule) || undefined });
   requests.unshift(r);
@@ -831,9 +841,12 @@ function reviewRequest(r: DemoReq, body: Record<string, unknown>): Result {
   const comment = str(body.comment);
   if (!decision) return fail(400, '承認か不承認かを指定してください');
   if (decision === 'REJECT' && !comment) return fail(400, '不承認の理由を入力してください');
-  if (r.status !== 'PENDING') return fail(409, 'この申請は承認待ちではありません');
+  if (comment.length > TEXT_MAX) return fail(400, TOO_LONG);
+  // 変更待ちの申請は、承認はできないが、申請者以外の管理者なら（承認した人も）不承認にできる（運行管理システムと同じ）
+  const rejectApproved = r.status === 'APPROVED' && decision === 'REJECT';
+  if (r.status !== 'PENDING' && !rejectApproved) return fail(409, 'この申請は承認待ちではありません');
   if (r.requestedByName === demoUser.name) return fail(403, '自分の申請は承認・不承認できません');
-  if (r.reviews.some((v) => v.reviewerName === demoUser.name)) return fail(409, 'この申請にはすでに回答しています');
+  if (!rejectApproved && r.reviews.some((v) => v.reviewerName === demoUser.name)) return fail(409, 'この申請にはすでに回答しています');
   addReview(r, demoUser.name, decision, comment);
   return ok(r);
 }
@@ -850,17 +863,20 @@ function demoApprove(r: DemoReq): Result {
 
 function withdrawRequest(r: DemoReq): Result {
   if (r.requestedByName !== demoUser.name) return fail(403, '自分の申請だけ取り下げられます');
-  if (r.status !== 'PENDING') return fail(409, '承認待ちの申請だけ取り下げられます');
+  if (r.status !== 'PENDING' && r.status !== 'APPROVED') return fail(409, '承認待ち・変更待ちの申請だけ取り下げられます');
   r.status = 'WITHDRAWN';
   r.updatedAt = iso();
+  r.withdrawnAt = r.updatedAt;
   reqChanged();
   return ok(r);
 }
 
 function applyRequest(r: DemoReq, body: Record<string, unknown>): Result {
   if (!isAdmin()) return fail(403, 'この操作の権限がありません');
-  if (str(body.signature) !== demoUser.name) return fail(400, 'サインには、あなたのユーザー名を入力してください');
-  if (r.status !== 'APPROVED') return fail(409, '承認がそろった申請だけ変更できます');
+  // デモにはパスワードが無いので、サインは空でなければよい（運行管理システムは本人のパスワードと照らし合わせる）
+  if (typeof body.signature !== 'string' || !body.signature) return fail(400, 'パスワードを入力してください');
+  if (r.status === 'APPLIED') return fail(409, 'この申請は変更済みです');
+  if (r.status !== 'APPROVED') return fail(409, '必要な承認が済んだ申請だけ変更できます');
   if (!r.reviews.some((v) => v.reviewerName === demoUser.name && v.decision === 'APPROVE')) return fail(403, 'この申請を承認した管理者だけが変更できます');
   const err = checkValue(r.settingKey, r.requestedValue, true);
   if (err) return fail(409, `${err}（申請のあとに条件が変わりました）`);
@@ -878,7 +894,8 @@ function directChange(body: Record<string, unknown>): Result {
   const value = str(body.value);
   if (!item) return fail(400, 'この項目は変更できません');
   if (item.rank >= 3) return fail(403, 'L3 の項目は、管理者でも申請と2人の承認が必要です');
-  if (str(body.signature) !== demoUser.name) return fail(400, 'サインには、あなたのユーザー名を入力してください');
+  if (typeof body.signature !== 'string' || !body.signature) return fail(400, 'パスワードを入力してください');
+  if (str(body.reason).length > TEXT_MAX) return fail(400, TOO_LONG);
   const err = checkValue(key, value);
   if (err) return fail(400, err);
   if (hasOpen(key)) return fail(409, 'この項目には処理中の申請があります。先に申請を処理してください');

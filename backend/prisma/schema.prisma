@@ -178,14 +178,16 @@ model SettingChangeRequest {
   effect            String?
   safetyRule        String?             @map("safety_rule")
   pledgedAt         DateTime?           @map("pledged_at") // L3 の誓約をした日時
+  pledges           String[]            @default([]) // L3 で同意した誓約の文（SETTINGS-071）
   status            ChangeRequestStatus @default(PENDING)
   direct            Boolean             @default(false)
   requestedByUserId String?             @map("requested_by_user_id")
   requestedByName   String              @map("requested_by_name") // ユーザーが消えても記録に残すため
   appliedValue      String?             @map("applied_value")
   appliedByName     String?             @map("applied_by_name")
-  signature         String? // 変更したときの簡易サイン
+  signature         String? // 変更した人のユーザー名（サインに入れ直したパスワードは残さない。SETTINGS-030）
   appliedAt         DateTime?           @map("applied_at")
+  withdrawnAt       DateTime?           @map("withdrawn_at") // 申請者が取り下げた日時（SETTINGS-020・110）
   createdAt         DateTime            @default(now()) @map("created_at")
   updatedAt         DateTime            @updatedAt @map("updated_at")
 
@@ -209,6 +211,7 @@ model SettingChangeReview {
   request SettingChangeRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
   user    User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
 
-  @@unique([requestId, userId])
+  // 1人が出せる回答は、承認と不承認を1つずつまで（変更待ちの申請は、承認した人も不承認にできる。SETTINGS-111）
+  @@unique([requestId, userId, decision])
   @@map("setting_change_reviews")
 }

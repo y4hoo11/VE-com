@@ -36,6 +36,8 @@ export interface ChangeRequestRecord {
   effect: string | null;
   safetyRule: string | null;
   pledgedAt: Date | null;
+  /** L3 で同意した誓約の文（L1・L2 と、文を残す前の申請は空） */
+  pledges: string[];
   status: ChangeRequestStatus;
   direct: boolean;
   requestedByUserId: string | null;
@@ -44,6 +46,8 @@ export interface ChangeRequestRecord {
   appliedByName: string | null;
   signature: string | null;
   appliedAt: Date | null;
+  /** 申請者が取り下げた日時（取り下げていなければ null） */
+  withdrawnAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
   reviews: ChangeReviewRecord[];
@@ -60,6 +64,7 @@ export interface NewChangeRequest {
   effect: string | null;
   safetyRule: string | null;
   pledgedAt: Date | null;
+  pledges: string[];
   requestedByUserId: string;
   requestedByName: string;
   applied?: { direct: true; appliedValue: string; appliedByName: string; signature: string; appliedAt: Date };
@@ -75,8 +80,20 @@ export interface ChangeRequests {
   create(data: NewChangeRequest): Promise<ChangeRequestRecord>;
   /** 回答を足し、申請の状態を変える（1つのトランザクション） */
   addReview(id: string, review: { userId: string; reviewerName: string; decision: ReviewDecision; comment: string | null }, status: ChangeRequestStatus): Promise<void>;
-  /** 取り下げる */
-  withdraw(id: string): Promise<void>;
+  /** 取り下げる（取り下げた日時を残す） */
+  withdraw(id: string, at: Date): Promise<void>;
+}
+
+/** サイン（自分のパスワードを入れ直すこと）を確かめる口（利用者のパスワードは認証が持つ） */
+export interface Signatures {
+  /** その利用者のパスワードと合うか */
+  matches(userId: string, password: string): Promise<boolean>;
+}
+
+/** 申請を審査できる人を数える口（利用者の表を読む） */
+export interface Approvers {
+  /** その人を除いた管理者の数 */
+  countAdminsExcept(userId: string): Promise<number>;
 }
 
 /** 設定を書き換えるトランザクションの中で使う口 */

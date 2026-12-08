@@ -1,7 +1,7 @@
 // 設定：左にメニュー。一覧はページ内、追加・編集はモーダル。項目の分類は setting_classification.xlsx に合わせる
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useParams } from 'react-router-dom';
-import { approvalsOf, fmtSetting, isOpenReq, needApprovals, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, valueError, type ChangeRequest, type Rank, type SettingItem } from '../../shared/store/data';
+import { approvalsOf, CHANGE_PLEDGES, CHANGE_TEXT_MAX, fmtSetting, isOpenReq, needApprovals, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, TEXT_LIMIT_HINT, valueError, type ChangeRequest, type Rank, type SettingItem } from '../../shared/store/data';
 import { askDeleteUser, askDeleteVehicle, emit, MAP_ZOOMS, openModal, playAlarm, reqNotes, restartDemo, savePrefs, setDemoMode, setTestOnline, submitChangeRequest, toast, useStore, withdrawRequest, type MapZoom } from '../../shared/store/store';
 import { Btn, Card, FormRow, inputCls, Kv, LockIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput, VChip } from '../../shared/ui/ui';
 import { cx, fmtDT, fmtT } from '../../shared/ui/uiUtils';
@@ -484,7 +484,6 @@ const L4_ITEMS: { key: string; label: string; reason: string }[] = [
   { key: 'l4-mapping', label: '地図作成（マッピング走行）と地図の新規登録', reason: '現地作業で、検収と合わせて行う' },
 ];
 
-const PLEDGES = ['上記の安全ルールを守り、関係者に周知します。', '問題が起きたときは、直ちに報告し、元の値へ戻す申請をします。', '安全上限を超える運用は行いません。'];
 
 function ChangeRequest() {
   const s = useStore();
@@ -574,7 +573,9 @@ function missingOf(item: SettingItem, cur: string, f: { value: string; reason: s
           ? '安全に関するルール案を入力してください'
           : item.rank === 3 && !f.pledged.every(Boolean)
             ? '誓約の3項目すべてに同意してください'
-            : null)
+            : [f.reason, f.effect, f.rule].some((t) => t.trim().length > CHANGE_TEXT_MAX)
+              ? `内容が長すぎます（${CHANGE_TEXT_MAX}文字まで）`
+              : null)
   );
 }
 
@@ -583,7 +584,7 @@ function RequestFields({ item, cur, open, userName, role, onReset }: { item: Set
   const [reason, setReason] = useState('');
   const [effect, setEffect] = useState('');
   const [rule, setRule] = useState('');
-  const [pledged, setPledged] = useState(PLEDGES.map(() => false));
+  const [pledged, setPledged] = useState(CHANGE_PLEDGES.map(() => false));
   const [sending, setSending] = useState(false);
   const area = cx(inputCls, 'block resize-none rounded-lg px-3 py-2');
   const d = new Date();
@@ -594,7 +595,7 @@ function RequestFields({ item, cur, open, userName, role, onReset }: { item: Set
     const missing = missingOf(item, cur, { value, reason, effect, rule, pledged });
     if (missing) return toast(missing, 'error');
     setSending(true);
-    const r = await submitChangeRequest({ key: item.key, value: value.trim(), reason: reason.trim(), effect: effect.trim(), safetyRule: rule.trim(), pledged: pledged.every(Boolean) });
+    const r = await submitChangeRequest({ key: item.key, value: value.trim(), reason: reason.trim(), effect: effect.trim(), safetyRule: rule.trim(), pledges: CHANGE_PLEDGES.filter((_, i) => pledged[i]) });
     setSending(false);
     if (r) onReset();
   };
@@ -602,25 +603,25 @@ function RequestFields({ item, cur, open, userName, role, onReset }: { item: Set
   return (
     <>
       <div className="px-5">
-        <FormRow label={item.type === 'number' ? '数値' : '変更内容'} hint="変更前 → 変更後" required>
+        <FormRow label={item.type === 'number' ? '数値' : '変更内容'} required>
           <ValueInput item={item} cur={cur} value={value} onChange={setValue} />
         </FormRow>
-        <FormRow label="理由" required>
+        <FormRow label="理由" hint={TEXT_LIMIT_HINT} required>
           <textarea rows={2} className={area} placeholder="変更が必要になった理由を書いてください" value={reason} onChange={(e) => setReason(e.target.value)} />
         </FormRow>
         {item.rank >= 2 && (
-          <FormRow label="それがもたらす効果" required>
+          <FormRow label="それがもたらす効果" hint={TEXT_LIMIT_HINT} required>
             <textarea rows={2} className={area} placeholder="変更によって見込める効果を書いてください" value={effect} onChange={(e) => setEffect(e.target.value)} />
           </FormRow>
         )}
         {item.rank === 3 && (
           <>
-            <FormRow label="安全に関するルール案" hint="変更後に守ること" required>
+            <FormRow label="安全に関するルール案" hint={`変更後に守ること。${TEXT_LIMIT_HINT}`} required>
               <textarea rows={2} className={area} placeholder="変更後に守る安全ルールを書いてください" value={rule} onChange={(e) => setRule(e.target.value)} />
             </FormRow>
             <FormRow label="誓約" hint="3 項目すべてに同意が必要" required>
               <div className="space-y-2.5 text-sm">
-                {PLEDGES.map((p, i) => (
+                {CHANGE_PLEDGES.map((p, i) => (
                   <label key={p} className="flex items-center gap-2.5">
                     <input type="checkbox" className="h-4 w-4" checked={pledged[i]} onChange={(e) => setPledged(pledged.map((x, j) => (j === i ? e.target.checked : x)))} />
                     {p}
@@ -704,7 +705,7 @@ function MyRequests() {
                     {approvalsOf(r).length} / {needApprovals(r.rank)}
                   </td>
                   <td className="py-2 pr-4 text-right">
-                    {r.status === 'PENDING' && (
+                    {isOpenReq(r) && (
                       <Btn size="sm" onClick={() => withdrawRequest(r.id)}>
                         取り下げ
                       </Btn>

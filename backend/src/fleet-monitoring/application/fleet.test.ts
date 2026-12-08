@@ -104,9 +104,17 @@ describe('定期報告（receiveTelemetry）', () => {
 
   test('通信断から戻したら、写しを知らせてから記録に残す', async () => {
     const w = world('OFFLINE');
-    await receive(w, 'A', { battery: 40 });
-    expect(w.trace).toEqual(['|', 'read', 'upsert', 'event:VehicleCopyChanged', 'log:BACK_ONLINE', 'event:VehicleLogWritten', 'event:VehicleStatusReported']);
+    await receive(w, 'A', { status: 'IDLE', battery: 40 });
+    // 異常以外の状態が届いたので、届いたその場で異常の原因を忘れる（forget）
+    expect(w.trace).toEqual(['forget', '|', 'read', 'upsert', 'event:VehicleCopyChanged', 'log:BACK_ONLINE', 'event:VehicleLogWritten', 'event:VehicleStatusReported']);
     expect(w.current?.status).toBe('IDLE');
+  });
+
+  test('FLEET-005 通信断の車両に状態の無い報告が届いても、戻さず記録もしない', async () => {
+    const w = world('OFFLINE');
+    await receive(w, 'A', { battery: 40 });
+    expect(w.trace).not.toContain('log:BACK_ONLINE');
+    expect(w.current?.status).toBe('OFFLINE');
   });
 
   test('未登録の車両は、届いた値で登録する（無いものは既定の値）', async () => {

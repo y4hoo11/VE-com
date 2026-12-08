@@ -207,7 +207,7 @@ export const S = {
   mapZoom: (MAP_ZOOMS.includes(prefs.mapZoom as MapZoom) ? prefs.mapZoom : 100) as MapZoom,
   notify: { INFO: true, WARN: true, ERROR: true, ...prefs.notify } as Record<Level, boolean>,
   // 運行の設定。battWarn・battMin はサーバー（GET /api/settings）から読む。maxSpeed・obstacle は表示だけ
-  ops: { battWarn: 30, battMin: 20, maxSpeed: 5, obstacle: 0.45 }, // maxSpeed は km/h
+  ops: { battWarn: 30, battMin: 20, maxSpeed: 0.4, obstacle: 0.45 }, // maxSpeed は m/s
   // 申請できる設定項目の今の値（GET /api/settings の values）
   values: Object.fromEntries(SETTING_ITEMS.map((i) => [i.key, i.def])) as Record<string, string>,
   requests: [] as ChangeRequest[], // 管理者はすべて、それ以外は自分の申請だけ
@@ -1284,7 +1284,8 @@ async function reqAction(call: () => Promise<{ data: ApiReq }>, okMsg: string, f
   }
 }
 
-export type RequestInput = { key: string; value: string; reason: string; effect: string; safetyRule: string; pledged: boolean };
+/** pledges は、同意した誓約の文（運行管理システムが申請に残す。SETTINGS-071） */
+export type RequestInput = { key: string; value: string; reason: string; effect: string; safetyRule: string; pledges: string[] };
 export const submitChangeRequest = (d: RequestInput) =>
   reqAction(() => api.post<ApiReq>('/change-requests', d), '申請を送信しました。すべての管理者に通知されます', '申請の送信に失敗しました');
 

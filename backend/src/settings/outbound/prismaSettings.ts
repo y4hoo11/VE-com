@@ -3,7 +3,7 @@
 // 設定項目ごとの DB のキー（system_settings の key）はここに置く（項目の一覧そのものは domain の settings/settingItems.ts）
 import { Prisma, SettingCategory, type PrismaClient } from '@prisma/client';
 import { OPEN_CHANGE_REQUEST_STATUSES, SETTING_KEYS, settingItem, type SettingKey, type StoredSettings } from '@ve-con/domain';
-import type { ChangeRequestRecord, ChangeRequests, NewChangeRequest, SettingsRepositories, SettingsStore } from '../application/ports';
+import type { Approvers, ChangeRequestRecord, ChangeRequests, NewChangeRequest, SettingsRepositories, SettingsStore } from '../application/ports';
 
 /** system_settings のキー */
 export const SETTING_DB_KEYS: Record<SettingKey, string> = {
@@ -12,7 +12,7 @@ export const SETTING_DB_KEYS: Record<SettingKey, string> = {
   battMin: 'ops.batt_min',
   hours: 'ops.operating_hours',
   waypoints: 'map.waypoints_change',
-  maxSpeed: 'agv.max_speed_kmh', // km/h（以前の agv.max_speed は m/s なので使わない）
+  maxSpeed: 'agv.max_speed_mps', // m/s（2026-12-07 に km/h から変えた。km/h の値が残る agv.max_speed_kmh と、さらに前の agv.max_speed は使わない）
   obstacle: 'agv.obstacle_distance',
   keepout: 'map.keepout_zones',
   map: 'map.active',
@@ -48,6 +48,7 @@ function createData(data: NewChangeRequest): Prisma.SettingChangeRequestUnchecke
     effect: data.effect,
     safetyRule: data.safetyRule,
     pledgedAt: data.pledgedAt,
+    pledges: data.pledges,
     requestedByUserId: data.requestedByUserId,
     requestedByName: data.requestedByName,
     ...(data.applied
@@ -102,8 +103,17 @@ export class PrismaChangeRequests implements ChangeRequests {
     ]);
   }
 
-  async withdraw(id: string): Promise<void> {
-    await this.prisma.settingChangeRequest.update({ where: { id }, data: { status: 'WITHDRAWN' } });
+  async withdraw(id: string, at: Date): Promise<void> {
+    await this.prisma.settingChangeRequest.update({ where: { id }, data: { status: 'WITHDRAWN', withdrawnAt: at } });
+  }
+}
+
+/** 申請を審査できる人（users の表の役割が ADMIN の利用者）を数える */
+export class PrismaApprovers implements Approvers {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  countAdminsExcept(userId: string): Promise<number> {
+    return this.prisma.user.count({ where: { role: 'ADMIN', id: { not: userId } } });
   }
 }
 

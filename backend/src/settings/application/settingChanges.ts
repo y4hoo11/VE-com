@@ -15,13 +15,14 @@ import {
   type WithdrawRefusal,
 } from '@ve-con/domain';
 import type { SettingsEvent } from './events';
-import type { ChangeRequestRecord, SettingsStore } from './ports';
+import type { ChangeRequestRecord, SettingsStore, Signatures } from './ports';
 
 export type SettingsRefusalCode =
   | 'UNKNOWN_ITEM'
   | 'NOT_FOUND'
   | 'SAME_AS_CURRENT'
   | 'OPEN_REQUEST_EXISTS'
+  | 'SIGNATURE_REQUIRED'
   | 'SIGNATURE_MISMATCH'
   | 'NEEDS_APPROVAL'
   | SubmitRefusal
@@ -30,7 +31,11 @@ export type SettingsRefusalCode =
   | WithdrawRefusal
   | ApplyRefusal;
 
-export type SettingsRefusal = { code: 'INVALID_VALUE'; refusal: SettingValueRefusal } | { code: SettingsRefusalCode };
+export type SettingsRefusal =
+  | { code: 'INVALID_VALUE'; refusal: SettingValueRefusal }
+  /** 申請した人を除いた管理者が、要る承認の数より少ない（needed は要る承認の数） */
+  | { code: 'NOT_ENOUGH_APPROVERS'; needed: number }
+  | { code: SettingsRefusalCode };
 
 export type ChangeRequestResult = { kind: 'refused'; refusal: SettingsRefusal } | { kind: 'done'; request: ChangeRequestRecord };
 
@@ -51,4 +56,14 @@ export async function eventsAfterWrite(store: SettingsStore, key: SettingKey, va
   const events: SettingsEvent[] = [{ type: 'SettingsChanged', key, ops: opsSettings(stored), values: settingValues(stored) }, { type: 'ChangeRequestsChanged' }];
   if (key === 'map') events.push({ type: 'ActiveMapChanged', mapId: value });
   return events;
+}
+
+/**
+ * サイン（自分のパスワード）を確かめる。空なら SIGNATURE_REQUIRED、合わなければ SIGNATURE_MISMATCH（SETTINGS-032・075）。
+ * パスワードはここで照らし合わせるだけで、どこにも残さない
+ */
+export async function checkSignature(signatures: Signatures, actor: { id: string }, password: string): Promise<ChangeRequestResult | null> {
+  if (!password) return refused('SIGNATURE_REQUIRED');
+  if (!(await signatures.matches(actor.id, password))) return refused('SIGNATURE_MISMATCH');
+  return null;
 }

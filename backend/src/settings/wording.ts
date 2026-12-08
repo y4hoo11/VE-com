@@ -1,7 +1,7 @@
 // settings/wording.ts
 // 【仮置き】設定と承認の言葉の表。domain と application はコードで返し、ここで今までと同じ日本語の文にする（HTTP の応答）。
 // frontend で文にする形へ移すのは、応答と DB の形が変わるので別の PR（docs/architecture.md の 11章・12.3。dispatch/wording.ts と同じ）
-import type { SettingValueRefusal } from '@ve-con/domain';
+import { CHANGE_REQUEST_TEXT_MAX, type SettingValueRefusal } from '@ve-con/domain';
 import type { SettingsRefusal, SettingsRefusalCode } from './application/settingChanges';
 
 /** HTTP の操作（同じ理由でも、操作によって文が違うものがある） */
@@ -31,19 +31,24 @@ const REFUSALS: Record<SettingsRefusalCode, { status: number; error: string }> =
   NOT_FOUND: { status: 404, error: '申請が見つかりません' },
   SAME_AS_CURRENT: { status: 400, error: '現在の値と同じです' },
   OPEN_REQUEST_EXISTS: { status: 409, error: 'この項目には処理中の申請があります。先に申請を処理してください' },
-  SIGNATURE_MISMATCH: { status: 400, error: 'サインには、あなたのユーザー名を入力してください' },
+  // サインは自分のパスワード（SETTINGS-032・075）。401 にすると画面がログアウトと取り違えるので 400
+  SIGNATURE_REQUIRED: { status: 400, error: 'パスワードを入力してください' },
+  SIGNATURE_MISMATCH: { status: 400, error: 'パスワードが違います' },
   NEEDS_APPROVAL: { status: 403, error: 'L3 の項目は、管理者でも申請と2人の承認が必要です' },
   REASON_REQUIRED: { status: 400, error: '理由を入力してください' },
-  EFFECT_REQUIRED: { status: 400, error: 'それがもたらす効果を入力してください' },
+  EFFECT_REQUIRED: { status: 400, error: '変更による効果を入力してください' },
   SAFETY_RULE_REQUIRED: { status: 400, error: '安全に関するルール案を入力してください' },
   PLEDGE_REQUIRED: { status: 400, error: '誓約の3項目すべてに同意してください' },
+  TEXT_TOO_LONG: { status: 400, error: `内容が長すぎます（${CHANGE_REQUEST_TEXT_MAX}文字まで）` },
   DECISION_REQUIRED: { status: 400, error: '承認か不承認かを指定してください' },
   REJECT_COMMENT_REQUIRED: { status: 400, error: '不承認の理由を入力してください' },
   NOT_PENDING: { status: 409, error: 'この申請は承認待ちではありません' },
   OWN_REQUEST: { status: 403, error: '自分の申請は承認・不承認できません' },
   ALREADY_REVIEWED: { status: 409, error: 'この申請にはすでに回答しています' },
   NOT_OWN_REQUEST: { status: 403, error: '自分の申請だけ取り下げられます' },
-  NOT_APPROVED: { status: 409, error: '承認がそろった申請だけ変更できます' },
+  NOT_APPROVED: { status: 409, error: '必要な承認が済んだ申請だけ変更できます' },
+  ALREADY_APPLIED: { status: 409, error: 'この申請は変更済みです' },
+  NOT_OPEN: { status: 409, error: '承認待ち・変更待ちの申請だけ取り下げられます' },
   NOT_APPROVER: { status: 403, error: 'この申請を承認した管理者だけが変更できます' },
 };
 
@@ -53,17 +58,21 @@ const BY_OPERATION: Partial<Record<SettingsOperation, Partial<Record<SettingsRef
     UNKNOWN_ITEM: 'この項目は申請できません',
     OPEN_REQUEST_EXISTS: 'この項目には、処理中の申請がすでにあります',
   },
-  withdraw: {
-    NOT_PENDING: '承認待ちの申請だけ取り下げられます',
-  },
 };
 
 /** 断ったときの HTTP の応答（状態コードと文） */
 export function settingsRefusalResponse(op: SettingsOperation, refusal: SettingsRefusal): { status: number; error: string } {
+  if (refusal.code === 'NOT_ENOUGH_APPROVERS') {
+    return { status: 409, error: `承認できる管理者が足りないため、申請できません（この項目は、申請した人以外の管理者 ${refusal.needed} 人の承認が要ります）` };
+  }
   if (refusal.code === 'INVALID_VALUE') {
-    const message = settingValueMessage(refusal.refusal);
-    // 反映のときは、申請のあとに条件が変わったことを添えて 409
-    return op === 'apply' ? { status: 409, error: `${message}（申請のあとに条件が変わりました）` } : { status: 400, error: message };
+    // 反映のときは、申請のあとに条件が変わったことを添えて 409。電池の2つの項目の順は、用語集の言葉で言う（SETTINGS-070）。
+    // 直接の変更などのふつうの文は、spec/settings/setting-values.feature が決めるまで今のまま
+    if (op === 'apply') {
+      const message = refusal.refusal.code === 'BATTERY_ORDER' ? '「割り当てない電池残量」は「バッテリー警告」より小さくしてください' : settingValueMessage(refusal.refusal);
+      return { status: 409, error: `${message}（申請のあとに条件が変わりました）` };
+    }
+    return { status: 400, error: settingValueMessage(refusal.refusal) };
   }
   const base = REFUSALS[refusal.code];
   return { status: base.status, error: BY_OPERATION[op]?.[refusal.code] ?? base.error };

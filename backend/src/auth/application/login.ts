@@ -52,3 +52,15 @@ export function makeAuthenticate(deps: { users: Users; tokens: Tokens; sessions:
 }
 
 export type Authenticate = ReturnType<typeof makeAuthenticate>;
+
+/**
+ * 本人のパスワードと合うか（設定の変更のサインに使う。SETTINGS-030・032・075）。利用者がいなくても同じ時間をかけて false。
+ * 間違えても数えず、ロックしない（2026-12-04 に決めた）
+ */
+export function makeCheckPassword(deps: { users: Users; passwords: Passwords }) {
+  const { users, passwords } = deps;
+  return async (userId: string, password: string): Promise<boolean> => {
+    const user = await users.findCredentialsById(userId);
+    return passwords.matches(password, user?.passwordHash ?? null);
+  };
+}
