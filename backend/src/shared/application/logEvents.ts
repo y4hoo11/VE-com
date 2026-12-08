@@ -1,6 +1,7 @@
 // shared/application/logEvents.ts
 // 開発者向けの記録の出来事の種類（event）の一覧（docs/architecture.md の 11.5）。
 // 同じ出来事は、どこで書いても同じ種類にする。あとから、この名前で絞り込む。
+// 同じ警告・異常の繰り返しは、記録の書き先が1分ごとにまとめる（種類はそのまま。detail.repeated に回数）
 // 車両の記録にも残す出来事は、車両の記録と同じコードにする（EMERGENCY_REPORTED・WEB_ESTOP・TASK_ASSIGNED・AUTO_ASSIGN_FAILED・COMMAND_SENT）
 export const LOG_EVENTS = [
   // ---- 起動・設定 ----
@@ -37,8 +38,7 @@ export const LOG_EVENTS = [
   'WEB_ESTOP', // 画面から緊急停止を受けた
 
   // ---- 車両の状態監視 ----
-  'OFFLINE_CHECK_FAILED', // 通信断の見回りが失敗した（続けて失敗しているあいだは最初の1回だけ）
-  'OFFLINE_CHECK_RECOVERED', // 失敗していた通信断の見回りが戻った
+  'OFFLINE_CHECK_FAILED', // 通信断の見回りが失敗した
 
   // ---- 運行管理 ----
   'TASK_ASSIGNED', // タスクを車両に割り当てた

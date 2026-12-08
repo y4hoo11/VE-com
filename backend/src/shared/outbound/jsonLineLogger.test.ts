@@ -11,7 +11,9 @@ let dir: string;
 let now: Date;
 let out: string[];
 let errOut: string[];
-const makeSink = () => new LogSink({ now: () => now, out: (l) => out.push(l), errOut: (l) => errOut.push(l) });
+const makeSink = () => new LogSink({ now: () => now, out: (l) => out.push(l), errOut: (l) => errOut.push(l), repeatTimer: false });
+/** 今の時刻を ms だけ進める */
+const advance = (ms: number) => (now = new Date(now.getTime() + ms));
 const readLines = (name: string) =>
   fs
     .readFileSync(path.join(dir, name), 'utf-8')
@@ -147,4 +149,85 @@ test('detail が JSON にできなくても、記録は捨てない', () => {
   sink.startFiles(dir);
   sink.logger('shared').info({ event: 'SERVER_STARTED', msg: '起動した', detail: cyclic });
   expect(readLines('backend-2026-12-08.jsonl')[0].detail).toEqual({ unserializable: '[object Object]' });
+});
+
+// ---- 同じ警告・異常の繰り返しをまとめる ----
+
+const dbDown = () => Object.assign(new Error('DB につながらない'), { code: 'P1001' });
+
+test('同じ異常の2件目からは書かずに数え、1分ごとに「何回・いつからいつまで」の1行だけ書く', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  const log = sink.logger('fleet-monitoring');
+  log.error({ event: 'MQTT_MESSAGE_FAILED', msg: '定期報告の処理が失敗した', vehicleId: 'AGV-01', err: dbDown() });
+  for (let i = 0; i < 59; i++) {
+    advance(1000);
+    log.error({ event: 'MQTT_MESSAGE_FAILED', msg: '定期報告の処理が失敗した', vehicleId: 'AGV-01', err: dbDown() });
+  }
+  advance(1000);
+  sink.flushRepeats();
+
+  const lines = readLines('backend-2026-12-08.jsonl');
+  expect(lines).toHaveLength(2);
+  expect(lines[0]).toMatchObject({ event: 'MQTT_MESSAGE_FAILED', vehicleId: 'AGV-01', err: { message: 'DB につながらない' } });
+  expect(lines[1]).toMatchObject({
+    level: 'error',
+    event: 'MQTT_MESSAGE_FAILED',
+    context: 'fleet-monitoring',
+    vehicleId: 'AGV-01',
+    detail: { repeated: 59, from: localIso(new Date(2026, 11, 8, 10, 0, 1, 123)), to: localIso(new Date(2026, 11, 8, 10, 0, 59, 123)) },
+  });
+  expect(lines[1].err).toBeUndefined(); // まとめた行には、スタックを繰り返さない
+});
+
+test('続いているあいだは、1分ごとにまとめた行を書く（途中で止まっても、最後の行から1分以内の幅で、いつまで続いたかが分かる）', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  const log = sink.logger('shared');
+  log.error({ event: 'DB_UNREACHABLE', msg: 'DB につながらなかった', err: dbDown() });
+  for (let minute = 0; minute < 3; minute++) {
+    advance(30_000);
+    log.error({ event: 'DB_UNREACHABLE', msg: 'DB につながらなかった', err: dbDown() });
+    advance(30_000);
+    sink.flushRepeats();
+  }
+
+  expect(readLines('backend-2026-12-08.jsonl').map((l) => l.detail?.repeated)).toEqual([undefined, 1, 1, 1]);
+});
+
+test('1分間1回も起きなければまとめるのをやめ、次はまた最初の1件として全部書く', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  const log = sink.logger('fleet-monitoring');
+  log.error({ event: 'OFFLINE_CHECK_FAILED', msg: '通信断の見回りが失敗した', err: dbDown() });
+  advance(60_000);
+  sink.flushRepeats(); // 1分間、2件目が無い
+  advance(1000);
+  log.error({ event: 'OFFLINE_CHECK_FAILED', msg: '通信断の見回りが失敗した', err: dbDown() });
+
+  const lines = readLines('backend-2026-12-08.jsonl');
+  expect(lines).toHaveLength(2);
+  expect(lines.every((l) => l.err?.message === 'DB につながらない' && l.detail === undefined)).toBe(true);
+});
+
+test('例外の文・車両・出来事の種類が違えば、別の記録として書く', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  const log = sink.logger('fleet-monitoring');
+  log.error({ event: 'MQTT_MESSAGE_FAILED', msg: '失敗', vehicleId: 'AGV-01', err: dbDown() });
+  log.error({ event: 'MQTT_MESSAGE_FAILED', msg: '失敗', vehicleId: 'AGV-01', err: new Error('時間切れ') });
+  log.error({ event: 'MQTT_MESSAGE_FAILED', msg: '失敗', vehicleId: 'AGV-02', err: dbDown() });
+  log.error({ event: 'OFFLINE_CHECK_FAILED', msg: '失敗', err: dbDown() });
+
+  expect(readLines('backend-2026-12-08.jsonl')).toHaveLength(4);
+});
+
+test('状態の変化（info）は、同じものが続いてもまとめない', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  const log = sink.logger('shared');
+  log.info({ event: 'SOCKET_CONNECTED', msg: '画面がつながった' });
+  log.info({ event: 'SOCKET_CONNECTED', msg: '画面がつながった' });
+
+  expect(readLines('backend-2026-12-08.jsonl')).toHaveLength(2);
 });

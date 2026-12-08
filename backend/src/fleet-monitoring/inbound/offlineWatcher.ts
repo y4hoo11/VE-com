@@ -11,8 +11,6 @@ const CHECK_INTERVAL_MS = 1000;
 export class OfflineWatcher {
   private timer: NodeJS.Timeout | null = null;
   private checking = false;
-  /** 続けて失敗した回数（0 なら失敗していない） */
-  private failures = 0;
 
   constructor(private readonly detect: DetectOffline) {}
 
@@ -37,12 +35,9 @@ export class OfflineWatcher {
     this.checking = true;
     try {
       await this.detect();
-      if (this.failures > 0) log.info({ event: 'OFFLINE_CHECK_RECOVERED', msg: `通信断の見回りが戻った（続けて ${this.failures} 回失敗していた）`, detail: { failures: this.failures } });
-      this.failures = 0;
     } catch (e) {
-      // 1秒ごとに同じ失敗を書かないよう、続けて失敗しているあいだは最初の1回だけ書く
-      if (this.failures === 0) log.error({ event: 'OFFLINE_CHECK_FAILED', msg: '通信断の見回りが失敗した（戻るまで、続く失敗は書かない）', err: e });
-      this.failures++;
+      // DB が止まると1秒ごとに失敗するが、同じ失敗の繰り返しは記録の書き先が1分ごとにまとめる（shared/outbound/jsonLineLogger.ts）
+      log.error({ event: 'OFFLINE_CHECK_FAILED', msg: '通信断の見回りが失敗した', err: e });
     } finally {
       this.checking = false;
     }
