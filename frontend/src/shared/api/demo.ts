@@ -732,6 +732,8 @@ export function setDemoUser(name: string, role: string) {
 }
 
 let values: Record<string, string> = {};
+// 項目ごとに、最後に変えた人と日時（運行管理システムの GET /api/settings の changes と同じ形。SETTINGS-100）
+let changes: Record<string, { byName: string | null; at: string }> = {};
 let requests: DemoReq[] = [];
 let reqSeq = 1;
 const OTHER_ADMINS = ['suzuki（デモ）', 'takahashi（デモ）']; // 【仮】承認を試すための、ほかの管理者
@@ -779,6 +781,7 @@ function resetRequests() {
   notices = [];
   noticeSeq = 1;
   values = Object.fromEntries(SETTING_ITEMS.map((i) => [i.key, i.def]));
+  changes = {};
   const t = Date.now();
   requests = [
     makeReq('maxSpeed', '0.50', 'sato', { reason: '直線の広い通路での搬送に時間がかかり、1日の搬送回数が目標に届かないため。', effect: '1回あたりの搬送時間が短くなり、1日の搬送回数を増やせる見込み。', safetyRule: '入荷口付近は従来の速度を維持し、変更後1週間は監視担当を置く。' }, t - 20 * 60_000),
@@ -801,10 +804,11 @@ function checkValue(key: string, raw: string, sameOk = false): string | null {
   return null;
 }
 
-function writeValue(key: string, v: string) {
+function writeValue(key: string, v: string, by: string) {
   if (key === 'battWarn') ops = { ...ops, battWarn: Number(v) };
   else if (key === 'battMin') ops = { ...ops, battMin: Number(v) };
   else values[key] = v;
+  changes[key] = { byName: by, at: iso() };
 }
 
 const hasOpen = (key: string) => requests.some((r) => r.settingKey === key && (r.status === 'PENDING' || r.status === 'APPROVED'));
@@ -950,7 +954,7 @@ function applyRequest(r: DemoReq, body: Record<string, unknown>): Result {
   if (!r.reviews.some((v) => v.reviewerName === demoUser.name && v.decision === 'APPROVE')) return fail(403, 'この申請を承認した管理者だけが変更できます');
   const err = checkValue(r.settingKey, r.requestedValue, true);
   if (err) return fail(409, `${err}（申請のあとに条件が変わりました）`);
-  writeValue(r.settingKey, r.requestedValue);
+  writeValue(r.settingKey, r.requestedValue, demoUser.name);
   Object.assign(r, { status: 'APPLIED', appliedValue: r.requestedValue, appliedByName: demoUser.name, signature: demoUser.name, appliedAt: iso(), updatedAt: iso() });
   settingsChanged();
   reqChanged();
@@ -971,7 +975,7 @@ function directChange(body: Record<string, unknown>): Result {
   if (err) return fail(400, err);
   if (hasOpen(key)) return fail(409, 'この項目には処理中の申請があります。先に申請を処理してください');
   const r = makeReq(key, value, demoUser.name, { reason: str(body.reason) || '管理者による直接の変更' });
-  writeValue(key, value);
+  writeValue(key, value, demoUser.name);
   Object.assign(r, { status: 'APPLIED', direct: true, appliedValue: value, appliedByName: demoUser.name, signature: demoUser.name, appliedAt: iso() });
   requests.unshift(r);
   settingsChanged();
@@ -980,8 +984,27 @@ function directChange(body: Record<string, unknown>): Result {
   return ok(r, 201);
 }
 
+// 申請の応答（運行管理システムと同じく、要る承認の数のうち何人が承認したかを付ける。SETTINGS-090）
+const reqJson = (r: DemoReq) => ({ ...r, approvals: r.reviews.filter((v) => v.decision === 'APPROVE').length, approvalsNeeded: needApprovals(r.rank) });
+const isOpen = (r: DemoReq) => r.status === 'PENDING' || r.status === 'APPROVED';
+// 一覧の並び：処理中を古い順に先に、終わった申請と直接の変更を新しい順に（運行管理システムと同じ。SETTINGS-074・102）
+const ordered = (list: DemoReq[]) => [
+  ...list.filter(isOpen).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+  ...list.filter((r) => !isOpen(r)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+];
+
 function requestRoute(key: string, id: string, body: Record<string, unknown>): Result | null {
-  if (key === 'GET /change-requests') return ok(isAdmin() ? requests : requests.filter((r) => r.requestedByName === demoUser.name));
+  const res = requestResult(key, id, body);
+  // 申請を1件返す操作には、承認の数を付ける
+  if (res && res.data && typeof res.data === 'object' && 'reviews' in res.data) return { ...res, data: reqJson(res.data as DemoReq) };
+  return res;
+}
+
+function requestResult(key: string, id: string, body: Record<string, unknown>): Result | null {
+  if (key === 'GET /change-requests') return ok(ordered(isAdmin() ? requests : requests.filter((r) => r.requestedByUserId === demoUser.name)).map(reqJson));
+  // 処理中の申請の要約（だれの申請でも、全員に。中身は返さない。SETTINGS-082）
+  if (key === 'GET /change-requests/:id' && id === 'open')
+    return ok(ordered(requests.filter(isOpen)).map((r) => ({ settingKey: r.settingKey, settingLabel: r.settingLabel, status: r.status, requestedByName: r.requestedByName, createdAt: r.createdAt })));
   if (key === 'POST /change-requests') return createRequest(body);
   if (key === 'POST /settings/:id') return id === 'direct' ? directChange(body) : null;
   if (!key.startsWith('POST /change-requests/:id/')) return null;
@@ -1121,7 +1144,7 @@ function route(method: string, path: string, params: Record<string, unknown>, bo
     case 'GET /logs':
       return getLogs(params);
     case 'GET /settings':
-      return ok({ ops, values: allValues() });
+      return ok({ ops, values: allValues(), changes });
     default:
       return fail(404, `デモでは未対応のAPIです: ${method} ${path}`);
   }

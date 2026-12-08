@@ -1,5 +1,5 @@
 // settings/inbound/httpHandlers.ts
-// 設定と承認の HTTP の入口（GET /api/settings、POST /api/settings/direct、GET/POST /api/change-requests、
+// 設定と承認の HTTP の入口（GET /api/settings、POST /api/settings/direct、GET/POST /api/change-requests、GET /api/change-requests/open、
 // POST /api/change-requests/:id/review・withdraw・apply、GET /api/change-requests/waiting-count、GET /api/notices、POST /api/notices/read）。前は settings/changeRequestController.ts。
 // 受け取る → ユースケースを呼ぶ → 出し方の関数で応答を作る。判断は持たない。
 // 役割（だれがどの操作を呼べるか）は main/routes.ts のルートで確かめる（docs/architecture.md の 10章。ここに来た時点で req.user がある）
@@ -47,15 +47,25 @@ export function makeSettingsHttpHandlers(deps: {
     /** GET /api/settings — 運行の設定と、申請できる全項目の今の値 */
     getSettings: async (_req: Request, res: Response) => {
       try {
-        const { ops, values } = await queries.current();
-        res.json({ ops, values });
+        const { ops, values, changes } = await queries.current();
+        res.json({ ops, values, changes });
       } catch (e) {
         console.error(F.settings.log, e);
         res.status(500).json({ error: F.settings.error });
       }
     },
 
-    /** GET /api/change-requests — 管理者はすべて（変更履歴を含む）、それ以外は自分の申請だけ。新しい順に200件 */
+    /** GET /api/change-requests/open — 処理中の申請の要約（全員。だれの申請でも。SETTINGS-082） */
+    open: async (_req: Request, res: Response) => {
+      try {
+        res.json(await queries.openSummaries());
+      } catch (e) {
+        console.error(F.open.log, e);
+        res.status(500).json({ error: F.open.error });
+      }
+    },
+
+    /** GET /api/change-requests — 管理者はすべて（変更履歴を含む）、それ以外は自分の申請だけ。処理中を古い順に先に、ほかは新しい順に200件まで */
     list: async (req: Request, res: Response) => {
       try {
         res.json((await queries.listChangeRequests(actorOf(req))).map(presentChangeRequest));
