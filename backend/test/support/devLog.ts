@@ -13,7 +13,7 @@ export class DevLog {
 
   private constructor(
     private readonly dir: string,
-    private readonly stopFiles: () => void,
+    private readonly sink: { stopFiles(): void; resetRepeats(): void },
   ) {}
 
   /** 使い捨てのフォルダに、backend の記録のファイルを書き始めさせる（backend を立てる前に呼ぶ） */
@@ -21,11 +21,12 @@ export class DevLog {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vecon-scenario-log-'));
     const { logSink } = await import('../../src/shared/outbound/logging');
     logSink.startFiles(dir);
-    return new DevLog(dir, () => logSink.stopFiles());
+    return new DevLog(dir, logSink);
   }
 
-  /** ここまでに残った記録を、records から外す（テストごとに呼ぶ） */
+  /** ここまでに残った記録を、records から外す（テストごとに呼ぶ）。まとめている途中の失敗も忘れ、次のテストの1件目を全部書かせる */
   clear() {
+    this.sink.resetRepeats();
     this.mark = this.readAll().length;
   }
 
@@ -36,7 +37,7 @@ export class DevLog {
 
   /** ファイルに書くのをやめさせ、フォルダを消す（backend を止めたあとに呼ぶ） */
   close() {
-    this.stopFiles();
+    this.sink.stopFiles();
     fs.rmSync(this.dir, { recursive: true, force: true });
   }
 

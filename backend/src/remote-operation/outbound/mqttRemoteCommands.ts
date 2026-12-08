@@ -6,7 +6,6 @@ import type { VehicleCommand } from '@ve-con/domain';
 import type { RemoteCommands } from '../application/ports';
 import { log } from '../log';
 
-
 /** 命令を、車両に送る形にする */
 export function toCommandPayload(c: VehicleCommand): object {
   switch (c.type) {

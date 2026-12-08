@@ -6,7 +6,6 @@ import type { MqttClient } from 'mqtt';
 import type { SafetyCommands } from '../application/ports';
 import { log } from '../log';
 
-
 export class MqttSafetyCommands implements SafetyCommands {
   constructor(private readonly client: MqttClient) {}
 

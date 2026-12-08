@@ -11,7 +11,6 @@ import { AUTH_MIDDLEWARE_MESSAGES as M } from '../wording';
 import { log } from '../log';
 import { httpFailure } from '../../shared/outbound/logEntries';
 
-
 export function makeRequireAuth(authenticate: Authenticate) {
   return async (req: Request, res: Response, next: NextFunction) => {
     const header = req.headers.authorization;

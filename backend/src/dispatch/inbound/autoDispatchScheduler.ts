@@ -10,7 +10,6 @@ import type { DispatchEventPublisher } from '../application/events';
 import type { AutoWaitingReason, RunAutoDispatch } from '../application/runAutoDispatch';
 import { log } from '../log';
 
-
 export interface AutoDispatchSchedulerDeps {
   run: RunAutoDispatch;
   events: DispatchEventPublisher;

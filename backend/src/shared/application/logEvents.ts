@@ -43,6 +43,7 @@ export const LOG_EVENTS = [
   // ---- 運行管理 ----
   'TASK_ASSIGNED', // タスクを車両に割り当てた
   'TASK_PROGRESS_IGNORED', // 担当でない車両からの進捗を無視した
+  'TASK_PROGRESS_UNKNOWN', // 状態が入っていない・知らない値・前に戻る状態の進捗を無視した（DISPATCH-078。@ready で、まだ書く所は無い）
   'AUTO_ASSIGN_FAILED', // 自動割り当てが失敗した
   'VEHICLE_LOG_WRITE_FAILED', // 車両の記録を書けなかった
 

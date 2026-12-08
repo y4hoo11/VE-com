@@ -11,7 +11,6 @@ import { ESTOP_FAILED, RELEASE_FAILED, SAFETY_ERRORS } from '../wording';
 import { log } from '../log';
 import { socketFailure } from '../../shared/outbound/logEntries';
 
-
 // イベントのデータから車両IDを安全に取り出す（文字で、空でないものだけ）
 const getVehicleId = (data: unknown): string | undefined => {
   const id = (data as { vehicleId?: unknown } | null)?.vehicleId;

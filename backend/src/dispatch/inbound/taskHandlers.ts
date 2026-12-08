@@ -16,7 +16,6 @@ import { TASK_NOT_FOUND, presentAssignTaskManually, presentCreateTask, presentRe
 import { log } from '../log';
 import { httpFailure } from '../../shared/outbound/logEntries';
 
-
 export interface TaskHandlersDeps {
   queries: TaskQueries;
   createTask: CreateTask;

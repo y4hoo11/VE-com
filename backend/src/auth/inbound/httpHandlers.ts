@@ -9,7 +9,6 @@ import { DUPLICATE_MESSAGES, LOGIN_MESSAGES, ME_NOT_FOUND, USER_HTTP_FAILURES as
 import { log } from '../log';
 import { httpFailure } from '../../shared/outbound/logEntries';
 
-
 type Failure = keyof typeof F;
 
 /** 利用者の操作の結果 → 状態コードと本文 */
@@ -25,12 +24,12 @@ function presentUserResult<T>(result: UserResult<T>, ok: (value: T) => { status:
 export function makeAuthHttpHandlers(deps: { login: ReturnType<typeof makeLogin>; users: ManageUsers }) {
   const { users } = deps;
 
-  const respond = async (res: Response, failure: Failure, run: () => Promise<{ status: number; body: unknown }>) => {
+  const respond = async (req: Request, res: Response, failure: Failure, run: () => Promise<{ status: number; body: unknown }>) => {
     try {
       const { status, body } = await run();
       res.status(status).json(body);
     } catch (error) {
-      log.error(httpFailure(F[failure].log, error));
+      log.error(httpFailure(F[failure].log, error, req));
       res.status(500).json({ error: F[failure].error });
     }
   };
@@ -56,30 +55,30 @@ export function makeAuthHttpHandlers(deps: { login: ReturnType<typeof makeLogin>
     },
 
     /** GET /api/users */
-    list: (_req: Request, res: Response) => respond(res, 'list', async () => ({ status: 200, body: await users.list() })),
+    list: (req: Request, res: Response) => respond(req, res, 'list', async () => ({ status: 200, body: await users.list() })),
 
     /** POST /api/users  ボディ: { username, email, role, password } */
     create: (req: Request, res: Response) =>
-      respond(res, 'create', async () => presentUserResult(await users.create(req.body ?? {}), (user) => ({ status: 201, body: user }))),
+      respond(req, res, 'create', async () => presentUserResult(await users.create(req.body ?? {}), (user) => ({ status: 201, body: user }))),
 
     /** PATCH /api/users/:id  ボディ: { username?, email?, role?, password? } */
     update: (req: Request, res: Response) =>
-      respond(res, 'update', async () => presentUserResult(await users.update(req.user?.id, String(req.params.id), req.body ?? {}), (user) => ({ status: 200, body: user }))),
+      respond(req, res, 'update', async () => presentUserResult(await users.update(req.user?.id, String(req.params.id), req.body ?? {}), (user) => ({ status: 200, body: user }))),
 
     /** DELETE /api/users/:id */
     remove: (req: Request, res: Response) =>
-      respond(res, 'remove', async () => presentUserResult(await users.remove(req.user?.id, String(req.params.id)), () => ({ status: 200, body: { ok: true } }))),
+      respond(req, res, 'remove', async () => presentUserResult(await users.remove(req.user?.id, String(req.params.id)), () => ({ status: 200, body: { ok: true } }))),
 
     /** GET /api/me  ログイン中の利用者（メールアドレス・登録日も含む） */
     me: (req: Request, res: Response) =>
-      respond(res, 'me', async () => {
+      respond(req, res, 'me', async () => {
         const user = await users.me(req.user!.id);
         return user ? { status: 200, body: { user } } : { status: ME_NOT_FOUND.status, body: { error: ME_NOT_FOUND.error } };
       }),
 
     /** PUT /api/me/password  ボディ: { currentPassword, newPassword } */
     changeMyPassword: (req: Request, res: Response) =>
-      respond(res, 'password', async () =>
+      respond(req, res, 'password', async () =>
         presentUserResult(await users.changeMyPassword(req.user!.id, req.body ?? {}), () => ({ status: 200, body: { ok: true } }), true),
       ),
   };

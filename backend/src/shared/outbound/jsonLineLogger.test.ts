@@ -177,7 +177,7 @@ test('同じ異常の2件目からは書かずに数え、1分ごとに「何回
     vehicleId: 'AGV-01',
     detail: { repeated: 59, from: localIso(new Date(2026, 11, 8, 10, 0, 1, 123)), to: localIso(new Date(2026, 11, 8, 10, 0, 59, 123)) },
   });
-  expect(lines[1].err).toBeUndefined(); // まとめた行には、スタックを繰り返さない
+  expect(lines[1].err).toEqual({ name: 'Error', message: 'DB につながらない', code: 'P1001' }); // まとめた行には、スタックを繰り返さない
 });
 
 test('続いているあいだは、1分ごとにまとめた行を書く（途中で止まっても、最後の行から1分以内の幅で、いつまで続いたかが分かる）', () => {
@@ -222,12 +222,74 @@ test('例外の文・車両・出来事の種類が違えば、別の記録と�
   expect(readLines('backend-2026-12-08.jsonl')).toHaveLength(4);
 });
 
-test('状態の変化（info）は、同じものが続いてもまとめない', () => {
+test('例外の付いていない記録（状態の変化・緊急停止・命令を送ったことなど）は、同じものが続いてもまとめない', () => {
   const sink = makeSink();
   sink.startFiles(dir);
   const log = sink.logger('shared');
   log.info({ event: 'SOCKET_CONNECTED', msg: '画面がつながった' });
   log.info({ event: 'SOCKET_CONNECTED', msg: '画面がつながった' });
+  const safety = sink.logger('safety');
+  safety.error({ event: 'EMERGENCY_REPORTED', msg: 'AGV-01 が緊急停止を知らせてきた: 非常停止ボタン', vehicleId: 'AGV-01' });
+  safety.error({ event: 'EMERGENCY_REPORTED', msg: 'AGV-01 が緊急停止を知らせてきた: 非常停止ボタン', vehicleId: 'AGV-01' });
+  safety.warn({ event: 'WEB_ESTOP', msg: '画面から AGV-01 の緊急停止を受けた', vehicleId: 'AGV-01', userId: 'u1' });
+  safety.warn({ event: 'WEB_ESTOP', msg: '画面から AGV-01 の緊急停止を受けた', vehicleId: 'AGV-01', userId: 'u1' });
 
+  expect(readLines('backend-2026-12-08.jsonl')).toHaveLength(6);
+});
+
+test('同じ例外でも、利用者・msg・detail（どの API か）が違えば、別の記録として書く', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  const log = sink.logger('dispatch');
+  const fail = (msg: string, userId: string, path: string) => log.error({ event: 'HTTP_REQUEST_FAILED', msg, err: dbDown(), userId, detail: { method: 'GET', path } });
+  fail('タスクの一覧の取得が失敗した', 'u1', '/api/tasks');
+  fail('タスクの一覧の取得が失敗した', 'u2', '/api/tasks');
+  fail('タスクの作成が失敗した', 'u1', '/api/tasks/new');
+  fail('タスクの一覧の取得が失敗した', 'u1', '/api/tasks'); // 1件目と同じなので数えるだけ
+
+  expect(readLines('backend-2026-12-08.jsonl').map((l) => [l.msg, l.userId])).toEqual([
+    ['タスクの一覧の取得が失敗した', 'u1'],
+    ['タスクの一覧の取得が失敗した', 'u2'],
+    ['タスクの作成が失敗した', 'u1'],
+  ]);
+  advance(60_000);
+  sink.flushRepeats();
+  expect(readLines('backend-2026-12-08.jsonl')[3]).toMatchObject({ userId: 'u1', detail: { method: 'GET', path: '/api/tasks', repeated: 1 } });
+});
+
+test('止まるときに書けるよう、まとめた分は flushRepeats を呼べば数えた分だけ書く（数えた分が無ければ書かない）', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  const log = sink.logger('shared');
+  log.error({ event: 'DB_UNREACHABLE', msg: 'DB につながらなかった', err: dbDown() });
+  sink.flushRepeats();
+  expect(readLines('backend-2026-12-08.jsonl')).toHaveLength(1);
+  log.error({ event: 'DB_UNREACHABLE', msg: 'DB につながらなかった', err: dbDown() });
+  sink.flushRepeats();
   expect(readLines('backend-2026-12-08.jsonl')).toHaveLength(2);
+});
+
+test('起動の途中で今日の記録をもう書いていたら、日付が替わった知らせを登録したときに、すぐ1回呼ぶ', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  sink.logger('auth').error({ event: 'CONFIG_MISSING', msg: '環境変数 JWT_SECRET が設定されていません' });
+  let called = 0;
+  sink.onNewDay(() => void called++);
+  expect(called).toBe(1);
+  sink.logger('shared').info({ event: 'SERVER_STARTED', msg: '起動した' });
+  expect(called).toBe(1);
+});
+
+test('その日の最初の記録をファイルに書けなかったら、次の記録で、もう一度その日の最初の記録として扱う', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  let called = 0;
+  sink.onNewDay(() => void called++);
+  const blocker = path.join(dir, 'backend-2026-12-08.jsonl');
+  fs.mkdirSync(blocker); // 同じ名前のフォルダがあると書けない
+  sink.logger('shared').info({ event: 'SERVER_STARTED', msg: '1' });
+  expect(called).toBe(0);
+  fs.rmdirSync(blocker);
+  sink.logger('shared').info({ event: 'SERVER_STARTED', msg: '2' });
+  expect(called).toBe(1);
 });

@@ -5,7 +5,6 @@ import { OFFLINE_AFTER_MS } from '@ve-con/domain';
 import type { DetectOffline } from '../application/detectOffline';
 import { log } from '../log';
 
-
 const CHECK_INTERVAL_MS = 1000;
 
 export class OfflineWatcher {

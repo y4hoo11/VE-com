@@ -9,7 +9,6 @@ import { readWaypoints, type Waypoint } from '@ve-con/domain';
 import type { WaypointSource } from '../application/ports';
 import { log } from '../log';
 
-
 // 既定は monorepo の中の agv_navigation/config（src/map/outbound でも dist/map/outbound でも 4 つ上がリポジトリのルート）。
 // バックエンドを別の場所で動かすときは WAYPOINTS_DIR で変える
 export const DEFAULT_WAYPOINTS_DIR = path.resolve(__dirname, '../../../../edge_ai/ros2_ws/src/agv_navigation/config');

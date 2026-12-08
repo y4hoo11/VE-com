@@ -6,7 +6,6 @@ import { presentAutoDispatchStatus } from './presenters';
 import { log } from '../log';
 import { httpFailure } from '../../shared/outbound/logEntries';
 
-
 export function makeAutoDispatchHandlers(scheduler: AutoDispatchScheduler) {
   return {
     status: (_req: Request, res: Response) => {

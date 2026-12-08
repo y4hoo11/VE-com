@@ -11,7 +11,6 @@ import { presentVehicle, presentVehicleResult, readLogQuery } from './presenters
 import { log } from '../log';
 import { httpFailure } from '../../shared/outbound/logEntries';
 
-
 export function makeFleetHttpHandlers(deps: { queries: FleetQueries; manage: ManageVehicles }) {
   const { queries, manage } = deps;
   return {
@@ -36,8 +35,10 @@ export function makeFleetHttpHandlers(deps: { queries: FleetQueries; manage: Man
           const fallback = await queries.findVehicle(vehicleId);
           if (!fallback) return res.status(404).json({ error: E.notFound });
           return res.json(presentVehicle(fallback));
-        } catch {
-          log.error(httpFailure('車両の取得が失敗した', error, req));
+        } catch (fallbackError) {
+          // 500 の元は、車両だけを読み直したときの失敗。タスク付きで読めなかった理由も添える
+          const entry = httpFailure('車両の取得が失敗した（タスク付きでも、車両だけでも読めなかった）', fallbackError, req);
+          log.error({ ...entry, detail: { ...entry.detail, firstError: error instanceof Error ? error.message : String(error) } });
           return res.status(500).json({ error: E.detailFailed });
         }
       }

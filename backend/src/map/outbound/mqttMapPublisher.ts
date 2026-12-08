@@ -4,7 +4,6 @@ import type { MqttClient } from 'mqtt';
 import type { ActiveMapPublisher } from '../application/ports';
 import { log } from '../log';
 
-
 export const MAP_TOPIC = 'agv/config/map';
 
 export class MqttMapPublisher implements ActiveMapPublisher {

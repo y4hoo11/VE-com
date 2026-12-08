@@ -12,7 +12,6 @@ import { presentCommandResult, presentDriveResult } from './presenters';
 import { log } from '../log';
 import { socketFailure } from '../../shared/outbound/logEntries';
 
-
 export function makeRemoteSocketHandlers(deps: { manualDrive: ManualDrive; sendCommand: SendVehicleCommand }) {
   const { manualDrive, sendCommand } = deps;
   return (socket: Socket, user: AuthUser) => {

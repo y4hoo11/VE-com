@@ -8,7 +8,6 @@ import type { MqttClient } from 'mqtt';
 import type { VehicleCommands } from '../application/ports';
 import { log } from '../log';
 
-
 export class MqttVehicleCommands implements VehicleCommands {
   constructor(private readonly client: MqttClient) {}
 
