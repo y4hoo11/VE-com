@@ -42,11 +42,11 @@ function createSettings() {
     queries,
     httpHandlers: makeSettingsHttpHandlers({
       queries,
-      submit: makeSubmitChangeRequest({ store, requests, approvers, events, clock }),
-      review: makeReviewChangeRequest({ requests, events }),
-      withdraw: makeWithdrawChangeRequest({ requests, events, clock }),
+      submit: makeSubmitChangeRequest({ uow, approvers, events, clock }),
+      review: makeReviewChangeRequest({ uow, requests, events }),
+      withdraw: makeWithdrawChangeRequest({ uow, requests, events, clock }),
       apply: makeApplyChangeRequest({ uow, store, requests, signatures, events, clock }),
-      direct: makeChangeSettingDirectly({ uow, store, requests, signatures, events, clock }),
+      direct: makeChangeSettingDirectly({ uow, store, signatures, events, clock }),
     }),
   };
 }

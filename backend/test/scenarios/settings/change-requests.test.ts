@@ -6,7 +6,6 @@
 //
 // 書いていないもの（@ready のまま。まだ作っていない）：
 //   - SETTINGS-076・077・086・090・091・092・097・098・099・100・115（知らせる相手と中身、ログインしたときの件数、画面の示し方）
-//   - SETTINGS-080・081・087・088・089・101・112（ほぼ同時の操作）
 //   - SETTINGS-074・082・084・102（一覧と画面）、SETTINGS-113・114（立入禁止エリア。仕様を組み直してから）
 import { expect, test } from 'vitest';
 import { ChangeRequestStatus, ReviewDecision, type Prisma } from '@prisma/client';
@@ -771,4 +770,176 @@ test.each([
   expect(await valueOf(p.kanri_a, 'battWarn')).toBe('30');
   expect(await lastChangeOf('battWarn')).toBeNull();
   expect(await requestCount()).toBe(count);
+});
+
+// =====================================================================
+// ほぼ同時の操作（@不変）。2つの操作を同時に送り、何度か繰り返して、どの順で処理されても決まりが崩れないかを確かめる
+// =====================================================================
+
+/** 同時に送る回数（1回ごとに申請と設定の値を消して、前提から作り直す） */
+const ROUNDS = 5;
+
+/** 申請（回答も消える）と、その項目の保存した値を消す（値は既定に戻る） */
+async function resetRound(keys: ItemKey[]) {
+  await testDb().settingChangeRequest.deleteMany();
+  await testDb().systemSetting.deleteMany({ where: { key: { in: keys.map((k) => DB_KEYS[k]) } } });
+}
+
+/** その項目の処理中（承認待ち・変更待ち）の申請 */
+const openRequestsOf = (key: ItemKey) =>
+  testDb().settingChangeRequest.findMany({ where: { settingKey: key, status: { in: [ChangeRequestStatus.PENDING, ChangeRequestStatus.APPROVED] } } });
+
+const bodyOf = (res: ApiResponse) => ({ status: res.status, body: res.body as unknown });
+
+test('SETTINGS-080 オペレーター2人がほぼ同時に同じ項目を申請しても、1つだけを承認待ちの申請にし、もう1つは断る', async () => {
+  const p = await background();
+  for (let round = 0; round < ROUNDS; round++) {
+    await resetRound(['battWarn']);
+
+    const [a, b] = await Promise.all([
+      submit(p.ope_a, { key: 'battWarn', value: '35', reason: '早めに気づきたい', effect: '電池切れが減る' }),
+      submit(p.ope_b, { key: 'battWarn', value: '40', reason: '早めに気づきたい', effect: '電池切れが減る' }),
+    ]);
+
+    expect(await openRequestsOf('battWarn')).toHaveLength(1);
+    expect([a.status, b.status].sort()).toEqual([201, 409]);
+    expect(bodyOf(a.status === 409 ? a : b)).toEqual({ status: 409, body: { error: OPEN_EXISTS } });
+  }
+});
+
+test('SETTINGS-081 管理者の直接の変更とオペレーターの申請が、同じ項目にほぼ同時に来ても、どちらかを先に処理したのと同じ結果にする', async () => {
+  const p = await background();
+  for (let round = 0; round < ROUNDS; round++) {
+    await resetRound(['battWarn']);
+
+    const [d, s] = await Promise.all([
+      direct(p.kanri_a, { key: 'battWarn', value: '35', reason: '繁忙期のため' }),
+      submit(p.ope_a, { key: 'battWarn', value: '40', reason: '早めに気づきたい', effect: '電池切れが減る' }),
+    ]);
+
+    expect(s.status).toBe(201);
+    const open = await openRequestsOf('battWarn');
+    expect(open).toHaveLength(1);
+    const value = await valueOf(p.kanri_a, 'battWarn');
+    if (d.status === 201) {
+      // 直接の変更が先
+      expect({ value, currentValue: open[0].currentValue }).toEqual({ value: '35', currentValue: '35' });
+    } else {
+      // 申請が先
+      expect(bodyOf(d)).toEqual({ status: 409, body: { error: OPEN_FOR_DIRECT } });
+      expect({ value, currentValue: open[0].currentValue }).toEqual({ value: '30', currentValue: '30' });
+    }
+    // 値と、承認待ちの申請の申請したときの値は食い違わない
+    expect(open[0].currentValue).toBe(value);
+  }
+});
+
+test('SETTINGS-087 L3 の申請を、管理者2人がほぼ同時に承認しても、2人の承認がそろった変更待ちにする', async () => {
+  const p = await background();
+  for (let round = 0; round < ROUNDS; round++) {
+    await resetRound(['maxSpeed']);
+    const id = await givenRequest(p.ope_a, 'maxSpeed', '0.30', ChangeRequestStatus.PENDING);
+
+    const [a, b] = await Promise.all([review(p.kanri_a, id, 'APPROVE'), review(p.kanri_b, id, 'APPROVE')]);
+
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect((await loadRequest(id)).status).toBe(ChangeRequestStatus.APPROVED);
+    const kept = (await reviewsOf(id)).map((v) => `${v.by}:${v.decision}`).sort();
+    expect(kept).toEqual(['kanri_a:APPROVE', 'kanri_b:APPROVE']);
+  }
+});
+
+test('SETTINGS-088 1つの申請に、承認と不承認がほぼ同時に来ても、どちらかを先に処理したのと同じ結果にし、不承認があるのに変更待ちにはしない', async () => {
+  const p = await background();
+  for (let round = 0; round < ROUNDS; round++) {
+    await resetRound(['logRetention']);
+    const id = await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.PENDING);
+
+    const [ok, ng] = await Promise.all([review(p.kanri_a, id, 'APPROVE'), review(p.kanri_b, id, 'REJECT', '現場の確認がまだ')]);
+
+    expect(ng.status).toBe(200);
+    // 「不承認」の回答がある申請は、変更待ちにならない
+    expect((await loadRequest(id)).status).toBe(ChangeRequestStatus.REJECTED);
+    const kept = await reviewsOf(id);
+    if (ok.status === 200) {
+      // 承認が先
+      expect(kept).toEqual([
+        { by: 'kanri_a', decision: ReviewDecision.APPROVE, comment: null },
+        { by: 'kanri_b', decision: ReviewDecision.REJECT, comment: '現場の確認がまだ' },
+      ]);
+    } else {
+      // 不承認が先
+      expect(bodyOf(ok)).toEqual({ status: 409, body: { error: NOT_PENDING } });
+      expect(kept).toEqual([{ by: 'kanri_b', decision: ReviewDecision.REJECT, comment: '現場の確認がまだ' }]);
+    }
+  }
+});
+
+test('SETTINGS-089 申請者の取り下げと管理者の承認がほぼ同時に来ても、どちらかを先に処理したのと同じ結果にし、取り下げ済みの申請を変更待ちにはしない', async () => {
+  const p = await background();
+  for (let round = 0; round < ROUNDS; round++) {
+    await resetRound(['logRetention']);
+    const id = await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.PENDING);
+
+    const [w, ok] = await Promise.all([withdraw(p.ope_a, id), review(p.kanri_a, id, 'APPROVE')]);
+
+    expect(w.status).toBe(200);
+    // 取り下げた申請は、変更待ちにならない
+    expect((await loadRequest(id)).status).toBe(ChangeRequestStatus.WITHDRAWN);
+    const kept = await reviewsOf(id);
+    if (ok.status === 200) {
+      // 承認が先
+      expect(kept).toEqual([{ by: 'kanri_a', decision: ReviewDecision.APPROVE, comment: null }]);
+    } else {
+      // 取り下げが先
+      expect(bodyOf(ok)).toEqual({ status: 409, body: { error: NOT_PENDING } });
+      expect(kept).toEqual([]);
+    }
+  }
+});
+
+test('SETTINGS-101 L3 の申請を承認した管理者2人が、ほぼ同時に反映しても、反映は1回だけにし、もう1人は断る', async () => {
+  const p = await background();
+  const screen = await world.openScreen(p.etsuran);
+  for (let round = 0; round < ROUNDS; round++) {
+    await resetRound(['maxSpeed']);
+    const id = await givenRequest(p.ope_a, 'maxSpeed', '0.30', ChangeRequestStatus.APPROVED, [approve(p.kanri_a), approve(p.kanri_b)]);
+    const seen = screen.eventsNamed('settings:changed').length;
+
+    const [a, b] = await Promise.all([apply(p.kanri_a, id), apply(p.kanri_b, id)]);
+
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(bodyOf(a.status === 409 ? a : b)).toEqual({ status: 409, body: { error: ALREADY_APPLIED } });
+    expect(await valueOf(p.kanri_a, 'maxSpeed')).toBe('0.30');
+    // 反映した人は、先に反映した（断られなかった）管理者だけ
+    const r = await loadRequest(id);
+    expect({ status: r.status, appliedByName: r.appliedByName }).toEqual({ status: ChangeRequestStatus.APPLIED, appliedByName: a.status === 200 ? 'kanri_a' : 'kanri_b' });
+    // 「変更済み」の知らせは1回だけ
+    await screen.waitForEvent('settings:changed', () => screen.eventsNamed('settings:changed').length > seen);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.eventsNamed('settings:changed').length - seen).toBe(1);
+  }
+});
+
+test('SETTINGS-112 変更待ちの申請に、管理者の反映と申請者の取り下げがほぼ同時に来ても、どちらかを先に処理したのと同じ結果にし、取り下げた申請の値を設定に入れない', async () => {
+  const p = await background();
+  for (let round = 0; round < ROUNDS; round++) {
+    await resetRound(['logRetention']);
+    const id = await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.APPROVED, [approve(p.kanri_b)]);
+
+    const [ap, w] = await Promise.all([apply(p.kanri_b, id), withdraw(p.ope_a, id)]);
+
+    const r = await loadRequest(id);
+    const value = await valueOf(p.kanri_a, 'logRetention');
+    if (ap.status === 200) {
+      // 反映が先
+      expect(bodyOf(w)).toEqual({ status: 409, body: { error: NOT_OPEN } });
+      expect({ status: r.status, value }).toEqual({ status: ChangeRequestStatus.APPLIED, value: '120' });
+    } else {
+      // 取り下げが先
+      expect(w.status).toBe(200);
+      expect(bodyOf(ap)).toEqual({ status: 409, body: { error: NOT_APPROVED } });
+      expect({ status: r.status, value }).toEqual({ status: ChangeRequestStatus.WITHDRAWN, value: '90' });
+    }
+  }
 });
