@@ -24,7 +24,7 @@
 2. リポジトリを取ってきて、入れる
 
    ```powershell
-   git clone https://github.com/y4hoo11/VE-con.git
+   git clone https://github.com/y4hoo11/VE-com.git VE-con
    cd VE-con
    npm ci
    ```
