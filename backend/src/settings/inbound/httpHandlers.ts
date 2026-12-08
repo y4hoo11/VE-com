@@ -1,11 +1,12 @@
 // settings/inbound/httpHandlers.ts
 // 設定と承認の HTTP の入口（GET /api/settings、POST /api/settings/direct、GET/POST /api/change-requests、
-// POST /api/change-requests/:id/review・withdraw・apply）。前は settings/changeRequestController.ts。
+// POST /api/change-requests/:id/review・withdraw・apply、GET /api/change-requests/waiting-count、GET /api/notices、POST /api/notices/read）。前は settings/changeRequestController.ts。
 // 受け取る → ユースケースを呼ぶ → 出し方の関数で応答を作る。判断は持たない。
 // 役割（だれがどの操作を呼べるか）は main/routes.ts のルートで確かめる（docs/architecture.md の 10章。ここに来た時点で req.user がある）
 import type { Request, Response } from 'express';
 import type { Actor } from '../application/ports';
 import type { SettingsQueries } from '../application/settingsQueries';
+import type { NoticeQueries } from '../application/notices';
 import type { makeSubmitChangeRequest } from '../application/submitChangeRequest';
 import type { makeReviewChangeRequest } from '../application/reviewChangeRequest';
 import type { makeWithdrawChangeRequest } from '../application/withdrawChangeRequest';
@@ -22,6 +23,7 @@ const password = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 export function makeSettingsHttpHandlers(deps: {
   queries: SettingsQueries;
+  notices: NoticeQueries;
   submit: ReturnType<typeof makeSubmitChangeRequest>;
   review: ReturnType<typeof makeReviewChangeRequest>;
   withdraw: ReturnType<typeof makeWithdrawChangeRequest>;
@@ -60,6 +62,38 @@ export function makeSettingsHttpHandlers(deps: {
       } catch (e) {
         console.error(F.list.log, e);
         res.status(500).json({ error: F.list.error });
+      }
+    },
+
+    /** GET /api/change-requests/waiting-count — 自分（管理者）の対応を待つ申請の件数 { count }（管理者でなければ 0。SETTINGS-077・097） */
+    waitingCount: async (req: Request, res: Response) => {
+      try {
+        res.json({ count: await deps.notices.waitingCount(actorOf(req)) });
+      } catch (e) {
+        console.error(F.waiting.log, e);
+        res.status(500).json({ error: F.waiting.error });
+      }
+    },
+
+    /** GET /api/notices — 自分のまだ読んでいない申請のお知らせ（30 日以内。新しい順。SETTINGS-091・092・115） */
+    notices: async (req: Request, res: Response) => {
+      try {
+        res.json(await deps.notices.unread(actorOf(req)));
+      } catch (e) {
+        console.error(F.notices.log, e);
+        res.status(500).json({ error: F.notices.error });
+      }
+    },
+
+    /** POST /api/notices/read — ボディ: { ids }（読んだお知らせの id の配列。ほかの人のお知らせは無視する） */
+    readNotices: async (req: Request, res: Response) => {
+      try {
+        const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((v: unknown): v is string => typeof v === 'string') : [];
+        await deps.notices.markRead(actorOf(req), ids);
+        res.status(204).end();
+      } catch (e) {
+        console.error(F.readNotices.log, e);
+        res.status(500).json({ error: F.readNotices.error });
       }
     },
 

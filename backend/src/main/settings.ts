@@ -13,7 +13,8 @@ import { makeReviewChangeRequest } from '../settings/application/reviewChangeReq
 import { makeWithdrawChangeRequest } from '../settings/application/withdrawChangeRequest';
 import { makeApplyChangeRequest } from '../settings/application/applyChangeRequest';
 import { makeChangeSettingDirectly } from '../settings/application/changeSettingDirectly';
-import { PrismaApprovers, PrismaChangeRequests, PrismaSettingsStore, settingsRepositories } from '../settings/outbound/prismaSettings';
+import { PrismaApprovers, PrismaChangeRequests, PrismaRecipients, PrismaSettingNotices, PrismaSettingsStore, settingsRepositories } from '../settings/outbound/prismaSettings';
+import { makeNoticeQueries } from '../settings/application/notices';
 import { makeSocketSettingsNotifier } from '../settings/outbound/socketSettingsNotifier';
 import { makeSettingsHttpHandlers } from '../settings/inbound/httpHandlers';
 import { makeEventBus } from './eventBus';
@@ -26,12 +27,19 @@ function createSettings() {
   const store = new PrismaSettingsStore(prisma);
   const requests = new PrismaChangeRequests(prisma);
   const approvers = new PrismaApprovers(prisma);
+  const recipients = new PrismaRecipients(prisma);
+  const notices = new PrismaSettingNotices(prisma);
   const signatures: Signatures = { matches: (userId, password) => auth.checkPassword(userId, password) };
   const clock = systemClock;
 
   // ---- イベント：画面に知らせる（＋ main/map.ts が地図を配り、main/dispatch.ts が自動割り当てをやり直す） ----
   const events = makeEventBus<SettingsEvent>();
-  events.subscribe(makeSocketSettingsNotifier((event, payload) => socketServer.broadcast(event, payload)));
+  events.subscribe(
+    makeSocketSettingsNotifier(
+      (event, payload) => socketServer.broadcast(event, payload),
+      (userIds, event, payload) => socketServer.sendTo(userIds, event, payload),
+    ),
+  );
 
   // ---- ユースケース ----
   const queries = makeSettingsQueries({ store, requests });
@@ -42,11 +50,12 @@ function createSettings() {
     queries,
     httpHandlers: makeSettingsHttpHandlers({
       queries,
-      submit: makeSubmitChangeRequest({ uow, approvers, events, clock }),
-      review: makeReviewChangeRequest({ uow, requests, events }),
+      notices: makeNoticeQueries({ notices, requests, clock }),
+      submit: makeSubmitChangeRequest({ uow, approvers, recipients, events, clock }),
+      review: makeReviewChangeRequest({ uow, requests, events, clock }),
       withdraw: makeWithdrawChangeRequest({ uow, requests, events, clock }),
-      apply: makeApplyChangeRequest({ uow, store, requests, signatures, events, clock }),
-      direct: makeChangeSettingDirectly({ uow, store, signatures, events, clock }),
+      apply: makeApplyChangeRequest({ uow, store, requests, signatures, recipients, events, clock }),
+      direct: makeChangeSettingDirectly({ uow, store, signatures, recipients, events, clock }),
     }),
   };
 }

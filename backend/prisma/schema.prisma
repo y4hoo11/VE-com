@@ -58,6 +58,7 @@ model User {
   systemSettings SystemSetting[]        @relation("UserUpdatedSettings")
   changeRequests SettingChangeRequest[] @relation("UserChangeRequests")
   changeReviews  SettingChangeReview[]
+  settingNotices SettingNotice[]
 
   @@map("users")
 }
@@ -193,6 +194,7 @@ model SettingChangeRequest {
 
   requestedBy User?                 @relation("UserChangeRequests", fields: [requestedByUserId], references: [id], onDelete: SetNull)
   reviews     SettingChangeReview[]
+  notices     SettingNotice[]
 
   @@index([status])
   @@map("setting_change_requests")
@@ -214,4 +216,27 @@ model SettingChangeReview {
   // 1人が出せる回答は、承認と不承認を1つずつまで（変更待ちの申請は、承認した人も不承認にできる。SETTINGS-111）
   @@unique([requestId, userId, decision])
   @@map("setting_change_reviews")
+}
+
+// 申請のお知らせの種類（REJECTED: 自分の申請が不承認になった。APPLIED: 設定が変わった）
+enum SettingNoticeKind {
+  REJECTED
+  APPLIED
+}
+
+// 利用者ごとの申請のお知らせ（ログインしていなかった人にも、次のログインで示すため。SETTINGS-091・092・115）。
+// 中身（項目・値・だれが）は申請から作る。読んだら read_at を入れて示さなくなる。作ってから 30 日たったものは示さず、消す（2026-12-08 に決めた）
+model SettingNotice {
+  id        String            @id @default(uuid())
+  userId    String            @map("user_id")
+  kind      SettingNoticeKind
+  requestId String            @map("request_id")
+  createdAt DateTime          @default(now()) @map("created_at")
+  readAt    DateTime?         @map("read_at")
+
+  user    User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  request SettingChangeRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@map("setting_notices")
 }

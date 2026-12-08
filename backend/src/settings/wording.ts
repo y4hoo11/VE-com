@@ -90,4 +90,7 @@ export const SETTINGS_HTTP_FAILURES = {
   withdraw: { error: '申請の取り下げに失敗しました', log: '申請の取り下げエラー:' },
   apply: { error: '設定の変更に失敗しました', log: '設定の変更エラー:' },
   direct: { error: '設定の変更に失敗しました', log: '設定の直接変更エラー:' },
+  notices: { error: 'お知らせの取得に失敗しました', log: 'お知らせの取得エラー:' },
+  readNotices: { error: 'お知らせを既読にできませんでした', log: 'お知らせの既読エラー:' },
+  waiting: { error: '対応を待つ申請の件数の取得に失敗しました', log: '対応を待つ申請の件数の取得エラー:' },
 };

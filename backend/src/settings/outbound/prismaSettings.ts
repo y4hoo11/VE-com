@@ -3,7 +3,7 @@
 // 設定項目ごとの DB のキー（system_settings の key）はここに置く（項目の一覧そのものは domain の settings/settingItems.ts）
 import { Prisma, SettingCategory, type PrismaClient } from '@prisma/client';
 import { OPEN_CHANGE_REQUEST_STATUSES, SETTING_KEYS, settingItem, type SettingKey, type StoredSettings } from '@ve-con/domain';
-import type { Approvers, ChangeRequestRecord, ChangeRequests, NewChangeRequest, SettingsRepositories, SettingsStore } from '../application/ports';
+import type { Approvers, ChangeRequestRecord, ChangeRequests, NewChangeRequest, Recipients, SettingNoticeRecord, SettingNotices, SettingsRepositories, SettingsStore } from '../application/ports';
 
 /** system_settings のキー */
 export const SETTING_DB_KEYS: Record<SettingKey, string> = {
@@ -92,6 +92,38 @@ export class PrismaChangeRequests implements ChangeRequests {
   find(id: string): Promise<ChangeRequestRecord | null> {
     return this.prisma.settingChangeRequest.findUnique({ where: { id }, include: withReviews });
   }
+
+  listOpen(): Promise<ChangeRequestRecord[]> {
+    return this.prisma.settingChangeRequest.findMany({ where: { status: { in: [...OPEN_CHANGE_REQUEST_STATUSES] } }, include: withReviews, orderBy: { createdAt: 'desc' } });
+  }
+}
+
+const withRequest = { request: { include: withReviews } } satisfies Prisma.SettingNoticeInclude;
+
+/** 申請のお知らせ（setting_notices）を読む・読んだ印を付ける */
+export class PrismaSettingNotices implements SettingNotices {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  listUnread(userId: string, since: Date): Promise<SettingNoticeRecord[]> {
+    return this.prisma.settingNotice.findMany({ where: { userId, readAt: null, createdAt: { gt: since } }, include: withRequest, orderBy: { createdAt: 'desc' } });
+  }
+
+  async markRead(userId: string, ids: readonly string[], at: Date): Promise<void> {
+    await this.prisma.settingNotice.updateMany({ where: { userId, id: { in: [...ids] }, readAt: null }, data: { readAt: at } });
+  }
+}
+
+/** 知らせる相手（users の表） */
+export class PrismaRecipients implements Recipients {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async adminsExcept(userId: string): Promise<string[]> {
+    return (await this.prisma.user.findMany({ where: { role: 'ADMIN', id: { not: userId } }, select: { id: true } })).map((u) => u.id);
+  }
+
+  async everyoneExcept(userId: string): Promise<string[]> {
+    return (await this.prisma.user.findMany({ where: { id: { not: userId } }, select: { id: true } })).map((u) => u.id);
+  }
 }
 
 /** 申請を審査できる人（users の表の役割が ADMIN の利用者）を数える */
@@ -144,5 +176,11 @@ export function settingsRepositories(tx: Prisma.TransactionClient): SettingsRepo
       await tx.settingChangeRequest.update({ where: { id }, data: { status: 'APPLIED', ...applied } });
     },
     createChangeRequest: (data) => createRequest(tx, data),
+    async createNotices(kind, requestId, userIds, cleanBefore) {
+      await tx.settingNotice.deleteMany({ where: { createdAt: { lt: cleanBefore } } });
+      const created: SettingNoticeRecord[] = [];
+      for (const userId of userIds) created.push(await tx.settingNotice.create({ data: { userId, kind, requestId }, include: withRequest }));
+      return created;
+    },
   };
 }

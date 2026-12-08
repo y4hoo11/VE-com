@@ -277,6 +277,8 @@ export const REQ_STATUS: Record<ReqStatus, { label: string; cls: string }> = {
 
 export interface Review {
   name: string;
+  /** 回答した利用者の ID（削除された利用者は null） */
+  userId: string | null;
   decision: 'APPROVE' | 'REJECT';
   comment: string;
   at: number;
@@ -296,6 +298,8 @@ export interface ChangeRequest {
   status: ReqStatus;
   direct: boolean; // 管理者が申請なしで変更した記録
   requester: string;
+  /** 申請者の利用者 ID（本人かどうかは名前ではなくこれで見る。名前は変えられるため。SETTINGS-097） */
+  requesterId: string | null;
   reviews: Review[];
   appliedValue: string | null;
   appliedBy: string | null;
@@ -306,3 +310,17 @@ export interface ChangeRequest {
 }
 export const approvalsOf = (r: ChangeRequest) => r.reviews.filter((v) => v.decision === 'APPROVE');
 export const isOpenReq = (r: ChangeRequest) => r.status === 'PENDING' || r.status === 'APPROVED';
+
+/** 申請のお知らせ（運行管理システムが利用者ごとに残す。REJECTED: 自分の申請が不承認になった。APPLIED: 設定が変わった） */
+export interface SettingNotice {
+  id: string;
+  kind: 'REJECTED' | 'APPLIED';
+  requestId: string;
+  key: string;
+  label: string;
+  before: string;
+  after: string;
+  by: string;
+  comment: string | null;
+  at: number;
+}

@@ -77,6 +77,36 @@ export interface ChangeRequests {
   /** 新しい順に最大 limit 件。requestedBy を渡すと、その人の申請だけ */
   list(filter: { requestedBy?: string; limit: number }): Promise<ChangeRequestRecord[]>;
   find(id: string): Promise<ChangeRequestRecord | null>;
+  /** 処理中（承認待ち・変更待ち）の申請すべて */
+  listOpen(): Promise<ChangeRequestRecord[]>;
+}
+
+/** 申請のお知らせの種類（REJECTED: 自分の申請が不承認になった。APPLIED: 設定が変わった） */
+export type SettingNoticeKind = 'REJECTED' | 'APPLIED';
+
+/** 利用者ごとの申請のお知らせ。中身は申請から作る（SETTINGS-091・092・115） */
+export interface SettingNoticeRecord {
+  id: string;
+  userId: string;
+  kind: SettingNoticeKind;
+  createdAt: Date;
+  request: ChangeRequestRecord;
+}
+
+/** お知らせを読む・読んだ印を付ける口（トランザクションの外。作るのは SettingsRepositories） */
+export interface SettingNotices {
+  /** その人のまだ読んでいないお知らせのうち、since より後に作ったもの。新しい順 */
+  listUnread(userId: string, since: Date): Promise<SettingNoticeRecord[]>;
+  /** その人のお知らせに、読んだ印を付ける（ほかの人のお知らせの id は無視する） */
+  markRead(userId: string, ids: readonly string[], at: Date): Promise<void>;
+}
+
+/** 知らせる相手を選ぶ口（利用者の表を読む） */
+export interface Recipients {
+  /** その人を除いた管理者の利用者 ID */
+  adminsExcept(userId: string): Promise<string[]>;
+  /** その人を除いた全員（管理者・オペレーター・閲覧者）の利用者 ID */
+  everyoneExcept(userId: string): Promise<string[]>;
 }
 
 /** サイン（自分のパスワードを入れ直すこと）を確かめる口（利用者のパスワードは認証が持つ） */
@@ -111,6 +141,8 @@ export interface SettingsRepositories extends SettingsStore {
   /** 申請を反映済みにする */
   markApplied(id: string, applied: { appliedValue: string; appliedByName: string; signature: string; appliedAt: Date }): Promise<void>;
   createChangeRequest(data: NewChangeRequest): Promise<ChangeRequestRecord>;
+  /** 申請のお知らせを、受け取る人ごとに作る。before より前に作ったお知らせは消す（30 日で消す。2026-12-08 に決めた） */
+  createNotices(kind: SettingNoticeKind, requestId: string, userIds: readonly string[], cleanBefore: Date): Promise<SettingNoticeRecord[]>;
 }
 
 export type SettingsUnitOfWork = UnitOfWork<SettingsRepositories>;

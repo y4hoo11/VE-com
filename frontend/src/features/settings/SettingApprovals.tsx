@@ -24,7 +24,7 @@ export function SettingApprovals() {
     const r = s.requests.find((x) => x.id === rid);
     const item = r && settingItem(r.key);
     if (!r || !item) return <NotFound text={s.loaded ? '申請が見つかりません。' : '読み込み中です…'} />;
-    const iApproved = approvalsOf(r).some((v) => v.name === s.user.name);
+    const iApproved = approvalsOf(r).some((v) => v.userId === s.user.id);
     return r.status === 'APPROVED' && iApproved ? <ChangeView key={r.id} item={item} req={r} /> : <ReviewView key={r.id} r={r} item={item} />;
   }
   return <ApprovalList />;
@@ -44,7 +44,7 @@ function NotFound({ text }: { text: string }) {
 // ---------------------------------------------------------------
 function ApprovalList() {
   const s = useStore();
-  const me = s.user.name;
+  const me = s.user.id; // 本人かどうかは利用者 ID で見る（名前は変えられるため。SETTINGS-097）
   const history = s.requests.filter((r) => !isOpenReq(r)).slice(0, 50);
   return (
     <div className="space-y-3">
@@ -63,7 +63,7 @@ function ApprovalList() {
             {SETTING_ITEMS.map((item) => {
               const r = openFor(s.requests, item.key);
               const ok = r ? approvalsOf(r) : [];
-              const mine = ok.some((v) => v.name === me);
+              const mine = ok.some((v) => v.userId === me);
               const toChange = r?.status === 'APPROVED' && mine;
               return (
                 <tr key={item.key} className={cx('border-b border-slate-100 align-top dark:border-slate-800', toChange && 'bg-blue-50/60 dark:bg-blue-950/30')}>
@@ -215,15 +215,15 @@ function RequestDetail({ r, item }: { r: ChangeRequest; item: SettingItem }) {
 
 function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
   const s = useStore();
-  const me = s.user.name;
+  const me = s.user.id; // 本人かどうかは利用者 ID で見る（名前は変えられるため。SETTINGS-097）
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const ok = approvalsOf(r);
   const need = needApprovals(r.rank);
-  const reviewed = r.reviews.some((v) => v.name === me);
-  const canReview = r.status === 'PENDING' && r.requester !== me && !reviewed;
+  const reviewed = r.reviews.some((v) => v.userId === me);
+  const canReview = r.status === 'PENDING' && r.requesterId !== me && !reviewed;
   // 変更待ちの申請は、承認はできないが、申請者以外の管理者なら不承認にして止められる（SETTINGS-111）
-  const canReject = canReview || (r.status === 'APPROVED' && r.requester !== me);
+  const canReject = canReview || (r.status === 'APPROVED' && r.requesterId !== me);
 
   const decide = async (decision: 'APPROVE' | 'REJECT') => {
     setBusy(true);
@@ -235,9 +235,9 @@ function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
   };
 
   let state: ReactNode = null;
-  if (r.status === 'PENDING' && r.requester === me) state = '自分の申請は承認・不承認できません。';
+  if (r.status === 'PENDING' && r.requesterId === me) state = '自分の申請は承認・不承認できません。';
   else if (r.status === 'PENDING' && reviewed) state = `承認済み（${ok.length}/${need}）`;
-  else if (r.status === 'APPROVED') state = `変更は ${ok.map((v) => v.name).join('、')} が行います。${r.requester !== me ? '止めるときは、理由を付けて不承認にできます。' : ''}`;
+  else if (r.status === 'APPROVED') state = `変更は ${ok.map((v) => v.name).join('、')} が行います。${r.requesterId !== me ? '止めるときは、理由を付けて不承認にできます。' : ''}`;
   else if (r.status !== 'PENDING') state = '処理済みの申請です。';
 
   return (
