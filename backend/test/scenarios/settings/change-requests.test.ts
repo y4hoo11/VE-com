@@ -5,13 +5,12 @@
 // シナリオの日時（2026-12-03 11:00 など）は、テストでは今の時刻を使い、操作の前後に挟まれていることと、回答の順を確かめる。
 //
 // 書いていないもの（@ready のまま。まだ作っていない）：
-//   - SETTINGS-076・077・086・090・091・092・097・099・100（知らせる相手と中身、ログインしたときの件数、画面の示し方）
+//   - SETTINGS-076・077・086・090・091・092・097・098・099・100・115（知らせる相手と中身、ログインしたときの件数、画面の示し方）
 //   - SETTINGS-080・081・087・088・089・101・112（ほぼ同時の操作）
-//   - SETTINGS-020〜022・030〜032・070・073・075・098・110・111（取り下げた日時、サインのパスワード、変更待ちの取り下げ・不承認）
 //   - SETTINGS-074・082・084・102（一覧と画面）、SETTINGS-113・114（立入禁止エリア。仕様を組み直してから）
 import { expect, test } from 'vitest';
 import { ChangeRequestStatus, ReviewDecision, type Prisma } from '@prisma/client';
-import { setupScenario, testDb, type ApiClient, type ApiResponse, type RoleName } from '../../support';
+import { givenSetting, givenTask, givenVehicle, setupScenario, testDb, TEST_PASSWORD, type ApiClient, type ApiResponse, type RoleName } from '../../support';
 
 const world = setupScenario();
 
@@ -43,6 +42,7 @@ const idOf = (c: ApiClient) => c.user!.id;
 const ITEMS = {
   logRetention: { label: 'ログの保存期間', rank: 1, current: '90' },
   battWarn: { label: 'バッテリー警告のしきい値', rank: 2, current: '30' },
+  battMin: { label: '割り当てない残量（充電に戻る基準）', rank: 2, current: '20' },
   maxSpeed: { label: '最高速度', rank: 3, current: '0.40' },
 } as const;
 type ItemKey = keyof typeof ITEMS;
@@ -261,8 +261,8 @@ test.each([
           : op === '不承認にする'
             ? await review(as, id!, 'REJECT', '不要')
             : op === '反映する'
-              ? await as.post(`/change-requests/${id}/apply`, { signature: as.user!.username })
-              : await as.post('/settings/direct', { key: 'logRetention', value: '120', reason: '監査のため', signature: as.user!.username });
+              ? await as.post(`/change-requests/${id}/apply`, { signature: TEST_PASSWORD })
+              : await as.post('/settings/direct', { key: 'logRetention', value: '120', reason: '監査のため', signature: TEST_PASSWORD });
 
   expectError(res, 403, FORBIDDEN);
   // 申請は増えない・申請の状態は変わらない・ログの保存期間は 90 のまま
@@ -481,4 +481,294 @@ test('SETTINGS-040 オペレーターが申請の一覧を見たら、自分の�
   const res = await p.ope_a.get<{ settingKey: string; requestedByName: string }[]>('/change-requests');
   expect(res.status).toBe(200);
   expect(res.body.map((r) => ({ key: r.settingKey, by: r.requestedByName }))).toEqual([{ key: 'logRetention', by: 'ope_a' }]);
+});
+
+// =====================================================================
+// Rule: 申請者は、処理中（承認待ち・変更待ち）のあいだだけ取り下げられる
+// =====================================================================
+
+const NOT_OPEN = '承認待ち・変更待ちの申請だけ取り下げられます';
+const NOT_APPROVED = '必要な承認が済んだ申請だけ変更できます';
+const ALREADY_APPLIED = 'この申請は変更済みです';
+const OPEN_FOR_DIRECT = 'この項目には処理中の申請があります。先に申請を処理してください';
+
+const apply = (as: ApiClient, id: string, signature: string = TEST_PASSWORD) => as.post(`/change-requests/${id}/apply`, { signature });
+const direct = (as: ApiClient, body: { key: ItemKey; value: string; reason?: string; signature?: string }) =>
+  as.post('/settings/direct', { signature: TEST_PASSWORD, ...body });
+
+/** その項目を最後に変えた人と日時（system_settings。まだ保存されていなければ null） */
+const DB_KEYS: Record<ItemKey, string> = { logRetention: 'ops.log_retention_days', battWarn: 'ops.batt_warn', battMin: 'ops.batt_min', maxSpeed: 'agv.max_speed_mps' };
+const lastChangeOf = async (key: ItemKey) => {
+  const row = await testDb().systemSetting.findUnique({ where: { key: DB_KEYS[key] } });
+  return row ? { by: row.updatedByUserId, at: row.updatedAt.getTime(), value: row.value } : null;
+};
+
+test.each([
+  { key: 'logRetention', value: '120', given: 'none', kept: [] },
+  { key: 'maxSpeed', value: '0.30', given: 'kanri_a', kept: [{ by: 'kanri_a', decision: ReviewDecision.APPROVE, comment: null }] },
+] as const)('SETTINGS-020 申請者が承認待ちの $key の申請を取り下げたら、取り下げ済みにし、取り下げた日時とそれまでの回答を残し、設定の値は変えない', async ({ key, value, given, kept }) => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, key, value, ChangeRequestStatus.PENDING, given === 'kanri_a' ? [approve(p.kanri_a, new Date(Date.now() - 60_000))] : []);
+  const screen = await world.openScreen(p.etsuran);
+
+  const before = new Date();
+  expect((await withdraw(p.ope_a, id)).status).toBe(200);
+  const after = new Date();
+
+  const r = await loadRequest(id);
+  expect(r.status).toBe(ChangeRequestStatus.WITHDRAWN);
+  between(r.withdrawnAt, before, after);
+  expect(await reviewsOf(id)).toEqual(kept);
+  expect(await valueOf(p.kanri_a, key)).toBe(ITEMS[key].current);
+  await screen.waitForEvent('change-requests:changed');
+});
+
+test.each([
+  ['不承認', ChangeRequestStatus.REJECTED],
+  ['取り下げ済み', ChangeRequestStatus.WITHDRAWN],
+  ['変更済み', ChangeRequestStatus.APPLIED],
+] as const)('SETTINGS-021 %s の申請を取り下げようとしたら、運行管理システムは断り、申請は何も変わらない', async (_label, status) => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, 'logRetention', '120', status, status === ChangeRequestStatus.APPLIED ? [approve(p.kanri_b)] : []);
+  expectError(await withdraw(p.ope_a, id), 409, NOT_OPEN);
+  const r = await loadRequest(id);
+  expect(r.status).toBe(status);
+  expect(r.withdrawnAt).toBeNull();
+});
+
+test.each([['ope_b'], ['kanri_a']] as const)('SETTINGS-022 %s がほかの人の申請を取り下げようとしたら、運行管理システムは断り、申請は何も変わらない', async (who) => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.PENDING);
+  expectError(await withdraw(p[who], id), 403, '自分の申請だけ取り下げられます');
+  const r = await loadRequest(id);
+  expect(r.status).toBe(ChangeRequestStatus.PENDING);
+  expect(r.withdrawnAt).toBeNull();
+});
+
+// =====================================================================
+// Rule: 変更待ちの申請は、承認した管理者がサイン（自分のパスワードを入れ直すこと）を付けて反映する
+// =====================================================================
+
+test.each([
+  { key: 'logRetention', value: '120', approvers: ['kanri_b'], by: 'kanri_b' },
+  { key: 'maxSpeed', value: '0.30', approvers: ['kanri_a', 'kanri_b'], by: 'kanri_a' },
+] as const)('SETTINGS-030 承認した $by がサイン（自分のパスワード）を付けて $key の申請を反映したら、設定の値を変え、申請を変更済みにし、全員の端末で表示を切り替える', async ({ key, value, approvers, by }) => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, key, value, ChangeRequestStatus.APPROVED, approvers.map((n, i) => approve(p[n], new Date(Date.now() - (approvers.length - i) * 60_000))));
+  const screen = await world.openScreen(p.etsuran);
+
+  const before = new Date();
+  expect((await apply(p[by], id)).status).toBe(200);
+  const after = new Date();
+
+  // 設定の値と、最後に変えた人・日時
+  expect(await valueOf(p.kanri_c, key)).toBe(value);
+  const last = await lastChangeOf(key);
+  expect(last?.by).toBe(idOf(p[by]));
+  between(new Date(last!.at), before, after);
+  // 申請は変更済みで、反映した値・人・日時が残る
+  const r = await loadRequest(id);
+  expect({ status: r.status, appliedValue: r.appliedValue, appliedByName: r.appliedByName, signature: r.signature }).toEqual({
+    status: ChangeRequestStatus.APPLIED,
+    appliedValue: value,
+    appliedByName: by,
+    signature: by,
+  });
+  between(r.appliedAt, before, after);
+  // 入れ直したパスワードは、申請にも、どの記録にも残らない
+  const text = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? String(x) : x));
+  expect(text(r)).not.toContain(TEST_PASSWORD);
+  expect(JSON.stringify(await testDb().systemSetting.findMany())).not.toContain(TEST_PASSWORD);
+  // ログインしている全員の端末で表示が切り替わり、申請が変わったことが知らされる
+  await screen.waitForEvent<{ values: Record<string, string> }>('settings:changed', (e) => e.values[key] === value);
+  await screen.waitForEvent('change-requests:changed');
+  // あとからログインした人にも、新しい値が示される
+  expect(await valueOf(await world.api.loginAs('VIEWER', 'etsuran_late'), key)).toBe(value);
+});
+
+test('SETTINGS-030 自動割り当てが ON なら、申請を反映したら、見回りを待たずに割り当てをやり直す', async () => {
+  const p = await background();
+  await givenSetting('dispatch.auto_enabled', 'ON');
+  await givenVehicle({ id: 'P-apply' });
+  await givenTask({ id: 'X-P-apply', title: 'タスクX', startLocation: 'Dock-A', targetLocation: 'Dock-B' });
+  const id = await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.APPROVED, [approve(p.kanri_b)]);
+  expect((await apply(p.kanri_b, id)).status).toBe(200);
+  await world.vehicles.waitForCommand('P-apply', (c) => c.type === 'TASK_ASSIGN' && c.taskId === 'X-P-apply');
+});
+
+test.each([
+  { label: '承認待ち', key: 'logRetention', value: '120', status: ChangeRequestStatus.PENDING, approvedByA: false },
+  { label: '承認待ちで、管理者Aだけが承認している', key: 'maxSpeed', value: '0.30', status: ChangeRequestStatus.PENDING, approvedByA: true },
+  { label: '不承認', key: 'logRetention', value: '120', status: ChangeRequestStatus.REJECTED, approvedByA: false },
+  { label: '取り下げ済み', key: 'logRetention', value: '120', status: ChangeRequestStatus.WITHDRAWN, approvedByA: false },
+] as const)('SETTINGS-031 $label の申請を反映しようとしたら、運行管理システムは断り、設定の値は変わらない', async ({ key, value, status, approvedByA }) => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, key, value, status, approvedByA ? [approve(p.kanri_a)] : []);
+  expectError(await apply(p.kanri_a, id), 409, NOT_APPROVED);
+  const r = await loadRequest(id);
+  expect({ status: r.status, appliedAt: r.appliedAt }).toEqual({ status, appliedAt: null });
+  expect(await valueOf(p.kanri_a, key)).toBe(ITEMS[key].current);
+  expect(await lastChangeOf(key)).toBeNull();
+});
+
+test.each([
+  { label: '承認していない管理者Cが、自分の正しいパスワードをサインにして', who: 'kanri_c', signature: TEST_PASSWORD, status: 403, error: 'この申請を承認した管理者だけが変更できます' },
+  { label: '管理者Bが、サインのパスワードを間違えて', who: 'kanri_b', signature: 'wrong-password', status: 400, error: 'パスワードが違います' },
+  { label: '管理者Bが、サインのパスワードを空にして', who: 'kanri_b', signature: '', status: 400, error: 'パスワードを入力してください' },
+] as const)('SETTINGS-032 $label反映したら、運行管理システムは反映を断り、設定の値は変わらない', async ({ who, signature, status, error }) => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.APPROVED, [approve(p.kanri_b)]);
+  expectError(await apply(p[who], id, signature), status, error);
+  const r = await loadRequest(id);
+  expect({ status: r.status, appliedAt: r.appliedAt }).toEqual({ status: ChangeRequestStatus.APPROVED, appliedAt: null });
+  expect(await valueOf(p.kanri_a, 'logRetention')).toBe('90');
+  expect(await lastChangeOf('logRetention')).toBeNull();
+});
+
+test.each([['理由を付けて不承認にする'], ['申請者が取り下げる']] as const)(
+  'SETTINGS-070 申請のあとに「バッテリー警告」が直接変えられ、希望する「割り当てない電池残量」が決まりに合わなくなったら、反映を断り、そのあと%sことができる',
+  async (afterwards) => {
+    const p = await background();
+    const id = await givenRequest(p.ope_a, 'battMin', '28', ChangeRequestStatus.APPROVED, [approve(p.kanri_b)]);
+    // そのあと管理者Aが「バッテリー警告」を 30 から 25 に直接変えた
+    expect((await direct(p.kanri_a, { key: 'battWarn', value: '25', reason: '繁忙期のため' })).status).toBe(201);
+    const battMinBefore = await lastChangeOf('battMin');
+
+    expectError(await apply(p.kanri_b, id), 409, '「割り当てない電池残量」は「バッテリー警告」より小さくしてください（申請のあとに条件が変わりました）');
+    const r = await loadRequest(id);
+    expect({ status: r.status, appliedAt: r.appliedAt }).toEqual({ status: ChangeRequestStatus.APPROVED, appliedAt: null });
+    expect(await valueOf(p.kanri_a, 'battMin')).toBe('20');
+    expect(await lastChangeOf('battMin')).toEqual(battMinBefore);
+
+    // 管理者Bは理由を付けて不承認にでき、オペレーターAは取り下げられる（SETTINGS-110・111）
+    if (afterwards === '理由を付けて不承認にする') {
+      expect((await review(p.kanri_b, id, 'REJECT', '条件が変わった')).status).toBe(200);
+      expect((await loadRequest(id)).status).toBe(ChangeRequestStatus.REJECTED);
+    } else {
+      expect((await withdraw(p.ope_a, id)).status).toBe(200);
+      expect((await loadRequest(id)).status).toBe(ChangeRequestStatus.WITHDRAWN);
+    }
+  },
+);
+
+test('SETTINGS-073 変更済みの申請を、同じ管理者がもう一度反映しようとしたら、運行管理システムは断り、1回目の記録をそのまま残す', async () => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.APPROVED, [approve(p.kanri_b)]);
+  expect((await apply(p.kanri_b, id)).status).toBe(200);
+  const first = await loadRequest(id);
+  const firstChange = await lastChangeOf('logRetention');
+  const screen = await world.openScreen(p.etsuran);
+
+  expectError(await apply(p.kanri_b, id), 409, ALREADY_APPLIED);
+
+  expect(await valueOf(p.kanri_a, 'logRetention')).toBe('120');
+  expect(await lastChangeOf('logRetention')).toEqual(firstChange);
+  const r = await loadRequest(id);
+  expect({ appliedByName: r.appliedByName, appliedAt: r.appliedAt }).toEqual({ appliedByName: 'kanri_b', appliedAt: first.appliedAt });
+  // 「変更済み」の知らせは、もう一度は出ない（断ったあとに、知らせが何も届いていない）
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(screen.eventsNamed('settings:changed')).toEqual([]);
+  expect(screen.eventsNamed('change-requests:changed')).toEqual([]);
+});
+
+// =====================================================================
+// Rule: 変更待ちの申請は、反映せずに終わらせることもできる
+// =====================================================================
+
+test('SETTINGS-110 申請者が変更待ちの自分の申請を取り下げたら、取り下げ済みにし、それまでの回答を残し、設定の値は変えず、その項目はまた申請も直接の変更もできる', async () => {
+  const p = await background();
+  const approvedAt = new Date(Date.now() - 60_000);
+  const id = await givenRequest(p.ope_a, 'battMin', '28', ChangeRequestStatus.APPROVED, [approve(p.kanri_b, approvedAt)]);
+  const screen = await world.openScreen(p.etsuran);
+
+  const before = new Date();
+  expect((await withdraw(p.ope_a, id)).status).toBe(200);
+  const after = new Date();
+
+  const r = await loadRequest(id);
+  expect(r.status).toBe(ChangeRequestStatus.WITHDRAWN);
+  between(r.withdrawnAt, before, after);
+  expect(r.reviews.map((v) => ({ by: v.reviewerName, decision: v.decision, at: v.createdAt.getTime() }))).toEqual([{ by: 'kanri_b', decision: ReviewDecision.APPROVE, at: approvedAt.getTime() }]);
+  expect(await valueOf(p.kanri_a, 'battMin')).toBe('20');
+  await screen.waitForEvent('change-requests:changed');
+  // 管理者Bの、反映を待つ申請の知らせは消える（画面は申請の一覧から知らせを作る。変更待ちの申請が、もう一覧に無い）
+  const list = await p.kanri_b.get<{ id: string; status: string }[]>('/change-requests');
+  expect(list.body.find((x) => x.id === id)?.status).toBe(ChangeRequestStatus.WITHDRAWN);
+  // 「割り当てない電池残量」は、また直接の変更も申請もできる
+  expect((await direct(p.kanri_a, { key: 'battMin', value: '25', reason: '繁忙期のため' })).status).toBe(201);
+  expect((await submit(p.ope_b, { key: 'battMin', value: '22', reason: '電池の傷みを抑える', effect: '電池が長持ちする' })).status).toBe(201);
+});
+
+test('SETTINGS-110 L3 の「最高速度」を 0.45 にする申請を、管理者2人が画面から承認して変更待ちにしたあと、申請者が取り下げても、最高速度は 0.40 のまま', async () => {
+  const p = await background();
+  const admin = await world.openScreen(p.kanri_a);
+  const created = await submit(p.ope_a, l3Body('0.45'));
+  expect(created.status).toBe(201);
+  const id = created.body.id;
+  expect((await review(p.kanri_a, id, 'APPROVE')).status).toBe(200);
+  expect((await review(p.kanri_b, id, 'APPROVE')).status).toBe(200);
+  expect((await loadRequest(id)).status).toBe(ChangeRequestStatus.APPROVED);
+
+  expect((await withdraw(p.ope_a, id)).status).toBe(200);
+
+  expect((await loadRequest(id)).status).toBe(ChangeRequestStatus.WITHDRAWN);
+  // 管理者・申請者のどちらが読んでも 0.40 で、設定が変わった知らせは一度も出ていない
+  expect(await valueOf(p.kanri_a, 'maxSpeed')).toBe('0.40');
+  expect(await valueOf(p.ope_a, 'maxSpeed')).toBe('0.40');
+  expect(await lastChangeOf('maxSpeed')).toBeNull();
+  await admin.waitForEvent('change-requests:changed');
+  expect(admin.eventsNamed('settings:changed')).toEqual([]);
+});
+
+test.each([['承認した管理者B', 'kanri_b'], ['承認していない管理者C', 'kanri_c']] as const)(
+  'SETTINGS-111 %s が変更待ちの申請を理由を付けて不承認にしたら、不承認にし、それまでの回答も残し、設定の値は変えない',
+  async (_label, who) => {
+    const p = await background();
+    const approvedAt = new Date(Date.now() - 60_000);
+    const id = await givenRequest(p.ope_a, 'battMin', '28', ChangeRequestStatus.APPROVED, [approve(p.kanri_b, approvedAt)]);
+    const screen = await world.openScreen(p.etsuran);
+
+    expect((await review(p[who], id, 'REJECT', '条件が変わった')).status).toBe(200);
+
+    const r = await loadRequest(id);
+    expect(r.status).toBe(ChangeRequestStatus.REJECTED);
+    expect(await reviewsOf(id)).toEqual([
+      { by: 'kanri_b', decision: ReviewDecision.APPROVE, comment: null },
+      { by: who, decision: ReviewDecision.REJECT, comment: '条件が変わった' },
+    ]);
+    expect(await valueOf(p.kanri_a, 'battMin')).toBe('20');
+    await screen.waitForEvent('change-requests:changed');
+    // オペレーターAには、不承認になったことが、不承認にした管理者と理由を付けて示される（画面は申請の一覧から知らせを作る。SETTINGS-091 と同じ）
+    const mine = await p.ope_a.get<{ id: string; status: string; reviews: { reviewerName: string; decision: string; comment: string | null }[] }[]>('/change-requests');
+    const shown = mine.body.find((x) => x.id === id)!;
+    expect(shown.status).toBe(ChangeRequestStatus.REJECTED);
+    expect(shown.reviews.find((v) => v.decision === ReviewDecision.REJECT)).toMatchObject({ reviewerName: who, comment: '条件が変わった' });
+    // 「割り当てない電池残量」は、また直接の変更も申請もできる
+    expect((await direct(p.kanri_a, { key: 'battMin', value: '25', reason: '繁忙期のため' })).status).toBe(201);
+    expect((await submit(p.ope_b, { key: 'battMin', value: '22', reason: '電池の傷みを抑える', effect: '電池が長持ちする' })).status).toBe(201);
+  },
+);
+
+// =====================================================================
+// Rule: 管理者は、L1・L2 の項目なら、申請なしで直接変えられる（サインは自分のパスワード）
+// =====================================================================
+
+test.each([
+  { label: '間違えたパスワードのサイン', given: 'none', who: 'kanri_a', value: '35', reason: '', signature: 'wrong-password', status: 400, error: 'パスワードが違います' },
+  { label: '空のパスワードのサイン', given: 'none', who: 'kanri_a', value: '35', reason: '', signature: '', status: 400, error: 'パスワードを入力してください' },
+  { label: '今と同じ値', given: 'none', who: 'kanri_a', value: '30', reason: '', signature: TEST_PASSWORD, status: 400, error: '現在の値と同じです' },
+  { label: '承認待ちの申請がある', given: 'PENDING', who: 'kanri_a', value: '35', reason: '', signature: TEST_PASSWORD, status: 409, error: OPEN_FOR_DIRECT },
+  { label: '変更待ちの申請がある', given: 'APPROVED', who: 'kanri_a', value: '35', reason: '', signature: TEST_PASSWORD, status: 409, error: OPEN_FOR_DIRECT },
+  { label: '理由が 501 文字', given: 'none', who: 'kanri_a', value: '35', reason: `  ${'あ'.repeat(501)}  `, signature: TEST_PASSWORD, status: 400, error: TOO_LONG },
+  { label: 'オペレーターが変えようとした', given: 'none', who: 'ope_a', value: '35', reason: '', signature: TEST_PASSWORD, status: 403, error: FORBIDDEN },
+] as const)('SETTINGS-075 $label なら、運行管理システムは直接の変更を断り、値も記録も変わらない', async ({ given, who, value, reason, signature, status, error }) => {
+  const p = await background();
+  if (given !== 'none') await givenRequest(p.ope_a, 'battWarn', '35', ChangeRequestStatus[given], given === 'APPROVED' ? [approve(p.kanri_b)] : []);
+  const count = await requestCount();
+
+  expectError(await direct(p[who], { key: 'battWarn', value, reason, signature }), status, error);
+
+  expect(await valueOf(p.kanri_a, 'battWarn')).toBe('30');
+  expect(await lastChangeOf('battWarn')).toBeNull();
+  expect(await requestCount()).toBe(count);
 });

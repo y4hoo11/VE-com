@@ -25,6 +25,7 @@ function setup(stored: StoredSettings = {}) {
       appliedByName: data.applied?.appliedByName ?? null,
       signature: data.applied?.signature ?? null,
       appliedAt: data.applied?.appliedAt ?? null,
+      withdrawnAt: null,
       createdAt: NOW,
       updatedAt: NOW,
       reviews: [],
@@ -53,7 +54,9 @@ function setup(stored: StoredSettings = {}) {
   const uow: SettingsUnitOfWork = { run: (work) => work(repos) };
   // 申請した人を除いた管理者の数（承認できる人が足りるかを見る）。既定は2人
   const approvers = { others: 2, countAdminsExcept: async () => approvers.others };
-  const deps = { uow, store: { readStored: async () => ({ ...stored }) }, requests, approvers, events: { publish: (list: readonly SettingsEvent[]) => events.push(...list) }, clock: { now: () => NOW } };
+  // サインは自分のパスワード。だれのパスワードも「<ユーザーID>-pw」とする
+  const signatures = { matches: async (userId: string, password: string) => password === `${userId}-pw` };
+  const deps = { uow, store: { readStored: async () => ({ ...stored }) }, requests, approvers, signatures, events: { publish: (list: readonly SettingsEvent[]) => events.push(...list) }, clock: { now: () => NOW } };
   return { deps, rows, written, events, approvers };
 }
 
@@ -106,9 +109,10 @@ describe('反映・直接の変更', () => {
     rows[0].reviews.push({ id: 1n, requestId: 'r1', userId: admin2.id, reviewerName: admin2.username, decision: 'APPROVE', comment: null, createdAt: NOW });
     events.length = 0;
     const apply = makeApplyChangeRequest(deps);
-    expect(await apply(admin, 'r1', { signature: 'admin' })).toEqual({ kind: 'refused', refusal: { code: 'NOT_APPROVER' } });
-    expect(await apply(admin2, 'r1', { signature: 'admin' })).toEqual({ kind: 'refused', refusal: { code: 'SIGNATURE_MISMATCH' } });
-    const done = await apply(admin2, 'r1', { signature: 'admin2' });
+    expect(await apply(admin, 'r1', { signature: 'a1-pw' })).toEqual({ kind: 'refused', refusal: { code: 'NOT_APPROVER' } });
+    expect(await apply(admin2, 'r1', { signature: 'a1-pw' })).toEqual({ kind: 'refused', refusal: { code: 'SIGNATURE_MISMATCH' } });
+    expect(await apply(admin2, 'r1', { signature: '' })).toEqual({ kind: 'refused', refusal: { code: 'SIGNATURE_REQUIRED' } });
+    const done = await apply(admin2, 'r1', { signature: 'a2-pw' });
     expect(done.kind).toBe('done');
     expect(written).toEqual([['map', 'warehouse_a']]);
     expect(rows[0]).toMatchObject({ status: 'APPLIED', appliedValue: 'warehouse_a', appliedByName: 'admin2', signature: 'admin2', appliedAt: NOW });
@@ -119,8 +123,9 @@ describe('反映・直接の変更', () => {
   test('L3 は直接変えられない。L2 は直接変えて、反映済みの記録を残す（地図でなければ地図の知らせは無い）', async () => {
     const { deps, rows, events } = setup();
     const direct = makeChangeSettingDirectly(deps);
-    expect(await direct(admin, { key: 'maxSpeed', value: '0.30', reason: 'x', signature: 'admin' })).toEqual({ kind: 'refused', refusal: { code: 'NEEDS_APPROVAL' } });
-    const done = await direct(admin, { key: 'autoDispatch', value: 'ON', reason: 'x', signature: 'admin' });
+    expect(await direct(admin, { key: 'maxSpeed', value: '0.30', reason: 'x', signature: 'a1-pw' })).toEqual({ kind: 'refused', refusal: { code: 'NEEDS_APPROVAL' } });
+    expect(await direct(admin, { key: 'autoDispatch', value: 'ON', reason: 'あ'.repeat(501), signature: 'a1-pw' })).toEqual({ kind: 'refused', refusal: { code: 'TEXT_TOO_LONG' } });
+    const done = await direct(admin, { key: 'autoDispatch', value: 'ON', reason: 'あ'.repeat(500), signature: 'a1-pw' });
     expect(done.kind).toBe('done');
     expect(rows[0]).toMatchObject({ status: 'APPLIED', direct: true, currentValue: 'OFF', appliedValue: 'ON', appliedAt: NOW });
     expect(events.map((e) => e.type)).toEqual(['SettingsChanged', 'ChangeRequestsChanged']);

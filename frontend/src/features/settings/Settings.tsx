@@ -705,7 +705,7 @@ function MyRequests() {
                     {approvalsOf(r).length} / {needApprovals(r.rank)}
                   </td>
                   <td className="py-2 pr-4 text-right">
-                    {r.status === 'PENDING' && (
+                    {isOpenReq(r) && (
                       <Btn size="sm" onClick={() => withdrawRequest(r.id)}>
                         取り下げ
                       </Btn>

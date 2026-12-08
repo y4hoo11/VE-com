@@ -1,7 +1,8 @@
 // settings/approvals.ts
 // 設定変更の申請・承認・取り下げ・反映・直接の変更のルール（backend の settings/changeRequestController.ts から、今のまま移した）。何にも依存しない。
-//   申請 → すべての管理者に通知 → 承認（L1/L2 は1人、L3 は申請者以外の2人）→ 承認した管理者がサインして変更
+//   申請 → すべての管理者に通知 → 承認（L1/L2 は1人、L3 は申請者以外の2人）→ 承認した管理者がサイン（自分のパスワード）を付けて変更
 //   管理者は L1・L2 なら申請なしで変更できる（その場合もサインし、direct = true で記録を残す）
+//   処理中（承認待ち・変更待ち）の申請は、申請者が取り下げ、申請者以外の管理者が不承認にして終わらせられる（SETTINGS-110・111）
 // 理由はコードで返す（文と HTTP の状態コードは backend の settings/wording.ts）。
 // 状態の名前は Prisma の enum と同じ文字列（backend の settings/outbound/statusTypes.test.ts で一致を確かめる）
 import type { SettingItem } from './settingItems.js';
@@ -27,13 +28,13 @@ export const approvalsNeeded = (rank: number): number => (rank >= 3 ? 2 : 1);
 /** 申請の一覧：管理者はすべて（変更履歴を含む）、それ以外は自分の申請だけ */
 export const seesAllChangeRequests = (role: string): boolean => role === 'ADMIN';
 
-/** サインは「自分のユーザー名」をそのまま入力する簡易なもの */
-export const isSignedBy = (signature: string, username: string): boolean => signature === username;
 
 /** 申請の理由・効果・安全のルール案、不承認の理由、承認に添える言葉、直接の変更の理由の長さの上限（前後の空白を除いて数える。SETTINGS-094・072・096） */
 export const CHANGE_REQUEST_TEXT_MAX = 500;
 
-const tooLong = (s: string) => s.length > CHANGE_REQUEST_TEXT_MAX;
+/** 文が上限を超えているか（直接の変更の理由にも使う。SETTINGS-075） */
+export const isTextTooLong = (s: string): boolean => s.length > CHANGE_REQUEST_TEXT_MAX;
+const tooLong = isTextTooLong;
 
 // ---- 申請 ----
 
@@ -94,12 +95,19 @@ export function readReviewDecision(decision: unknown, comment: string): { decisi
 
 export type ReviewRefusal = 'NOT_PENDING' | 'OWN_REQUEST' | 'ALREADY_REVIEWED';
 
-/** 承認・不承認したあとの申請の状態。1人でも不承認なら不承認、承認が必要な人数に届いたら承認済み */
+/**
+ * 承認・不承認したあとの申請の状態。1人でも不承認なら不承認、承認が必要な人数に届いたら承認済み（変更待ち）。
+ * 変更待ちの申請は、承認はできないが、申請者以外の管理者なら（承認した人も）不承認にできる（SETTINGS-014・111）
+ */
 export function decideReview(
   request: ChangeRequestSummary,
   reviewerId: string,
   decision: ReviewDecision,
 ): { refusal: ReviewRefusal } | { next: ChangeRequestStatus } {
+  if (request.status === ChangeRequestStatus.APPROVED && decision === ReviewDecision.REJECT) {
+    if (request.requestedByUserId === reviewerId) return { refusal: 'OWN_REQUEST' };
+    return { next: ChangeRequestStatus.REJECTED };
+  }
   if (request.status !== ChangeRequestStatus.PENDING) return { refusal: 'NOT_PENDING' };
   if (request.requestedByUserId === reviewerId) return { refusal: 'OWN_REQUEST' };
   if (request.reviews.some((v) => v.userId === reviewerId)) return { refusal: 'ALREADY_REVIEWED' };
@@ -110,21 +118,22 @@ export function decideReview(
 
 // ---- 取り下げ ----
 
-export type WithdrawRefusal = 'NOT_OWN_REQUEST' | 'NOT_PENDING';
+export type WithdrawRefusal = 'NOT_OWN_REQUEST' | 'NOT_OPEN';
 
-/** 取り下げられるのは、申請した本人が、承認待ちのときだけ */
+/** 取り下げられるのは、申請した本人が、処理中（承認待ち・変更待ち）のときだけ（SETTINGS-020〜022・110） */
 export function decideWithdraw(request: ChangeRequestSummary, userId: string): WithdrawRefusal | null {
   if (request.requestedByUserId !== userId) return 'NOT_OWN_REQUEST';
-  if (request.status !== ChangeRequestStatus.PENDING) return 'NOT_PENDING';
+  if (!OPEN_CHANGE_REQUEST_STATUSES.includes(request.status)) return 'NOT_OPEN';
   return null;
 }
 
 // ---- 反映 ----
 
-export type ApplyRefusal = 'NOT_APPROVED' | 'NOT_APPROVER';
+export type ApplyRefusal = 'NOT_APPROVED' | 'ALREADY_APPLIED' | 'NOT_APPROVER';
 
-/** 反映できるのは、承認がそろった申請を、承認した管理者が */
+/** 反映できるのは、承認がそろった申請を、承認した管理者が。変更済みの申請は、ほかと分けて断る（SETTINGS-031・073） */
 export function decideApply(request: ChangeRequestSummary, userId: string): ApplyRefusal | null {
+  if (request.status === ChangeRequestStatus.APPLIED) return 'ALREADY_APPLIED';
   if (request.status !== ChangeRequestStatus.APPROVED) return 'NOT_APPROVED';
   if (!request.reviews.some((v) => v.userId === userId && v.decision === ReviewDecision.APPROVE)) return 'NOT_APPROVER';
   return null;

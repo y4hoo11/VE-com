@@ -3,7 +3,7 @@
 // 手動操縦中かは遠隔操作に問い合わせる（認証から遠隔操作を import しない）
 import { prisma } from '../shared/config/database';
 import { socketServer } from '../shared/socketServer';
-import { makeAuthenticate, makeLogin } from '../auth/application/login';
+import { makeAuthenticate, makeCheckPassword, makeLogin } from '../auth/application/login';
 import { makeManageUsers } from '../auth/application/manageUsers';
 import { PrismaUsers } from '../auth/outbound/prismaUsers';
 import { BcryptPasswords } from '../auth/outbound/bcryptPasswords';
@@ -35,6 +35,8 @@ function createAuth() {
     authenticate,
     requireAuth: makeRequireAuth(authenticate),
     requireRole,
+    /** 本人のパスワードと合うか（設定の変更のサイン。main/settings.ts が渡す） */
+    checkPassword: makeCheckPassword({ users, passwords }),
     httpHandlers: makeAuthHttpHandlers({ login, users: makeManageUsers({ users, passwords, notifier }) }),
   };
 }

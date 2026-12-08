@@ -38,6 +38,7 @@ export function presentChangeRequest(r: ChangeRequestRecord) {
     appliedByName: r.appliedByName,
     signature: r.signature,
     appliedAt: r.appliedAt,
+    withdrawnAt: r.withdrawnAt,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
     reviews: r.reviews.map(presentReview),

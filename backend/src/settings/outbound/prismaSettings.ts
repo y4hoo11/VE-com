@@ -103,8 +103,8 @@ export class PrismaChangeRequests implements ChangeRequests {
     ]);
   }
 
-  async withdraw(id: string): Promise<void> {
-    await this.prisma.settingChangeRequest.update({ where: { id }, data: { status: 'WITHDRAWN' } });
+  async withdraw(id: string, at: Date): Promise<void> {
+    await this.prisma.settingChangeRequest.update({ where: { id }, data: { status: 'WITHDRAWN', withdrawnAt: at } });
   }
 }
 

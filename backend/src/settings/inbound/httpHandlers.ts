@@ -17,6 +17,9 @@ import { presentChangeRequest, presentChangeRequestResult, text } from './presen
 
 const actorOf = (req: Request): Actor => req.user!;
 
+/** サインのパスワードは、ログインと同じく前後の空白も含めてそのまま読む（文字なら） */
+const password = (v: unknown): string => (typeof v === 'string' ? v : '');
+
 export function makeSettingsHttpHandlers(deps: {
   queries: SettingsQueries;
   submit: ReturnType<typeof makeSubmitChangeRequest>;
@@ -77,20 +80,20 @@ export function makeSettingsHttpHandlers(deps: {
     review: (req: Request, res: Response) =>
       respond(res, 'review', 200, () => deps.review(actorOf(req), String(req.params.id), { decision: req.body?.decision, comment: text(req.body?.comment) })),
 
-    /** POST /api/change-requests/:id/withdraw（申請した本人。承認待ちのときだけ） */
+    /** POST /api/change-requests/:id/withdraw（申請した本人。承認待ち・変更待ちのときだけ） */
     withdraw: (req: Request, res: Response) => respond(res, 'withdraw', 200, () => deps.withdraw(actorOf(req), String(req.params.id))),
 
-    /** POST /api/change-requests/:id/apply — ボディ: { signature } */
-    apply: (req: Request, res: Response) => respond(res, 'apply', 200, () => deps.apply(actorOf(req), String(req.params.id), { signature: text(req.body?.signature) })),
+    /** POST /api/change-requests/:id/apply — ボディ: { signature }（サイン＝自分のパスワード） */
+    apply: (req: Request, res: Response) => respond(res, 'apply', 200, () => deps.apply(actorOf(req), String(req.params.id), { signature: password(req.body?.signature) })),
 
-    /** POST /api/settings/direct — ボディ: { key, value, reason?, signature } */
+    /** POST /api/settings/direct — ボディ: { key, value, reason?, signature }（サイン＝自分のパスワード） */
     direct: (req: Request, res: Response) =>
       respond(res, 'direct', 201, () =>
         deps.direct(actorOf(req), {
           key: text(req.body?.key),
           value: text(req.body?.value),
           reason: text(req.body?.reason) || DIRECT_CHANGE_DEFAULT_REASON,
-          signature: text(req.body?.signature),
+          signature: password(req.body?.signature),
         }),
       ),
   };
