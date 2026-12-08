@@ -1,4 +1,6 @@
-// 安全（緊急停止）の今の動きを外から固定するテスト。シナリオ（spec/safety/）はまだ無いので、ID は付けず「（今の動き）」の名前にする。
+// 安全（緊急停止）の今の動きを外から固定するテスト。ID は付けず「（今の動き）」の名前にする。
+// 緊急停止のラッチの決まり（解除するまで割り当てに選ばない・再起動しても覚えておく）は spec/safety/emergency-latch.feature の SAFETY-001〜004（@ready。まだ作っていない）。
+// ここでは、仕様に書かない作り（受信の列・DB の待ち・記録からの読み直し）も含めて、今の動きを固定する。
 // 緊急停止を押す・解除するシナリオ（FLEET-030〜035）は fleet-monitoring/vehicle-status.test.ts にある。
 // ここでは、緊急停止の命令の中身、ラッチの覚え方（原因の分類・解除で忘れるもの・再起動したあとに記録から読み直すもの）を確かめる。
 // 原因の分類は、自動で戻る原因（LOCALIZATION_LOST・BLOCKED・US_STOP・COMM_LOST）だけのときに、現在地の設定と手動操縦を許すかで外から見る。
@@ -83,19 +85,21 @@ test('（今の動き）同じ車両の定期報告が DB で待たされてい�
   // 列で待つ定期報告（緊急停止より前の状態。緊急停止が届いたら捨てる）
   await world.vehicles.telemetry(id, { battery: 69, status: VehicleStatus.RUNNING });
 
-  // 車両から緊急停止が届く → 定期報告を待たずにラッチが立ち、手動の割り当てが緊急停止を理由に断られる
+  // 車両から緊急停止が届く → 定期報告を待たずにラッチが立つ
   await world.vehicles.emergency(id, { code: 'ESTOP_BUTTON', reason: '非常停止ボタン' });
-  await eventually(async () => {
-    const res = await operator.post('/tasks/assign', { taskId: taskX, vehicleId: id });
-    expect(res.status).toBe(409);
-    expect(res.body).toEqual({ error: 'この車両は緊急停止の解除待ちのため割り当てられません' });
-  });
 
-  // 経路・障害物の距離は、DB を待たずに画面に届く（ロックはまだ持っている）
+  // 経路・障害物の距離は、DB を待たずに画面に届く（ロックはまだ持っている）。
+  // 同じ車両から緊急停止のあとに送ったので、ブローカーは緊急停止を先に配る。障害物の距離が画面に届いていれば、緊急停止も届いてラッチが立っている
+  // （emergency() の await はブローカーが受け取るまでしか待たない。ラッチが立つ前に割り当てを頼むと、割り当てが車両の行のロックで止まり、返事が来ない）
   await world.vehicles.publish(id, 'clearance', { scan8: [1, 1, 1, 1, 1, 1, 1, 1], usFront: 0.5 });
   expect(await screen.waitForEvent('vehicle:clearance', (p: Record<string, unknown>) => p.id === id)).toEqual({ id, scan8: [1, 1, 1, 1, 1, 1, 1, 1], usFront: 0.5 });
   await world.vehicles.publish(id, 'path', { points: [[0, 0]], goal: { x: 1, y: 2 } });
   expect(await screen.waitForEvent('vehicle:path', (p: Record<string, unknown>) => p.id === id)).toEqual({ id, points: [{ x: 0, y: 0 }], goal: { x: 1, y: 2 } });
+
+  // 手動の割り当ては、緊急停止を理由に断られる（DB の車両の行には触らずに断る）
+  const res = await operator.post('/tasks/assign', { taskId: taskX, vehicleId: id });
+  expect(res.status).toBe(409);
+  expect(res.body).toEqual({ error: 'この車両は緊急停止の解除待ちのため割り当てられません' });
   expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE); // DB にはまだ書けていない
 
   // ロックを放すと、異常停止中になって記録に残る（列で待っていた古い定期報告で上書きしない）
