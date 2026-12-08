@@ -5,9 +5,8 @@ import type { CancelTask } from '../application/cancelTask';
 import type { DispatchEventPublisher } from '../application/events';
 import { getStringParam } from '../../shared/httpParams';
 import { presentCancelTask } from './presenters';
-import { loggerFor, httpFailure } from '../../shared/outbound/logging';
-
-const log = loggerFor('dispatch');
+import { log } from '../log';
+import { httpFailure } from '../../shared/outbound/logEntries';
 
 export function makeCancelTaskHandler(deps: { cancelTask: CancelTask; events: DispatchEventPublisher }) {
   return async (req: Request, res: Response) => {

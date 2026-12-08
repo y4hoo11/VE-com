@@ -8,9 +8,9 @@ import type { ManageVehicles } from '../application/manageVehicles';
 import { getStringParam } from '../../shared/httpParams';
 import { FLEET_HTTP_ERRORS as E } from '../wording';
 import { presentVehicle, presentVehicleResult, readLogQuery } from './presenters';
-import { loggerFor, httpFailure } from '../../shared/outbound/logging';
+import { log } from '../log';
+import { httpFailure } from '../../shared/outbound/logEntries';
 
-const log = loggerFor('fleet-monitoring');
 
 export function makeFleetHttpHandlers(deps: { queries: FleetQueries; manage: ManageVehicles }) {
   const { queries, manage } = deps;

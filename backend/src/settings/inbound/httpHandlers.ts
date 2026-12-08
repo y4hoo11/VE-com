@@ -14,9 +14,9 @@ import type { makeChangeSettingDirectly } from '../application/changeSettingDire
 import type { ChangeRequestResult } from '../application/settingChanges';
 import { DIRECT_CHANGE_DEFAULT_REASON, SETTINGS_HTTP_FAILURES as F, type SettingsOperation } from '../wording';
 import { presentChangeRequest, presentChangeRequestResult, text } from './presenters';
-import { loggerFor, httpFailure } from '../../shared/outbound/logging';
+import { log } from '../log';
+import { httpFailure } from '../../shared/outbound/logEntries';
 
-const log = loggerFor('settings');
 
 const actorOf = (req: Request): Actor => req.user!;
 

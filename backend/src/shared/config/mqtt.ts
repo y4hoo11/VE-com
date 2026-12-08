@@ -1,9 +1,8 @@
 // mqtt.ts
 import mqtt from 'mqtt';
 import dotenv from 'dotenv';
-import { loggerFor, redactUrl } from '../outbound/logging';
-
-const log = loggerFor('shared');
+import { log } from '../log';
+import { redactUrl } from '../outbound/logEntries';
 
 dotenv.config();
 

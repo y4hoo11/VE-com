@@ -8,9 +8,9 @@ import type { Request, Response, NextFunction } from 'express';
 import type { Authenticate } from '../application/login';
 import type { Role } from '../application/ports';
 import { AUTH_MIDDLEWARE_MESSAGES as M } from '../wording';
-import { loggerFor, httpFailure } from '../../shared/outbound/logging';
+import { log } from '../log';
+import { httpFailure } from '../../shared/outbound/logEntries';
 
-const log = loggerFor('auth');
 
 export function makeRequireAuth(authenticate: Authenticate) {
   return async (req: Request, res: Response, next: NextFunction) => {

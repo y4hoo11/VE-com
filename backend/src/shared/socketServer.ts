@@ -8,9 +8,7 @@
 import type { Server as HttpServer } from 'http';
 import { Server, type Socket } from 'socket.io';
 import type { AuthUser } from './types/express';
-import { loggerFor } from './outbound/logging';
-
-const log = loggerFor('shared');
+import { log } from './log';
 
 /** トークンを確かめて利用者を返す（不正なら null） */
 export type Authenticate = (token: string) => Promise<AuthUser | null>;

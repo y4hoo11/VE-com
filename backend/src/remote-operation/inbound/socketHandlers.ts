@@ -9,9 +9,9 @@ import type { ManualDrive } from '../application/manualDrive';
 import type { SendVehicleCommand } from '../application/sendVehicleCommand';
 import { COMMAND_FAILED, DRIVE_FAILED, DRIVE_START_FAILED } from '../wording';
 import { presentCommandResult, presentDriveResult } from './presenters';
-import { loggerFor, socketFailure } from '../../shared/outbound/logging';
+import { log } from '../log';
+import { socketFailure } from '../../shared/outbound/logEntries';
 
-const log = loggerFor('remote-operation');
 
 export function makeRemoteSocketHandlers(deps: { manualDrive: ManualDrive; sendCommand: SendVehicleCommand }) {
   const { manualDrive, sendCommand } = deps;

@@ -8,9 +8,9 @@ import type { ReleaseEmergency } from '../application/releaseEmergency';
 import type { RequestEmergencyStop } from '../application/requestEmergencyStop';
 import { presentEmergencyStop, presentRelease } from './presenters';
 import { ESTOP_FAILED, RELEASE_FAILED, SAFETY_ERRORS } from '../wording';
-import { loggerFor, socketFailure } from '../../shared/outbound/logging';
+import { log } from '../log';
+import { socketFailure } from '../../shared/outbound/logEntries';
 
-const log = loggerFor('safety');
 
 // イベントのデータから車両IDを安全に取り出す（文字で、空でないものだけ）
 const getVehicleId = (data: unknown): string | undefined => {

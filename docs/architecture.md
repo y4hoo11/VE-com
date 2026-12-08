@@ -284,7 +284,7 @@ export interface Logger {
 | 決めたこと | ほかにあり得た案 | 理由 |
 |---|---|---|
 | `event` は一覧（`logEvents.ts`）から選ぶ型にする | 自由な文字列 | 打ち間違えると、同じ出来事が別の `event` に分かれる。一覧の型なら、型のチェックで止まる |
-| `context` は main で、コンテキストごとに付けた口を渡す（`makeLogger('dispatch')`） | 書く側で毎回書く | 書き忘れない |
+| `context` を付けた口は、コンテキストごとの `log.ts`（`src/dispatch/log.ts` など。`src/shared/log.ts` は shared と main の分）が1つずつ作る。入口・出口はそこから import し、application には main がそれを渡す（2026-12-08 に人間が決めた） | 書く側で毎回 `loggerFor('dispatch')` と書く。main から全部に渡す | コンテキストの名前を書くのが、コンテキストごとに1か所になる。ほかのコンテキストの `log.ts` を使ったり、`loggerFor` を直接使ったりしたら、依存のチェック（`log-only-own-context`・`context-log-via-log-ts`。CI で回る）で止まる。main から全部に渡すより、入口・出口の作り方を変えずに済む |
 | ファイルは日ごとに分ける（`backend/logs/backend-2026-12-08.jsonl`。置き場所は環境変数 `LOG_DIR` で変えられる） | 1本にし、大きさで分ける | 保存期間を過ぎたら、日付で選んでファイルごと消すだけで済む |
 | 1件ずつ書き終えてから次へ進む（同期） | ためて、まとめて書く | 運行管理システムが落ちる直前の行まで残り、止まった時刻（`docs/troubles.md` の T-03）を示しやすい。定期報告は記録しないので件数は少なく、運行を待たせない |
 | 自前で書く | pino などのライブラリ | 形はこの節で決まっていて、日ごとのファイルと保存期間で消すだけなら短く書ける。依存も増えない |
@@ -384,7 +384,7 @@ frontend/src/
 | domain・application・出口・入口（地図） | `packages/domain/src/map/`・`backend/src/map/` | domain：`mapId.ts`・`waypoints.ts`。application：`waypointQueries.ts`（地点名 → 座標。運行管理が使う）、`distributeActiveMap.ts`（使う地図を配る）。出口：`yamlWaypointFiles.ts`（地点のファイルの読み込みと読み直し）、`mqttMapPublisher.ts`（QoS 1・retain）。入口：`activeMapPublishing.ts`（MQTT につながるたびに配る） |
 | application・出口・入口（認証） | `backend/src/auth/` | 汎用なので domain は作らない（10章）。application：`login.ts`（ログイン・トークンの確認 `makeAuthenticate`）、`manageUsers.ts`、`userInput.ts`（利用者の値のルール）、`ports.ts`。出口：`prismaUsers.ts`、`bcryptPasswords.ts`、`jwtTokens.ts`、`inMemoryLoginSessions.ts`、`authConfig.ts`。入口：`httpHandlers.ts`、`middleware.ts`（`requireAuth`・`requireRole`）。文は `wording.ts` |
 | 起動（設定と承認・地図・認証） | `backend/src/main/` | `settings.ts`・`map.ts`・`auth.ts`。向きは 設定と承認 ← 地図 ← 運行管理（設定の値・地点を関数で渡す）、遠隔操作 ← 認証（手動操縦中か） |
-| 共通 | `backend/src/shared/` | `application/`：`unitOfWork.ts`・`clock.ts`・`logger.ts`・`vehicleLog.ts`（ポート）、`logEvents.ts`（開発者向けの記録の出来事の種類の一覧）。`outbound/`：`prismaUnitOfWork.ts`・`systemClock.ts`・`jsonLineLogger.ts`・`logging.ts`（開発者向けの記録の書き先。11.5）・`prismaVehicleLogWriter.ts`（実装。車両の記録の画面への知らせ log:new もここ）。`socketServer.ts`（Socket.IO のサーバーと認証。確かめ方は main/ から渡す）、`mqttInbox.ts`・`keyedSerialQueue.ts`（MQTT の受信。車両ごとに1列）、`systemStatus.ts`（接続状態の知らせ）、`httpParams.ts`。全コンテキストで使う |
+| 共通 | `backend/src/shared/` | `application/`：`unitOfWork.ts`・`clock.ts`・`logger.ts`・`vehicleLog.ts`（ポート）、`logEvents.ts`（開発者向けの記録の出来事の種類の一覧）。`outbound/`：`prismaUnitOfWork.ts`・`systemClock.ts`・`jsonLineLogger.ts`・`logging.ts`（開発者向けの記録の書き先。11.5）・`logEntries.ts`（API・画面の命令が失敗したときの記録の中身を作る）・`prismaVehicleLogWriter.ts`（実装。車両の記録の画面への知らせ log:new もここ）。`log.ts`（shared と main の開発者向けの記録の口。各コンテキストにも `log.ts` を1つずつ置く。11.5）、`socketServer.ts`（Socket.IO のサーバーと認証。確かめ方は main/ から渡す）、`mqttInbox.ts`・`keyedSerialQueue.ts`（MQTT の受信。車両ごとに1列）、`systemStatus.ts`（接続状態の知らせ）、`httpParams.ts`。全コンテキストで使う |
 
 - **言葉の表は仮置き**：domain と application はコードで返し、`backend/src/dispatch/wording.ts` が今までと同じ日本語の文にする（応答・履歴・車両の記録）。frontend へ移すのは、応答と DB の形が変わるので別の PR（11章・12.0）
 - 層に分けていないもの：backend には無い（frontend の model・ui はまだ）

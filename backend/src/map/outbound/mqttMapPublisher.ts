@@ -2,9 +2,8 @@
 // 使う地図を全車両に送る（MQTT の agv/config/map。QoS 1・retain：あとから起動した車両も、つないだ時点で受け取る）
 import type { MqttClient } from 'mqtt';
 import type { ActiveMapPublisher } from '../application/ports';
-import { loggerFor } from '../../shared/outbound/logging';
+import { log } from '../log';
 
-const log = loggerFor('map');
 
 export const MAP_TOPIC = 'agv/config/map';
 

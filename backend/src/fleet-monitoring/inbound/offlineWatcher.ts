@@ -3,9 +3,8 @@
 // 前の見回りが終わっていなければ飛ばす。前は fleet-monitoring/heartbeatService.ts
 import { OFFLINE_AFTER_MS } from '@ve-con/domain';
 import type { DetectOffline } from '../application/detectOffline';
-import { loggerFor } from '../../shared/outbound/logging';
+import { log } from '../log';
 
-const log = loggerFor('fleet-monitoring');
 
 const CHECK_INTERVAL_MS = 1000;
 

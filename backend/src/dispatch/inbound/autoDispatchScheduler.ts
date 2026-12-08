@@ -8,9 +8,8 @@
 import type { Clock } from '../../shared/application/clock';
 import type { DispatchEventPublisher } from '../application/events';
 import type { AutoWaitingReason, RunAutoDispatch } from '../application/runAutoDispatch';
-import { loggerFor } from '../../shared/outbound/logging';
+import { log } from '../log';
 
-const log = loggerFor('dispatch');
 
 export interface AutoDispatchSchedulerDeps {
   run: RunAutoDispatch;

@@ -13,9 +13,9 @@ import type { TaskQueries } from '../application/taskQueries';
 import type { UpdateTask } from '../application/updateTask';
 import { getStringParam } from '../../shared/httpParams';
 import { TASK_NOT_FOUND, presentAssignTaskManually, presentCreateTask, presentReissueTask, presentTaskList, presentUpdateTask, type HttpResponse } from './presenters';
-import { loggerFor, httpFailure } from '../../shared/outbound/logging';
+import { log } from '../log';
+import { httpFailure } from '../../shared/outbound/logEntries';
 
-const log = loggerFor('dispatch');
 
 export interface TaskHandlersDeps {
   queries: TaskQueries;

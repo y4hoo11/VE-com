@@ -46,6 +46,22 @@ module.exports = [
     to: { path: '^src/(features/)?(dispatch|safety|fleet-monitoring|remote-operation|vehicle-control|settings|map|auth)/' },
   },
   {
+    name: 'log-only-own-context',
+    comment:
+      '開発者向けの記録の口は、自分のコンテキストの log.ts から取る（ほかのコンテキストの名前で記録しない。docs/architecture.md の 11.5）。' +
+      '組み立て役の main は、各コンテキストの log.ts を application に渡すので除く',
+    severity: 'error',
+    from: { path: '^src/([^/]+)/', pathNot: '^src/main/' },
+    to: { path: '^src/[^/]+/log\\.ts$', pathNot: '^src/$1/log\\.ts$' },
+  },
+  {
+    name: 'context-log-via-log-ts',
+    comment: 'コンテキストの中では、記録の書き先（loggerFor）を直接使わず、log.ts を通す（コンテキストの名前を書くのは log.ts の1か所だけにする）',
+    severity: 'error',
+    from: { path: '^src/(auth|dispatch|fleet-monitoring|map|remote-operation|safety|settings)/', pathNot: '^src/[^/]+/log\\.ts$' },
+    to: { path: '^src/shared/outbound/logging\\.ts$' },
+  },
+  {
     name: 'features-not-to-app',
     comment: 'frontend の features は、組み立て役の app/ に依存しない',
     severity: 'error',

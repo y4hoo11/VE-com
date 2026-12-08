@@ -4,9 +4,8 @@
 // つながっていない間に送った命令は、mqtt.js が覚えておき、つながったときに送る
 import type { MqttClient } from 'mqtt';
 import type { SafetyCommands } from '../application/ports';
-import { loggerFor } from '../../shared/outbound/logging';
+import { log } from '../log';
 
-const log = loggerFor('safety');
 
 export class MqttSafetyCommands implements SafetyCommands {
   constructor(private readonly client: MqttClient) {}

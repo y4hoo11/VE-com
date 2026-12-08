@@ -7,9 +7,8 @@ import path from 'path';
 import { parse } from 'yaml';
 import { readWaypoints, type Waypoint } from '@ve-con/domain';
 import type { WaypointSource } from '../application/ports';
-import { loggerFor } from '../../shared/outbound/logging';
+import { log } from '../log';
 
-const log = loggerFor('map');
 
 // 既定は monorepo の中の agv_navigation/config（src/map/outbound でも dist/map/outbound でも 4 つ上がリポジトリのルート）。
 // バックエンドを別の場所で動かすときは WAYPOINTS_DIR で変える

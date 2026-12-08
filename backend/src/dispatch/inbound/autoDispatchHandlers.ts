@@ -3,9 +3,9 @@
 import type { Request, Response } from 'express';
 import type { AutoDispatchScheduler } from './autoDispatchScheduler';
 import { presentAutoDispatchStatus } from './presenters';
-import { loggerFor, httpFailure } from '../../shared/outbound/logging';
+import { log } from '../log';
+import { httpFailure } from '../../shared/outbound/logEntries';
 
-const log = loggerFor('dispatch');
 
 export function makeAutoDispatchHandlers(scheduler: AutoDispatchScheduler) {
   return {

@@ -6,9 +6,9 @@ import type { Request, Response } from 'express';
 import type { makeLogin } from '../application/login';
 import type { ManageUsers, UserResult } from '../application/manageUsers';
 import { DUPLICATE_MESSAGES, LOGIN_MESSAGES, ME_NOT_FOUND, USER_HTTP_FAILURES as F, USER_REFUSALS } from '../wording';
-import { loggerFor, httpFailure } from '../../shared/outbound/logging';
+import { log } from '../log';
+import { httpFailure } from '../../shared/outbound/logEntries';
 
-const log = loggerFor('auth');
 
 type Failure = keyof typeof F;
 

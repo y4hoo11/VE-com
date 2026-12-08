@@ -12,7 +12,7 @@
 // トピックの形は docs/agv_protocol.md 2-2〜2-9
 import type { MqttClient } from 'mqtt';
 import { KeyedSerialQueue, QueueTimeoutError } from './keyedSerialQueue';
-import { loggerFor } from './outbound/logging';
+import { log } from './log';
 
 /** 受け取り口。vehicleId はトピックの agv/{id}/… の id、message は JSON を読んだもの */
 export type MqttReceiver = (vehicleId: string, message: Record<string, unknown>) => Promise<void>;
@@ -26,8 +26,6 @@ export interface MqttRoute {
   /** これが届いたら、その車両の列でまだ始まっていない、これらの種類の分を捨てる */
   discardsQueued?: readonly string[];
 }
-
-const log = loggerFor('shared');
 
 /** 車両からの知らせの処理の失敗・時間切れを書く（vehicleId はトピックの agv/{id}/…、kind は種類） */
 const logError = (e: unknown, where?: { key: string; tag: string | undefined }) => {

@@ -4,9 +4,8 @@
 import type { MqttClient } from 'mqtt';
 import type { VehicleCommand } from '@ve-con/domain';
 import type { RemoteCommands } from '../application/ports';
-import { loggerFor } from '../../shared/outbound/logging';
+import { log } from '../log';
 
-const log = loggerFor('remote-operation');
 
 /** 命令を、車両に送る形にする */
 export function toCommandPayload(c: VehicleCommand): object {

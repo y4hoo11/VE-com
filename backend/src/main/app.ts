@@ -4,9 +4,8 @@
 import path from 'node:path';
 import { startBackend } from './server';
 import { settings } from './settings';
-import { loggerFor, logSink, makeLogFileCleanup } from '../shared/outbound/logging';
-
-const log = loggerFor('shared');
+import { logSink, makeLogFileCleanup } from '../shared/outbound/logging';
+import { log } from '../shared/log';
 
 // 記録のファイルの置き場所（既定は backend/logs。src/main でも dist/main でも 2 つ上が backend）
 logSink.startFiles(process.env.LOG_DIR || path.join(__dirname, '..', '..', 'logs'));
