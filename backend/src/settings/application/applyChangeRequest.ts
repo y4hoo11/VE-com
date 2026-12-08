@@ -24,7 +24,8 @@ export function makeApplyChangeRequest(deps: {
     const found = await requests.find(id);
     if (!found) return refused('NOT_FOUND');
     const key = found.settingKey;
-    if (!isSettingKey(key)) return refused('UNKNOWN_ITEM');
+    // 今の一覧に無い項目は反映できない。変更済みなどの申請なら、その断り（ALREADY_APPLIED など）を先に返す
+    if (!isSettingKey(key)) return refused(decideApply(found, actor.id) ?? 'UNKNOWN_ITEM');
 
     const result = await uow.run(async (repos): Promise<ChangeRequestResult | { kind: 'applied'; request: ChangeRequestRecord }> => {
       await repos.lockSetting(key);

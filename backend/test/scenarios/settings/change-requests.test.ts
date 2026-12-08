@@ -7,7 +7,7 @@
 // 書いていないもの（@ready のまま。まだ作っていない）：
 //   - SETTINGS-076・077・086・090・091・092・097・098・099・100・115（知らせる相手と中身、ログインしたときの件数、画面の示し方）
 //   - SETTINGS-074・082・084・102（一覧と画面）、SETTINGS-113・114（立入禁止エリア。仕様を組み直してから）
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { ChangeRequestStatus, ReviewDecision, type Prisma } from '@prisma/client';
 import { givenSetting, givenTask, givenVehicle, setupScenario, testDb, TEST_PASSWORD, type ApiClient, type ApiResponse, type RoleName } from '../../support';
 
@@ -921,13 +921,37 @@ test('SETTINGS-101 L3 の申請を承認した管理者2人が、ほぼ同時に
   }
 });
 
+/**
+ * テストの側で申請の行をロックしておき、その間に操作を送る。どの操作も、その行を待つところまで進んだのを確かめてから、ロックを外す。
+ * 反映はパスワードの照らし合わせに時間がかかり、ただ同時に送るだけでは、取り下げがいつも先に終わってしまう（競合が起きない）ため
+ */
+async function sendWhileRequestLocked<T>(id: string, waiting: number, send: () => Promise<T>[]): Promise<T[]> {
+  let sent: Promise<T>[] = [];
+  await testDb().$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT id FROM setting_change_requests WHERE id = ${id} FOR UPDATE`;
+      sent = send();
+      await vi.waitFor(
+        async () => {
+          const [{ n }] = await testDb().$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          if (Number(n) < waiting) throw new Error(`ロックを待つ操作が ${n} 件しかありません`);
+        },
+        { timeout: 5000, interval: 20 },
+      );
+    },
+    { timeout: 10_000 },
+  );
+  return Promise.all(sent);
+}
+
 test('SETTINGS-112 変更待ちの申請に、管理者の反映と申請者の取り下げがほぼ同時に来ても、どちらかを先に処理したのと同じ結果にし、取り下げた申請の値を設定に入れない', async () => {
   const p = await background();
   for (let round = 0; round < ROUNDS; round++) {
     await resetRound(['logRetention']);
     const id = await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.APPROVED, [approve(p.kanri_b)]);
 
-    const [ap, w] = await Promise.all([apply(p.kanri_b, id), withdraw(p.ope_a, id)]);
+    // 反映と取り下げの両方が、申請の行を待つところまで進んでから、同時に動かす
+    const [ap, w] = await sendWhileRequestLocked(id, 2, () => [apply(p.kanri_b, id), withdraw(p.ope_a, id)]);
 
     const r = await loadRequest(id);
     const value = await valueOf(p.kanri_a, 'logRetention');

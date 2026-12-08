@@ -123,6 +123,18 @@ describe('反映・直接の変更', () => {
     expect(events[0]).toMatchObject({ key: 'map', values: { map: 'warehouse_a' } });
   });
 
+  test('今の一覧に無い項目の申請は、変更済みならその断りを先に返し、変更待ちなら「不明な項目」で断る', async () => {
+    const { deps, rows } = setup();
+    await makeSubmitChangeRequest(deps)(admin, { key: 'logRetention', value: '120', reason: 'r', effect: '', safetyRule: '', pledges: [] });
+    rows[0].settingKey = 'agv.max_speed_kmh_old';
+    rows[0].reviews.push({ id: 1n, requestId: 'r1', userId: admin2.id, reviewerName: admin2.username, decision: 'APPROVE', comment: null, createdAt: NOW });
+    const apply = makeApplyChangeRequest(deps);
+    rows[0].status = 'APPLIED';
+    expect(await apply(admin2, 'r1', { signature: 'a2-pw' })).toEqual({ kind: 'refused', refusal: { code: 'ALREADY_APPLIED' } });
+    rows[0].status = 'APPROVED';
+    expect(await apply(admin2, 'r1', { signature: 'a2-pw' })).toEqual({ kind: 'refused', refusal: { code: 'UNKNOWN_ITEM' } });
+  });
+
   test('L3 は直接変えられない。L2 は直接変えて、反映済みの記録を残す（地図でなければ地図の知らせは無い）', async () => {
     const { deps, rows, events } = setup();
     const direct = makeChangeSettingDirectly(deps);
