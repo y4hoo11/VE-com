@@ -274,6 +274,8 @@ test('FLEET-011 未登録の車両から緊急停止が届いても、記録し�
   // 緊急停止は記録されず、状態は定期報告のとおり（状態の入っていない定期報告で登録したので待機中）
   expect(v.status).toBe(VehicleStatus.IDLE);
   expect(await logsOf(id)).toEqual([]);
+  // 開発者向けの記録には、警告として残る
+  await eventually(() => expect(world.devLog.records()).toContainEqual(expect.objectContaining({ level: 'warn', event: 'EMERGENCY_FROM_UNKNOWN_VEHICLE', vehicleId: id })));
 });
 
 // ---- 車両との接続が切れるか、定期報告が5秒届かなければ、通信断にする ----

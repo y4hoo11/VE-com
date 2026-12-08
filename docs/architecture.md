@@ -577,6 +577,7 @@ frontend/src/
   - `eventually(() => expect(…))`：条件がそろうまで待つ（backend が MQTT のメッセージを処理し終わるのを待つときなど）。決まった時間だけ眠る書き方はしない
   - `world.openScreen(client)`：画面の代わり（`screen.ts`）。その利用者のトークンで Socket.IO につなぐ。`emit('manual_emergency_stop', { vehicleId })` のように画面からの命令を送って返事を受け取り、backend が画面へ送る知らせ（`task:progress` など）を `eventsNamed`・`waitForEvent` で見る。テストが終わると切る
   - `world.flushCommands(operator)`：「車両に何も送られない」を確かめるための印（`flush.ts`）。backend がここまでに送った命令が全部 `world.vehicles` に届くまで待つ（印の車両とタスク。ID は `flush` で始まる）。そのあとで `commandsFor` を見る
+  - `world.devLog.records()`：backend が書いた開発者向けの記録（`devLog.ts`。11.5）。このテストが始まってからの分を、1行 JSON の形（`event`・`level`・`vehicleId` など）で返す。backend を立てる前に使い捨てのフォルダへ記録のファイルを書き始めさせ（本番は `backend/logs`）、そのファイルを読む。「記録に `TASK_PROGRESS_IGNORED` が残る」を確かめるときに使う
   - `givenVehicle`・`givenTask`・`givenSetting`・`testDb()`：前提のデータを作る・DB を確かめる。`givenVehicle` は最後の telemetry を今にし（しないと、オフライン検知が5秒で OFFLINE にする）、今いる地図を demo_map にする。「最後の定期報告から 3001 ミリ秒」のような条件は、時間を待たずに `lastHeartbeat` で作る
   - `lockRow(table, id)`・`holdLock(take)`・`waitForLockWaiters(pattern, count)`・`waitForStatementsDone(pattern)`：同時に起きる操作の順番を起こす（`locks.ts`。下の「同時に起きる場合」）。ロックを持ったまま落ちたテストの分は、`setupScenario` がテストごとに放す
 - **書き方**：自動割り当ては、API でタスクを作るとその場で走る。「自動割り当てが走る」は「今すぐ割り当て」（`POST /api/dispatch/auto/run`。走っている分が終わってから1回走り、終わってから応答する）で起こす。待ちの理由はタスク一覧（`GET /api/tasks` の `autoDispatchNote`）で見る。DB に書き込めないこと（DISPATCH-026）は、テスト用の DB にトリガーを置いて起こす

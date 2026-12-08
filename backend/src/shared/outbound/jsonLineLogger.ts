@@ -1,7 +1,8 @@
 // shared/outbound/jsonLineLogger.ts
 // 開発者向けの記録のポート（shared/application/logger.ts）の本物（docs/architecture.md の 11.5）。
 //   - 標準出力：人が読める1行（開発中にターミナルで読むため）
-//   - ファイル：1件を1行の JSON。日ごとに分ける（backend-2026-12-08.jsonl）。startFiles を呼んだあとだけ書く（テストではファイルを作らない）
+//   - ファイル：1件を1行の JSON。日ごとに分ける（backend-2026-12-08.jsonl）。startFiles を呼んだあとだけ書く
+//     （本番は main/app.ts が backend/logs に、シナリオのテストは test/support/devLog.ts が使い捨てのフォルダに書かせる）
 //   - 1件ずつ書き終えてから次へ進む（落ちる直前の行まで残すため）。ファイルに書けないときは、標準出力にだけ出して続ける
 //   - 日付が替わって、その日の最初の記録をファイルに書いたら onNewDay で知らせる（main がここで保存期間を過ぎたファイルを消す。SETTINGS-116）。
 //     消すためのタイマーは持たない（ずっと動かし続けても、日付が替わった直後に1日1回だけ走る）
@@ -115,14 +116,24 @@ export class LogSink {
 
   constructor(options: LogSinkOptions = {}) {
     this.now = options.now ?? (() => new Date());
-    this.out = options.out ?? ((line) => process.stdout.write(`${line}\n`));
-    this.errOut = options.errOut ?? ((line) => process.stderr.write(`${line}\n`));
+    // 記録の書き先なので、ここだけは console に書く（ほかは記録の口を通す。eslint.config.mjs の no-console）。
+    // console を通すと、シナリオのテストの道具が、通ったテストの分を隠せる（vitest.scenarios.config.mts の silent）
+    // eslint-disable-next-line no-console
+    this.out = options.out ?? ((line) => console.log(line));
+    // eslint-disable-next-line no-console
+    this.errOut = options.errOut ?? ((line) => console.error(line));
   }
 
   /** ファイルにも書き始める（フォルダが無ければ作る） */
   startFiles(dir: string) {
     fs.mkdirSync(dir, { recursive: true });
     this.dir = dir;
+  }
+
+  /** ファイルに書くのをやめる（シナリオのテストで、使い捨てのフォルダを消す前に） */
+  stopFiles() {
+    this.dir = null;
+    this.lastDate = null;
   }
 
   /** 日付が替わって、その日の最初の記録をファイルに書いたら呼ぶ（起動した日も、最初の記録で呼ぶ）。記録を書く処理は待たない */

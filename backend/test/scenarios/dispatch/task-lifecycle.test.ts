@@ -1,7 +1,7 @@
-// spec/dispatch/task-lifecycle.feature のシナリオ（@done の分）のテスト。外の窓口（HTTP の API・MQTT・画面の Socket.IO・DB）だけを通す（docs/architecture.md の 16.1）
+// spec/dispatch/task-lifecycle.feature のシナリオ（@done の分と、今の動きを固定する @未確認 の分）のテスト。外の窓口（HTTP の API・MQTT・画面の Socket.IO・DB）だけを通す（docs/architecture.md の 16.1）
 import { expect, test } from 'vitest';
 import { TaskStatus, VehicleStatus } from '@prisma/client';
-import { givenSetting, givenTask, givenVehicle, setupScenario, testDb, type ApiClient } from '../../support';
+import { eventually, givenSetting, givenTask, givenVehicle, setupScenario, testDb, type ApiClient } from '../../support';
 import { startAssignHeldAtVehicle } from './races';
 
 const world = setupScenario();
@@ -119,4 +119,20 @@ test.each([
   expect((await testDb().task.findMany({ where: { assignedVehicleId: vehicleId } })).length).toBe(0);
   await world.flushCommands(operator);
   expect(world.vehicles.commandsFor(vehicleId).filter((c) => c.type === 'TASK_ASSIGN')).toEqual([]);
+});
+
+// @未確認：今の動きを固定する
+test('DISPATCH-076 担当でない車両から届いた進捗は無視し、タスクは変わらない', async () => {
+  await givenVehicle({ id: 'A076' });
+  await givenVehicle({ id: 'B076' });
+  await givenTask({ id: 'X076', status: TaskStatus.ASSIGNED, assignedVehicleId: 'A076' });
+
+  await world.vehicles.publish('B076', 'task', { taskId: 'X076', status: 'IN_PROGRESS', phase: 'TO_START', progress: 10, message: '' });
+
+  // 開発者向けの記録に警告が残ったことで、進捗を処理し終わったと分かる
+  await eventually(() =>
+    expect(world.devLog.records()).toContainEqual(expect.objectContaining({ level: 'warn', event: 'TASK_PROGRESS_IGNORED', vehicleId: 'B076', taskId: 'X076' })),
+  );
+  expect(await testDb().task.findUniqueOrThrow({ where: { id: 'X076' } })).toMatchObject({ status: TaskStatus.ASSIGNED, assignedVehicleId: 'A076' });
+  expect(await testDb().taskHistory.count({ where: { taskId: 'X076' } })).toBe(0);
 });
