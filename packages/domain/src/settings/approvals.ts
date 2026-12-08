@@ -143,3 +143,19 @@ export function decideApply(request: ChangeRequestSummary, userId: string): Appl
 
 /** L3 の項目は、管理者でも申請と2人の承認が必要（直接は変えられない） */
 export const canChangeDirectly = (item: SettingItem): boolean => item.rank < 3;
+
+// ---- 対応を待つ申請（SETTINGS-077・097） ----
+
+/**
+ * その管理者の対応を待っている申請か。承認待ちで、自分の申請でなく、まだ回答していないもの（審査を待つ）と、
+ * 変更待ちで、自分が承認したもの（反映を待つ）。自分の申請かどうかは、名前ではなく利用者で決める（名前は変えられるため）
+ */
+export function waitsForAdmin(request: ChangeRequestSummary, userId: string): boolean {
+  if (request.status === ChangeRequestStatus.PENDING) {
+    return request.requestedByUserId !== userId && !request.reviews.some((v) => v.userId === userId);
+  }
+  if (request.status === ChangeRequestStatus.APPROVED) {
+    return request.reviews.some((v) => v.userId === userId && v.decision === ReviewDecision.APPROVE);
+  }
+  return false;
+}

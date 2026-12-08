@@ -1,7 +1,7 @@
 // shared/socketServer.ts
 // 画面とのリアルタイムの通信（Socket.IO）のサーバー。コンテキストに属さない部分だけを持つ：
 //   - サーバーを立てる・閉じる、つないだときのトークンの確認（確かめ方は main/ から渡す。shared から認証のコンテキストを import しないため）
-//   - 画面へ知らせる口（broadcast）。どの知らせを送るかは、各コンテキストの出口（outbound の notifier）が決める
+//   - 画面へ知らせる口（broadcast と、人を選んで送る sendTo）。どの知らせを送るかは、各コンテキストの出口（outbound の notifier）が決める
 //   - 画面から受ける命令の登録口（onConnection）。命令の中身は、各コンテキストの入口（inbound の socketHandlers）が受ける
 //   - 利用者ごとの接続を切る（同じアカウントで別の端末がログインした・削除・権限変更）
 // 知らせと命令の名前・形は、前の shared/socketService.ts と同じ（frontend が使っている）
@@ -71,6 +71,15 @@ class SocketServer {
     if (!this.io) return;
     if (payload === undefined) this.io.emit(event);
     else this.io.emit(event, payload);
+  }
+
+  /** その利用者たちの画面にだけ知らせる（同じ人が複数の画面でつないでいれば、どれにも送る） */
+  sendTo(userIds: readonly string[], event: string, payload: unknown) {
+    if (!this.io || userIds.length === 0) return;
+    const to = new Set(userIds);
+    for (const s of this.io.sockets.sockets.values()) {
+      if (to.has((s.data.user as AuthUser | undefined)?.id ?? '')) s.emit(event, payload);
+    }
   }
 
   /** 回線が詰まっているときは捨ててよい知らせ（すぐ次が来るもの） */

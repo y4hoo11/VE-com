@@ -21,6 +21,7 @@ import {
   decideWithdraw,
   readReviewDecision,
   seesAllChangeRequests,
+  waitsForAdmin,
   type ChangeRequestSummary,
 } from './approvals.js';
 
@@ -145,5 +146,18 @@ describe('承認のルール', () => {
     expect(decideApply(request(), 'u2')).toBe('NOT_APPROVED');
     expect(decideApply(approved, 'u3')).toBe('NOT_APPROVER');
     expect(decideApply(approved, 'u2')).toBeNull();
+  });
+});
+
+describe('対応を待つ申請', () => {
+  test('承認待ちは、自分の申請でなく、まだ回答していないとき。変更待ちは、自分が承認したとき。終わった申請は待たない', () => {
+    expect(waitsForAdmin(request(), 'u2')).toBe(true);
+    expect(waitsForAdmin(request(), 'u1')).toBe(false);
+    expect(waitsForAdmin(request({ rank: 3, reviews: [{ userId: 'u2', decision: 'APPROVE' }] }), 'u2')).toBe(false);
+    expect(waitsForAdmin(request({ rank: 3, reviews: [{ userId: 'u2', decision: 'APPROVE' }] }), 'u3')).toBe(true);
+    const approved = request({ status: 'APPROVED', reviews: [{ userId: 'u2', decision: 'APPROVE' }] });
+    expect(waitsForAdmin(approved, 'u2')).toBe(true);
+    expect(waitsForAdmin(approved, 'u3')).toBe(false);
+    expect(waitsForAdmin(request({ status: 'REJECTED' }), 'u2')).toBe(false);
   });
 });

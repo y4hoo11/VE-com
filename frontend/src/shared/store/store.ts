@@ -16,6 +16,7 @@ import {
   needApprovals,
   SETTING_ITEMS,
   type ChangeRequest,
+  type SettingNotice,
   type Rank,
   type ReqStatus,
   isFree,
@@ -167,16 +168,6 @@ const loadPrefs = (): Partial<Prefs> => {
 };
 const prefs = loadPrefs();
 
-// 申請の通知のうち、読んだもの（この端末のブラウザに保存）
-const REQ_READ_KEY = 'vecom_req_read';
-const loadReqRead = () => {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(REQ_READ_KEY) || '[]') as string[]);
-  } catch {
-    return new Set<string>();
-  }
-};
-
 // 【仮】デモモード（前回オンにしたままなら、そのまま始める）
 const demoAtStart = prefs.demo === true;
 if (demoAtStart) setDemoEnabled(true);
@@ -185,7 +176,7 @@ if (demoAtStart) setDemoEnabled(true);
 const real = { server: false, mqtt: true };
 
 export const S = {
-  user: { name: '', role: 'VIEWER' as Role },
+  user: { id: '', name: '', role: 'VIEWER' as Role }, // id は利用者 ID（本人かどうかはこれで見る。デモ中はユーザー名）
   demo: demoAtStart,
   mqtt: true, // サーバー⇔MQTT（system:status で更新）
   server: demoAtStart, // ブラウザ⇔サーバー（Socket.IO の接続）
@@ -211,7 +202,8 @@ export const S = {
   // 申請できる設定項目の今の値（GET /api/settings の values）
   values: Object.fromEntries(SETTING_ITEMS.map((i) => [i.key, i.def])) as Record<string, string>,
   requests: [] as ChangeRequest[], // 管理者はすべて、それ以外は自分の申請だけ
-  reqRead: loadReqRead(),
+  notices: [] as SettingNotice[], // 自分あての申請のお知らせのうち、まだ読んでいないもの（GET /api/notices）
+  waiting: 0, // 自分（管理者）の対応を待つ申請の件数（GET /api/change-requests/waiting-count）
   seq: { note: 1, toast: 1 },
 };
 
@@ -483,6 +475,7 @@ async function reloadAll() {
     S.loaded = true;
     emit();
     reloadRequests(); // 失敗しても、ほかの表示は続ける
+    loadNotices();
   } catch (e) {
     console.error('データの取得に失敗しました:', e);
     toast('運行管理システムからデータを取得できませんでした', 'error');
@@ -519,7 +512,7 @@ async function loadAccount() {
   try {
     const res = await api.get<{ user: ApiUser }>('/me');
     const me = toUser(res.data.user);
-    S.user = { name: me.name, role: me.role };
+    S.user = { id: me.id, name: me.name, role: me.role };
     S.users = [me];
     await loadUsers();
     emit();
@@ -738,6 +731,24 @@ function listen() {
     reloadRequests();
   });
 
+  // 審査を待つ申請が来た（申請した人を除く管理者にだけ届く。SETTINGS-076）
+  on('change-requests:review-requested', (e: { settingLabel: string; rank: number; requestedByName: string }) => {
+    toast(`承認待ちの申請が届きました：${e.settingLabel}（L${e.rank}・${e.requestedByName} さん）`, 'warn');
+  });
+
+  // 申請が変更待ちになった（承認した管理者にだけ届く。SETTINGS-086）
+  on('change-requests:apply-requested', (e: { settingKey: string; settingLabel: string; requestedValue: string }) => {
+    toast(`変更待ち：${e.settingLabel} を ${fmtSetting(e.settingKey, e.requestedValue)} に変更してください`, 'warn');
+  });
+
+  // 自分あての申請のお知らせ（不承認・設定が変わった。SETTINGS-091・115）
+  on('notices:new', (a: ApiNotice) => {
+    const n = toNotice(a);
+    if (S.notices.some((x) => x.id === n.id)) return;
+    S.notices.unshift(n);
+    emit();
+  });
+
   // ユーザーの追加・変更・削除（自分の名前が変わったときのため、本人の情報も読み直す）
   on('users:changed', () => {
     loadAccount();
@@ -748,7 +759,7 @@ function listen() {
 // 【仮】デモモードの切り替え（設定 → デモ）。この端末のブラウザだけで動き、サーバーには何も送らない
 // ---------------------------------------------------------------
 function clearData() {
-  Object.assign(S, { requests: [], vehicles: [], tasks: [], logs: [], notes: [], drawer: null, modal: null, popover: null, mapMode: null });
+  Object.assign(S, { requests: [], notices: [], waiting: 0, vehicles: [], tasks: [], logs: [], notes: [], drawer: null, modal: null, popover: null, mapMode: null });
   pagedLogs.clear();
 }
 
@@ -778,10 +789,11 @@ export function restartDemo() {
 // ---------------------------------------------------------------
 let logoutFn: () => void = () => {};
 
-export function startSession(user: { username: string; role: string }, logout: () => void) {
+export function startSession(user: { id?: string; username: string; role: string }, logout: () => void) {
   logoutFn = logout;
   const role = (['ADMIN', 'OPERATOR', 'VIEWER'].includes(user.role) ? user.role : 'VIEWER') as Role;
-  S.user = { name: user.username, role };
+  // デモ中は利用者 ID が無いので、ユーザー名を ID として使う（デモの申請も同じ）
+  S.user = { id: S.demo ? user.username : (user.id ?? user.username), name: user.username, role };
   setDemoUser(user.username, role); // 【仮】デモの申請で「誰が」を使う
   S.users = [{ id: 'me', name: user.username, email: '—', role, created: '—' }];
   inSession = true;
@@ -793,7 +805,7 @@ export function startSession(user: { username: string; role: string }, logout: (
 
 export function endSession() {
   inSession = false;
-  Object.assign(S, { requests: [], loaded: false, vehicles: [], tasks: [], logs: [], notes: [], drawer: null, modal: null, popover: null, mapMode: null });
+  Object.assign(S, { requests: [], notices: [], waiting: 0, loaded: false, vehicles: [], tasks: [], logs: [], notes: [], drawer: null, modal: null, popover: null, mapMode: null });
   emit();
 }
 
@@ -1223,6 +1235,7 @@ interface ApiReq {
   pledgedAt: string | null;
   status: ReqStatus;
   direct: boolean;
+  requestedByUserId: string | null;
   requestedByName: string;
   appliedValue: string | null;
   appliedByName: string | null;
@@ -1230,7 +1243,7 @@ interface ApiReq {
   appliedAt: string | null;
   createdAt: string;
   updatedAt: string;
-  reviews: { reviewerName: string; decision: 'APPROVE' | 'REJECT'; comment: string | null; createdAt: string }[];
+  reviews: { userId: string | null; reviewerName: string; decision: 'APPROVE' | 'REJECT'; comment: string | null; createdAt: string }[];
 }
 const toReq = (a: ApiReq): ChangeRequest => ({
   id: a.id,
@@ -1246,7 +1259,8 @@ const toReq = (a: ApiReq): ChangeRequest => ({
   status: a.status,
   direct: a.direct,
   requester: a.requestedByName,
-  reviews: a.reviews.map((v) => ({ name: v.reviewerName, decision: v.decision, comment: v.comment ?? '', at: ms(v.createdAt) ?? 0 })),
+  requesterId: a.requestedByUserId,
+  reviews: a.reviews.map((v) => ({ name: v.reviewerName, userId: v.userId, decision: v.decision, comment: v.comment ?? '', at: ms(v.createdAt) ?? 0 })),
   appliedValue: a.appliedValue,
   appliedBy: a.appliedByName,
   signature: a.signature,
@@ -1261,10 +1275,63 @@ async function loadRequests() {
 }
 async function reloadRequests() {
   try {
-    await loadRequests();
+    await Promise.all([loadRequests(), loadWaiting()]);
     emit();
   } catch (e) {
     console.error('申請の取得に失敗しました:', e);
+  }
+}
+
+// ---------------------------------------------------------------
+// 対応を待つ申請の件数と、申請のお知らせ（運行管理システムが、利用者ごとに数え・残す。SETTINGS-077・091・092・115）
+// ---------------------------------------------------------------
+async function loadWaiting() {
+  S.waiting = S.user.role === 'ADMIN' ? (await api.get<{ count: number }>('/change-requests/waiting-count')).data.count : 0;
+}
+
+interface ApiNotice {
+  id: string;
+  kind: 'REJECTED' | 'APPLIED';
+  requestId: string;
+  settingKey: string;
+  settingLabel: string;
+  before: string;
+  after: string;
+  by: string;
+  comment: string | null;
+  createdAt: string;
+}
+const toNotice = (a: ApiNotice): SettingNotice => ({
+  id: a.id,
+  kind: a.kind,
+  requestId: a.requestId,
+  key: a.settingKey,
+  label: a.settingLabel,
+  before: a.before,
+  after: a.after,
+  by: a.by,
+  comment: a.comment,
+  at: ms(a.createdAt) ?? 0,
+});
+
+async function loadNotices() {
+  try {
+    S.notices = (await api.get<ApiNotice[]>('/notices')).data.map(toNotice);
+    emit();
+  } catch (e) {
+    console.error('お知らせの取得に失敗しました:', e);
+  }
+}
+
+/** お知らせに読んだ印を付ける（一覧から外す）。運行管理システムに残すので、ほかの端末でも読んだことになる */
+export async function markNoticesRead(ids: string[]) {
+  if (!ids.length) return;
+  S.notices = S.notices.filter((n) => !ids.includes(n.id));
+  emit();
+  try {
+    await api.post('/notices/read', { ids });
+  } catch (e) {
+    console.error('お知らせを既読にできませんでした:', e);
   }
 }
 
@@ -1314,45 +1381,43 @@ export async function directChange(d: { key: string; value: string; reason: stri
 export const demoApproveAs = (id: string) => reqAction(() => api.post<ApiReq>(`/change-requests/${id}/demo-approve`), '他の管理者として承認しました（デモ）', '承認に失敗しました');
 
 // ---------------------------------------------------------------
-// 申請の通知（申請の状態から作る。対応が必要なものは、対応するまで出し続ける）
+// 申請の通知。対応が必要なもの（承認待ち・変更待ち）は申請の状態から作り、対応するまで出し続ける。
+// 結果（不承認・変更済み）は、運行管理システムが残したお知らせ（S.notices）から作り、読むと消える
 // ---------------------------------------------------------------
-export type ReqNote = { key: string; text: string; at: number; tone: 'amber' | 'blue' | 'red' | 'green'; link: string; read: boolean; action: boolean };
-const DAY = 86_400_000;
+export type ReqNote = { key: string; noticeId?: string; text: string; at: number; tone: 'amber' | 'blue' | 'red' | 'green'; link: string; read: boolean; action: boolean };
 
 export function reqNotes(): ReqNote[] {
-  const me = S.user.name;
+  const me = S.user.id;
   const admin = S.user.role === 'ADMIN';
   const out: ReqNote[] = [];
-  for (const r of S.requests) {
-    const add = (tone: ReqNote['tone'], text: string, link: string, at: number, action = false) => {
-      // 結果の知らせ（不承認・変更済み）は「お知らせ」。対応が必要なもの（承認待ち・変更待ち）は設定にかかわらず出す
-      if (!action && !S.notify.INFO) return;
-      const key = `${r.id}:${r.status}`;
-      out.push({ key, text, at, tone, link, action, read: action ? false : S.reqRead.has(key) });
-    };
-    const ok = approvalsOf(r);
-    if (admin && r.status === 'PENDING' && r.requester !== me && !r.reviews.some((v) => v.name === me)) {
-      add('amber', `承認待ち：${r.label}（${r.requester} さん・承認 ${ok.length}/${needApprovals(r.rank)}）`, `/settings/approvals/${r.id}`, r.at, true);
-    } else if (admin && r.status === 'APPROVED' && ok.some((v) => v.name === me)) {
-      add('blue', `変更待ち：${r.label} を ${fmtSetting(r.key, r.value)} に変更してください`, `/settings/approvals/${r.id}`, r.updatedAt, true);
-    } else if (r.status === 'REJECTED' && r.requester === me && now() - r.updatedAt < 14 * DAY) {
-      const rv = r.reviews.find((v) => v.decision === 'REJECT');
-      add('red', `不承認：${r.label}（${rv?.name ?? '管理者'}「${rv?.comment ?? ''}」）`, '/settings/request', r.updatedAt);
-    } else if (r.status === 'APPLIED' && r.appliedBy !== me && (admin || r.requester === me) && r.appliedAt && now() - r.appliedAt < 7 * DAY) {
-      add('green', `変更済み：${r.label} ${fmtSetting(r.key, r.cur)} → ${fmtSetting(r.key, r.appliedValue)}（変更：${r.appliedBy}）`, admin ? '/settings/approvals' : '/settings/request', r.appliedAt);
+  if (admin) {
+    for (const r of S.requests) {
+      const ok = approvalsOf(r);
+      const action = (tone: ReqNote['tone'], text: string, at: number) =>
+        out.push({ key: `${r.id}:${r.status}`, text, at, tone, link: `/settings/approvals/${r.id}`, action: true, read: false });
+      // 本人かどうかは利用者 ID で見る（名前は変えられるため。SETTINGS-097）
+      if (r.status === 'PENDING' && r.requesterId !== me && !r.reviews.some((v) => v.userId === me)) {
+        action('amber', `承認待ち：${r.label}（${r.requester} さん・承認 ${ok.length}/${needApprovals(r.rank)}）`, r.at);
+      } else if (r.status === 'APPROVED' && ok.some((v) => v.userId === me)) {
+        action('blue', `変更待ち：${r.label} を ${fmtSetting(r.key, r.value)} に変更してください`, r.updatedAt);
+      }
+    }
+  }
+  for (const n of S.notices) {
+    const base = { key: `notice:${n.id}`, noticeId: n.id, at: n.at, read: false, action: false };
+    if (n.kind === 'REJECTED') {
+      // 不承認は、「お知らせ」を受け取らない設定でも出す（SETTINGS-091）
+      out.push({ ...base, tone: 'red', text: `不承認：${n.label}（${n.by}「${n.comment ?? ''}」）`, link: '/settings/request' });
+    } else if (S.notify.INFO) {
+      out.push({ ...base, tone: 'green', text: `変更済み：${n.label} ${fmtSetting(n.key, n.before)} → ${fmtSetting(n.key, n.after)}（変更：${n.by}）`, link: admin ? '/settings/approvals' : '/settings' });
     }
   }
   return out.sort((a, b) => b.at - a.at);
 }
 
-export function markReqRead(keys: string[]) {
-  keys.forEach((k) => S.reqRead.add(k));
-  try {
-    localStorage.setItem(REQ_READ_KEY, JSON.stringify([...S.reqRead].slice(-300)));
-  } catch {
-    /* 保存できない環境では何もしない */
-  }
-  emit();
+/** 結果のお知らせ（不承認・変更済み）に読んだ印を付ける */
+export function markReqRead(notes: ReqNote[]) {
+  void markNoticesRead(notes.flatMap((n) => (n.noticeId ? [n.noticeId] : [])));
 }
 
 // ---------------------------------------------------------------

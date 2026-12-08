@@ -15,6 +15,7 @@ function setup(stored: StoredSettings = {}) {
   const rows: ChangeRequestRecord[] = [];
   const written: [string, string][] = [];
   const events: SettingsEvent[] = [];
+  const notices: unknown[] = [];
   const record = (data: NewChangeRequest): ChangeRequestRecord => {
     const r: ChangeRequestRecord = {
       id: `r${rows.length + 1}`,
@@ -36,6 +37,12 @@ function setup(stored: StoredSettings = {}) {
   const requests: ChangeRequests = {
     list: async () => rows,
     find: async (id) => rows.find((r) => r.id === id) ?? null,
+    listOpen: async () => rows.filter((r) => r.status === 'PENDING' || r.status === 'APPROVED'),
+  };
+  // 知らせる相手。管理者は a1・a2・a3、全員はそれにオペレーター o1 を足した人
+  const recipients = {
+    adminsExcept: async (id: string) => ['a1', 'a2', 'a3'].filter((u) => u !== id),
+    everyoneExcept: async (id: string) => ['a1', 'a2', 'a3', 'o1'].filter((u) => u !== id),
   };
   // ロックは何もしない（同時に来る操作は、シナリオのテストが本物の DB で確かめる）
   const repos: SettingsRepositories = {
@@ -53,18 +60,22 @@ function setup(stored: StoredSettings = {}) {
       Object.assign(rows.find((r) => r.id === id)!, { status: 'APPLIED', ...applied });
     },
     createChangeRequest: async (data) => record(data),
+    createNotices: async (kind, requestId, userIds) => {
+      const request = rows.find((r) => r.id === requestId)!;
+      return userIds.map((userId, i) => ({ id: `n${notices.length + i + 1}`, userId, kind, createdAt: NOW, request }));
+    },
   };
   const uow: SettingsUnitOfWork = { run: (work) => work(repos) };
   // 申請した人を除いた管理者の数（承認できる人が足りるかを見る）。既定は2人
   const approvers = { others: 2, countAdminsExcept: async () => approvers.others };
   // サインは自分のパスワード。だれのパスワードも「<ユーザーID>-pw」とする
   const signatures = { matches: async (userId: string, password: string) => password === `${userId}-pw` };
-  const deps = { uow, store: { readStored: async () => ({ ...stored }) }, requests, approvers, signatures, events: { publish: (list: readonly SettingsEvent[]) => events.push(...list) }, clock: { now: () => NOW } };
+  const deps = { uow, recipients, store: { readStored: async () => ({ ...stored }) }, requests, approvers, signatures, events: { publish: (list: readonly SettingsEvent[]) => events.push(...list) }, clock: { now: () => NOW } };
   return { deps, rows, written, events, approvers };
 }
 
 describe('申請', () => {
-  test('今の値と同じ・処理中の申請があるときは断り、申請したら申請の知らせだけ', async () => {
+  test('今の値と同じ・処理中の申請があるときは断り、申請したら、申請が変わった合図と、申請した人を除く管理者への審査の知らせを出す', async () => {
     const { deps, rows, events } = setup();
     const submit = makeSubmitChangeRequest(deps);
     const input = { key: 'battWarn', value: '30', reason: 'r', effect: 'e', safetyRule: '', pledges: [] };
@@ -72,7 +83,10 @@ describe('申請', () => {
     const done = await submit(admin, { ...input, value: '35' });
     expect(done.kind).toBe('done');
     expect(rows[0]).toMatchObject({ currentValue: '30', requestedValue: '35', pledgedAt: null, effect: 'e', safetyRule: null });
-    expect(events).toEqual([{ type: 'ChangeRequestsChanged' }]);
+    expect(events).toEqual([
+      { type: 'ChangeRequestsChanged' },
+      { type: 'ReviewRequested', to: ['a2', 'a3'], requestId: 'r1', settingLabel: rows[0].settingLabel, rank: 2, requestedByName: 'admin' },
+    ]);
     expect(await submit(admin, { ...input, value: '36' })).toEqual({ kind: 'refused', refusal: { code: 'OPEN_REQUEST_EXISTS' } });
   });
 
@@ -119,8 +133,12 @@ describe('反映・直接の変更', () => {
     expect(done.kind).toBe('done');
     expect(written).toEqual([['map', 'warehouse_a']]);
     expect(rows[0]).toMatchObject({ status: 'APPLIED', appliedValue: 'warehouse_a', appliedByName: 'admin2', signature: 'admin2', appliedAt: NOW });
-    expect(events.map((e) => e.type)).toEqual(['SettingsChanged', 'ChangeRequestsChanged', 'ActiveMapChanged']);
+    expect(events.map((e) => e.type)).toEqual(['SettingsChanged', 'ChangeRequestsChanged', 'ActiveMapChanged', 'NoticesCreated']);
     expect(events[0]).toMatchObject({ key: 'map', values: { map: 'warehouse_a' } });
+    // 反映した人（a2）を除く全員に、設定が変わったお知らせ
+    const created = events[3] as Extract<SettingsEvent, { type: 'NoticesCreated' }>;
+    expect(created.notices.map((n) => n.userId)).toEqual(['a1', 'a3', 'o1']);
+    expect(created.notices[0].notice).toMatchObject({ kind: 'APPLIED', settingKey: 'map', after: 'warehouse_a', by: 'admin2', comment: null });
   });
 
   test('今の一覧に無い項目の申請は、変更済みならその断りを先に返し、変更待ちなら「不明な項目」で断る', async () => {
@@ -143,6 +161,6 @@ describe('反映・直接の変更', () => {
     const done = await direct(admin, { key: 'autoDispatch', value: 'ON', reason: 'あ'.repeat(500), signature: 'a1-pw' });
     expect(done.kind).toBe('done');
     expect(rows[0]).toMatchObject({ status: 'APPLIED', direct: true, currentValue: 'OFF', appliedValue: 'ON', appliedAt: NOW });
-    expect(events.map((e) => e.type)).toEqual(['SettingsChanged', 'ChangeRequestsChanged']);
+    expect(events.map((e) => e.type)).toEqual(['SettingsChanged', 'ChangeRequestsChanged', 'NoticesCreated']);
   });
 });

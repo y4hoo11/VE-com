@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useParams } from 'react-router-dom';
 import { approvalsOf, CHANGE_PLEDGES, CHANGE_TEXT_MAX, fmtSetting, isOpenReq, needApprovals, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, TEXT_LIMIT_HINT, valueError, type ChangeRequest, type Rank, type SettingItem } from '../../shared/store/data';
-import { askDeleteUser, askDeleteVehicle, emit, MAP_ZOOMS, openModal, playAlarm, reqNotes, restartDemo, savePrefs, setDemoMode, setTestOnline, submitChangeRequest, toast, useStore, withdrawRequest, type MapZoom } from '../../shared/store/store';
+import { askDeleteUser, askDeleteVehicle, emit, MAP_ZOOMS, openModal, playAlarm, restartDemo, savePrefs, setDemoMode, setTestOnline, submitChangeRequest, toast, useStore, withdrawRequest, type MapZoom } from '../../shared/store/store';
 import { Btn, Card, FormRow, inputCls, Kv, LockIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput, VChip } from '../../shared/ui/ui';
 import { cx, fmtDT, fmtT } from '../../shared/ui/uiUtils';
 import { api } from '../../shared/api/api';
@@ -28,7 +28,7 @@ export function Settings() {
   const { sub = 'display' } = useParams();
   const item = MENU.find((m) => m[0] === sub) ?? MENU[0];
   const locked = item[2] && s.user.role !== 'ADMIN';
-  const todo = s.user.role === 'ADMIN' ? reqNotes().filter((n) => n.action).length : 0; // 承認・変更を待っている申請
+  const todo = s.waiting; // 自分の対応を待つ申請（審査を待つ承認待ちと、反映を待つ変更待ち）の件数。運行管理システムが利用者で数える（SETTINGS-077・097）
   return (
     <div className="grid h-full grid-cols-[220px_1fr] gap-3 p-3">
       <Card title="設定" bodyClass="p-2">

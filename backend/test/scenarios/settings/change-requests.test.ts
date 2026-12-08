@@ -5,7 +5,7 @@
 // シナリオの日時（2026-12-03 11:00 など）は、テストでは今の時刻を使い、操作の前後に挟まれていることと、回答の順を確かめる。
 //
 // 書いていないもの（@ready のまま。まだ作っていない）：
-//   - SETTINGS-076・077・086・090・091・092・097・098・099・100・115（知らせる相手と中身、ログインしたときの件数、画面の示し方）
+//   - SETTINGS-090・098・099・100（画面の示し方）
 //   - SETTINGS-074・082・084・102（一覧と画面）、SETTINGS-113・114（立入禁止エリア。仕様を組み直してから）
 import { expect, test, vi } from 'vitest';
 import { ChangeRequestStatus, ReviewDecision, type Prisma } from '@prisma/client';
@@ -966,4 +966,172 @@ test('SETTINGS-112 変更待ちの申請に、管理者の反映と申請者の�
       expect({ status: r.status, value }).toEqual({ status: ChangeRequestStatus.WITHDRAWN, value: '90' });
     }
   }
+});
+
+// =====================================================================
+// 知らせる相手と中身（SETTINGS-076・077・086・091・092・097・115〜117）
+// 「ログインしている」人は画面（Socket.IO）をつなぎ、「ログインしていない」人はつながない
+// =====================================================================
+
+/** 知らせが届かないことを確かめる前に待つ時間（届くはずの知らせは、もう届いている） */
+const quiet = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+interface NoticeBody {
+  id: string;
+  kind: 'REJECTED' | 'APPLIED';
+  requestId: string;
+  settingKey: string;
+  settingLabel: string;
+  before: string;
+  after: string;
+  by: string;
+  comment: string | null;
+  createdAt: string;
+}
+
+const noticesOf = async (as: ApiClient) => {
+  const res = await as.get<NoticeBody[]>('/notices');
+  expect(res.status).toBe(200);
+  return res.body;
+};
+
+test.each([
+  { who: 'ope_a', notified: ['kanri_a', 'kanri_b', 'kanri_c'] },
+  { who: 'kanri_a', notified: ['kanri_b', 'kanri_c'] },
+] as const)('SETTINGS-076 $who が申請したら、申請した人を除いて、ログインしている管理者の端末に、審査を待つ申請が来たことを項目・危険度・申請者を付けて知らせる', async ({ who, notified }) => {
+  const p = await background();
+  const screens = {
+    kanri_a: await world.openScreen(p.kanri_a),
+    kanri_b: await world.openScreen(p.kanri_b),
+    kanri_c: await world.openScreen(p.kanri_c),
+    ope_a: await world.openScreen(p.ope_a),
+  };
+
+  const res = await submit(p[who], { key: 'logRetention', value: '120', reason: '監査のため' });
+  expect(res.status).toBe(201);
+
+  for (const name of notified) {
+    expect(await screens[name].waitForEvent('change-requests:review-requested')).toEqual({ requestId: res.body.id, settingLabel: 'ログの保存期間', rank: 1, requestedByName: who });
+  }
+  await quiet();
+  // 申請者の端末（と、管理者でないオペレーターの端末）には知らされない
+  expect(screens[who].eventsNamed('change-requests:review-requested')).toEqual([]);
+  expect(screens.ope_a.eventsNamed('change-requests:review-requested')).toEqual([]);
+});
+
+test('SETTINGS-077 ログインしていなかった管理者が次にログインしたら、その人が審査できる承認待ちの申請と、その人の反映を待つ変更待ちの申請を合わせた件数を見せる（自分の申請と、もう回答した申請は数えない）', async () => {
+  const p = await background();
+  await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.PENDING);
+  await givenRequest(p.kanri_b, 'battWarn', '35', ChangeRequestStatus.APPROVED, [approve(p.kanri_c)]);
+  await givenRequest(p.ope_b, 'maxSpeed', '0.30', ChangeRequestStatus.PENDING, [approve(p.kanri_c)]);
+  await givenRequest(p.kanri_c, 'battMin', '25', ChangeRequestStatus.PENDING);
+
+  const kanriC = await world.api.loginAs('ADMIN', 'kanri_c');
+  const res = await kanriC.get<{ count: number }>('/change-requests/waiting-count');
+
+  expect({ status: res.status, body: res.body }).toEqual({ status: 200, body: { count: 2 } });
+});
+
+test('SETTINGS-086 申請が変更待ちになったら、承認した管理者の端末に、反映を待つ申請があることを、項目と希望する値を付けて知らせ、承認していない管理者には知らせない', async () => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, 'maxSpeed', '0.30', ChangeRequestStatus.PENDING, [approve(p.kanri_a)]);
+  const screens = { a: await world.openScreen(p.kanri_a), b: await world.openScreen(p.kanri_b), c: await world.openScreen(p.kanri_c) };
+
+  expect((await review(p.kanri_b, id, 'APPROVE')).status).toBe(200);
+
+  const expected = { requestId: id, settingKey: 'maxSpeed', settingLabel: '最高速度', requestedValue: '0.30' };
+  expect(await screens.a.waitForEvent('change-requests:apply-requested')).toEqual(expected);
+  expect(await screens.b.waitForEvent('change-requests:apply-requested')).toEqual(expected);
+  await quiet();
+  expect(screens.c.eventsNamed('change-requests:apply-requested')).toEqual([]);
+});
+
+// 「お知らせ」を受け取らない設定は、端末の表示の設定（画面だけが持つ）。運行管理システムは設定にかかわらず送り、画面が設定にかかわらず示す
+test('SETTINGS-091 申請が不承認になったら、申請者の端末に、項目・不承認にした管理者・理由を付けて知らせる', async () => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, 'maxSpeed', '0.30', ChangeRequestStatus.PENDING);
+  const screen = await world.openScreen(p.ope_a);
+  const others = await world.openScreen(p.ope_b);
+
+  expect((await review(p.kanri_b, id, 'REJECT', '現場の確認がまだ')).status).toBe(200);
+
+  const notice = await screen.waitForEvent<NoticeBody>('notices:new');
+  expect(notice).toMatchObject({ kind: 'REJECTED', requestId: id, settingLabel: '最高速度', before: '0.40', after: '0.30', by: 'kanri_b', comment: '現場の確認がまだ' });
+  await quiet();
+  expect(others.eventsNamed('notices:new')).toEqual([]);
+});
+
+test('SETTINGS-092 申請が不承認になったときにログインしていなかった申請者には、次のログインで、不承認になったことを、項目・不承認にした管理者・理由を付けて示す', async () => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, 'maxSpeed', '0.30', ChangeRequestStatus.PENDING);
+  expect((await review(p.kanri_b, id, 'REJECT', '現場の確認がまだ')).status).toBe(200);
+
+  const opeA = await world.api.loginAs('OPERATOR', 'ope_a');
+  const notices = await noticesOf(opeA);
+
+  expect(notices).toHaveLength(1);
+  expect(notices[0]).toMatchObject({ kind: 'REJECTED', requestId: id, settingLabel: '最高速度', by: 'kanri_b', comment: '現場の確認がまだ' });
+});
+
+test('SETTINGS-097 名前を変えられた管理者にも、自分の申請は、対応を待つ申請として数えない', async () => {
+  const p = await background();
+  await givenRequest(p.kanri_a, 'logRetention', '120', ChangeRequestStatus.PENDING);
+  expect((await p.kanri_b.patch(`/users/${idOf(p.kanri_a)}`, { username: 'kanri_a2' })).status).toBe(200);
+
+  const renamed = await world.api.loginAs('ADMIN', 'kanri_a2');
+  expect(renamed.user!.id).toBe(idOf(p.kanri_a));
+  const res = await renamed.get<{ count: number }>('/change-requests/waiting-count');
+
+  expect(res.body).toEqual({ count: 0 });
+  // 審査もできない（SETTINGS-013 と同じく、自分の申請は審査できない）
+  expectError(await review(renamed, (await testDb().settingChangeRequest.findFirstOrThrow()).id, 'APPROVE'), 403, '自分の申請は承認・不承認できません');
+});
+
+test('SETTINGS-115 申請が反映されたら、反映した人を除く全員に、項目・前の値・新しい値・変えた人を付けて知らせ、ログインしていなかった人には次のログインで示す', async () => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.APPROVED, [approve(p.kanri_b)]);
+  const screens = {
+    kanri_a: await world.openScreen(p.kanri_a),
+    kanri_c: await world.openScreen(p.kanri_c),
+    ope_a: await world.openScreen(p.ope_a),
+    ope_b: await world.openScreen(p.ope_b),
+  };
+  const applier = await world.openScreen(p.kanri_b);
+
+  expect((await apply(p.kanri_b, id)).status).toBe(200);
+
+  const expected = { kind: 'APPLIED', requestId: id, settingLabel: 'ログの保存期間', before: '90', after: '120', by: 'kanri_b', comment: null };
+  for (const screen of Object.values(screens)) expect(await screen.waitForEvent<NoticeBody>('notices:new')).toMatchObject(expected);
+  await quiet();
+  expect(applier.eventsNamed('notices:new')).toEqual([]);
+  // あとで閲覧者がログインしたら、同じ知らせが示される
+  const etsuran = await world.api.loginAs('VIEWER', 'etsuran');
+  expect(await noticesOf(etsuran)).toEqual([expect.objectContaining(expected)]);
+});
+
+test('SETTINGS-116 申請のお知らせを読んだら、次からは示さない。ほかの人が読んだ印を付けようとしても、本人には示したままにする', async () => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.APPROVED, [approve(p.kanri_b)]);
+  expect((await apply(p.kanri_b, id)).status).toBe(200);
+  const [notice] = await noticesOf(p.ope_a);
+
+  // オペレーターBが、オペレーターAのお知らせに読んだ印を付けようとする
+  expect((await p.ope_b.post('/notices/read', { ids: [notice.id] })).status).toBe(204);
+  expect(await noticesOf(p.ope_a)).toEqual([notice]);
+
+  // オペレーターAがそのお知らせを読む
+  expect((await p.ope_a.post('/notices/read', { ids: [notice.id] })).status).toBe(204);
+  expect(await noticesOf(p.ope_a)).toEqual([]);
+});
+
+test('SETTINGS-117 申請のお知らせは、読まなくても、作ってから 30 日たったら示さない', async () => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.APPROVED, [approve(p.kanri_b)]);
+  expect((await apply(p.kanri_b, id)).status).toBe(200);
+  expect(await noticesOf(p.ope_b)).toHaveLength(1);
+  await testDb().settingNotice.updateMany({ where: { userId: idOf(p.ope_b) }, data: { createdAt: new Date(Date.now() - 31 * 86_400_000) } });
+
+  const opeB = await world.api.loginAs('OPERATOR', 'ope_b');
+
+  expect(await noticesOf(opeB)).toEqual([]);
 });

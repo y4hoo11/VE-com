@@ -698,7 +698,7 @@ function readTask(body: Record<string, unknown>) {
 // ---------------------------------------------------------------
 // 設定変更の申請（backend の settings（packages/domain/src/settings/ と backend/src/settings/application/）と同じ決まり）
 // ---------------------------------------------------------------
-type DemoReview = { reviewerName: string; decision: 'APPROVE' | 'REJECT'; comment: string | null; createdAt: string };
+type DemoReview = { userId: string; reviewerName: string; decision: 'APPROVE' | 'REJECT'; comment: string | null; createdAt: string };
 type DemoReq = {
   id: string;
   settingKey: string;
@@ -713,6 +713,7 @@ type DemoReq = {
   pledges: string[];
   status: ReqStatus;
   direct: boolean;
+  requestedByUserId: string; // デモでは利用者 ID の代わりにユーザー名を使う
   requestedByName: string;
   appliedValue: string | null;
   appliedByName: string | null;
@@ -759,6 +760,7 @@ function makeReq(key: string, value: string, by: string, d: { reason: string; ef
     pledges: item.rank === 3 ? [...CHANGE_PLEDGES] : [],
     status: 'PENDING',
     direct: false,
+    requestedByUserId: by,
     requestedByName: by,
     appliedValue: null,
     appliedByName: null,
@@ -774,6 +776,8 @@ function makeReq(key: string, value: string, by: string, d: { reason: string; ef
 // 最初の状態：オペレーターからの申請が2件（L2 と L3）
 function resetRequests() {
   reqSeq = 1;
+  notices = [];
+  noticeSeq = 1;
   values = Object.fromEntries(SETTING_ITEMS.map((i) => [i.key, i.def]));
   const t = Date.now();
   requests = [
@@ -828,11 +832,77 @@ function createRequest(body: Record<string, unknown>): Result {
 }
 
 function addReview(r: DemoReq, name: string, decision: 'APPROVE' | 'REJECT', comment: string) {
-  r.reviews.push({ reviewerName: name, decision, comment: comment || null, createdAt: iso() });
-  const approvals = r.reviews.filter((v) => v.decision === 'APPROVE').length;
-  r.status = decision === 'REJECT' ? 'REJECTED' : approvals >= needApprovals(r.rank) ? 'APPROVED' : 'PENDING';
+  const before = r.status;
+  r.reviews.push({ userId: name, reviewerName: name, decision, comment: comment || null, createdAt: iso() });
+  const approvals = r.reviews.filter((v) => v.decision === 'APPROVE');
+  r.status = decision === 'REJECT' ? 'REJECTED' : approvals.length >= needApprovals(r.rank) ? 'APPROVED' : 'PENDING';
   r.updatedAt = iso();
   reqChanged();
+  // 運行管理システムと同じく、不承認なら申請者にお知らせ、変更待ちになったら承認した管理者に知らせる
+  if (r.status === 'REJECTED') addNotices('REJECTED', r, [r.requestedByUserId]);
+  if (before === 'PENDING' && r.status === 'APPROVED' && approvals.some((v) => v.userId === demoUser.name)) {
+    fire('change-requests:apply-requested', { requestId: r.id, settingKey: r.settingKey, settingLabel: r.settingLabel, requestedValue: r.requestedValue });
+  }
+}
+
+// ---- 申請のお知らせと、対応を待つ申請の件数（運行管理システムの setting_notices・waiting-count と同じ決まり） ----
+type DemoNotice = { id: string; userId: string; kind: 'REJECTED' | 'APPLIED'; request: DemoReq; createdAt: number; readAt: number | null };
+let notices: DemoNotice[] = [];
+let noticeSeq = 1;
+const NOTICE_KEEP_MS = 30 * 86_400_000;
+
+function addNotices(kind: DemoNotice['kind'], r: DemoReq, userIds: string[]) {
+  const at = Date.now();
+  notices = notices.filter((n) => at - n.createdAt < NOTICE_KEEP_MS);
+  for (const userId of userIds) {
+    const n: DemoNotice = { id: `notice-${noticeSeq++}`, userId, kind, request: r, createdAt: at, readAt: null };
+    notices.push(n);
+    if (userId === demoUser.name) fire('notices:new', noticeBody(n));
+  }
+}
+
+function noticeBody(n: DemoNotice) {
+  const r = n.request;
+  const rejected = [...r.reviews].reverse().find((v) => v.decision === 'REJECT');
+  return {
+    id: n.id,
+    kind: n.kind,
+    requestId: r.id,
+    settingKey: r.settingKey,
+    settingLabel: r.settingLabel,
+    before: r.currentValue,
+    after: n.kind === 'APPLIED' ? (r.appliedValue ?? r.requestedValue) : r.requestedValue,
+    by: n.kind === 'APPLIED' ? (r.appliedByName ?? '') : (rejected?.reviewerName ?? ''),
+    comment: n.kind === 'REJECTED' ? (rejected?.comment ?? null) : null,
+    createdAt: iso(n.createdAt),
+  };
+}
+
+/** デモの「全員」：ログイン中の人と、ほかの管理者 */
+const everyoneExcept = (name: string) => [demoUser.name, ...OTHER_ADMINS].filter((n) => n !== name);
+
+function noticeRoute(key: string, id: string, body: Record<string, unknown>): Result | null {
+  if (key === 'GET /notices') {
+    const at = Date.now();
+    const mine = notices.filter((n) => n.userId === demoUser.name && n.readAt === null && at - n.createdAt < NOTICE_KEEP_MS);
+    return ok(mine.sort((a, b) => b.createdAt - a.createdAt).map(noticeBody));
+  }
+  if (key === 'POST /notices/:id' && id === 'read') {
+    const ids = Array.isArray(body.ids) ? body.ids : [];
+    for (const n of notices) if (n.userId === demoUser.name && ids.includes(n.id)) n.readAt ??= Date.now();
+    return ok(null, 204);
+  }
+  if (key === 'GET /change-requests/:id' && id === 'waiting-count') {
+    if (!isAdmin()) return ok({ count: 0 });
+    const me = demoUser.name;
+    const count = requests.filter(
+      (r) =>
+        (r.status === 'PENDING' && r.requestedByUserId !== me && !r.reviews.some((v) => v.userId === me)) ||
+        (r.status === 'APPROVED' && r.reviews.some((v) => v.userId === me && v.decision === 'APPROVE')),
+    ).length;
+    return ok({ count });
+  }
+  return null;
 }
 
 function reviewRequest(r: DemoReq, body: Record<string, unknown>): Result {
@@ -884,6 +954,7 @@ function applyRequest(r: DemoReq, body: Record<string, unknown>): Result {
   Object.assign(r, { status: 'APPLIED', appliedValue: r.requestedValue, appliedByName: demoUser.name, signature: demoUser.name, appliedAt: iso(), updatedAt: iso() });
   settingsChanged();
   reqChanged();
+  addNotices('APPLIED', r, everyoneExcept(demoUser.name));
   return ok(r);
 }
 
@@ -905,6 +976,7 @@ function directChange(body: Record<string, unknown>): Result {
   requests.unshift(r);
   settingsChanged();
   reqChanged();
+  addNotices('APPLIED', r, everyoneExcept(demoUser.name));
   return ok(r, 201);
 }
 
@@ -933,6 +1005,8 @@ function route(method: string, path: string, params: Record<string, unknown>, bo
   const seg = path.split('/').filter(Boolean).map(decodeURIComponent);
   const [res, id, sub] = seg;
   const key = `${method} /${res}${id ? (id === 'assign' ? '/assign' : '/:id') : ''}${sub ? `/${sub}` : ''}`;
+  const notice = noticeRoute(key, id, body);
+  if (notice) return notice;
   const req = requestRoute(key, id, body);
   if (req) return req;
 
