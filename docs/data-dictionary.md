@@ -24,7 +24,9 @@ DB の列・MQTT の項目・API の項目と、対応するドメインの言�
 | API `/api/vehicles` | `id`・`name`・`cameraUrl`・`camera2Url` | JSON | 車両の管理（登録・変更・削除） | |
 | API `POST /api/vehicles/:id/test-online` | `online` | boolean | 手でつながっている扱い・通信断にする【仮】 | |
 | API `GET /api/logs` | `vehicleId`・`level`・`from`・`to`・`q`・`limit`・`offset` | クエリ | 車両の記録の絞り込み | 全件数はヘッダー `X-Total-Count` |
-| API `/api/change-requests`（`/review`・`/withdraw`・`/apply`） | `key`・`value`・`reason`・`effect`・`safetyRule`・`pledged`・`decision`・`comment`・`signature` | JSON | 申請・審査・取り下げ・反映 | |
+| API `/api/change-requests`（`/review`・`/withdraw`・`/apply`） | `key`・`value`・`reason`・`effect`・`safetyRule`・`pledged`・`decision`・`comment`・`signature` | JSON | 申請・審査・取り下げ・反映 | 一覧の各申請に `approvals`（承認した人数）・`approvalsNeeded`（要る人数）を付けて返す |
+| API `GET /api/change-requests/open` | `settingKey`・`settingLabel`・`status`・`requestedByName`・`createdAt` | JSON | 処理中の申請（項目・状態・申請者だけ） | 全員に返す。ほかの人の申請の中身は返さない |
+| API `GET /api/settings` | `changes`（項目ごとの `byName`・`at`） | JSON | 最後に変えた人と変えた日時 | 表 `system_settings` の `updated_by_user_id`・`updated_at`。変えた人が消されていれば `byName` は null |
 | API `POST /api/settings/direct` | `key`・`value`・`reason`・`signature` | JSON | 直接の変更 | 理由が空なら既定の文 |
 | API `GET /api/change-requests/waiting-count` | `count` | JSON | 対応を待つ申請の件数 | 管理者でなければ 0。利用者 ID で数える |
 | API `GET /api/notices`・`POST /api/notices/read` | `kind`・`settingLabel`・`before`・`after`・`by`・`comment`・`ids` | JSON | 申請のお知らせ・読んだ印 | 自分あてのものだけ。30 日以内でまだ読んでいないもの |

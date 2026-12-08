@@ -4,9 +4,8 @@
 // 設定の値（ログの保存期間 90・バッテリー警告 30・割り当てない電池残量 20・最高速度 0.40 m/s）は、どれも既定値なので入れない。
 // シナリオの日時（2026-12-03 11:00 など）は、テストでは今の時刻を使い、操作の前後に挟まれていることと、回答の順を確かめる。
 //
-// 書いていないもの（@ready のまま。まだ作っていない）：
-//   - SETTINGS-090・098・099・100（画面の示し方）
-//   - SETTINGS-074・082・084・102（一覧と画面）、SETTINGS-113・114（立入禁止エリア。仕様を組み直してから）
+// 画面だけが決めること（SETTINGS-084 の申請を始められないこと・098 の確かめ・099 の自分の申請の見分け）は、frontend のテストが確かめる。
+// 書いていないもの（@ready のまま）：SETTINGS-113・114（立入禁止エリア。仕様を組み直してから）
 import { expect, test, vi } from 'vitest';
 import { ChangeRequestStatus, ReviewDecision, type Prisma } from '@prisma/client';
 import { givenSetting, givenTask, givenVehicle, setupScenario, testDb, TEST_PASSWORD, type ApiClient, type ApiResponse, type RoleName } from '../../support';
@@ -53,8 +52,8 @@ interface GivenReview {
   at?: Date;
 }
 
-/** 申請者 by が key を value にする申請を、その状態で作る（回答も付ける） */
-async function givenRequest(by: ApiClient, key: ItemKey, value: string, status: ChangeRequestStatus, reviews: GivenReview[] = []) {
+/** 申請者 by が key を value にする申請を、その状態で作る（回答も付ける）。at は申請した日時、direct は直接の変更の記録 */
+async function givenRequest(by: ApiClient, key: ItemKey, value: string, status: ChangeRequestStatus, reviews: GivenReview[] = [], opts: { at?: Date; direct?: boolean } = {}) {
   const item = ITEMS[key];
   const data: Prisma.SettingChangeRequestUncheckedCreateInput = {
     settingKey: key,
@@ -71,6 +70,8 @@ async function givenRequest(by: ApiClient, key: ItemKey, value: string, status: 
     requestedByUserId: idOf(by),
     requestedByName: by.user!.username,
     ...(status === ChangeRequestStatus.APPLIED ? { appliedValue: value, appliedByName: 'kanri_b', appliedAt: new Date() } : {}),
+    ...(opts.at ? { createdAt: opts.at } : {}),
+    ...(opts.direct ? { direct: true, appliedByName: by.user!.username, signature: by.user!.username } : {}),
   };
   const r = await testDb().settingChangeRequest.create({ data });
   for (const v of reviews) {
@@ -1134,4 +1135,129 @@ test('SETTINGS-117 申請のお知らせは、読まなくても、作ってか�
   const opeB = await world.api.loginAs('OPERATOR', 'ope_b');
 
   expect(await noticesOf(opeB)).toEqual([]);
+});
+
+// =====================================================================
+// 一覧と画面の示し方（SETTINGS-074・082・084・090・099・100・102）
+// =====================================================================
+
+/** シナリオの 2026-12-03 の時刻 */
+const dec3 = (h: number, m: number) => new Date(2026, 11, 3, h, m);
+
+interface Listed {
+  settingKey: string;
+  status: string;
+  direct: boolean;
+  requestedByUserId: string;
+  requestedByName: string;
+  approvals: number;
+  approvalsNeeded: number;
+}
+
+const listOf = async (as: ApiClient) => {
+  const res = await as.get<Listed[]>('/change-requests');
+  expect(res.status).toBe(200);
+  return res.body;
+};
+
+test('SETTINGS-074 管理者が申請の一覧を見たら、ほかの人の終わった申請と直接の変更の記録も、申請した日時の新しい順に示し、直接の変更には印を付ける', async () => {
+  const p = await background();
+  await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.REJECTED, [], { at: dec3(10, 0) });
+  await givenRequest(p.ope_b, 'maxSpeed', '0.30', ChangeRequestStatus.APPLIED, [], { at: dec3(10, 5) });
+  await givenRequest(p.kanri_b, 'battWarn', '35', ChangeRequestStatus.APPLIED, [], { at: dec3(10, 10), direct: true });
+
+  const list = await listOf(p.kanri_a);
+
+  expect(list.map((r) => ({ key: r.settingKey, by: r.requestedByName, direct: r.direct }))).toEqual([
+    { key: 'battWarn', by: 'kanri_b', direct: true },
+    { key: 'maxSpeed', by: 'ope_b', direct: false },
+    { key: 'logRetention', by: 'ope_a', direct: false },
+  ]);
+});
+
+test('SETTINGS-102 申請の一覧では、処理中（承認待ち・変更待ち）の申請を、申請した日時の古い順に、終わった申請と直接の変更の記録より先に示す', async () => {
+  const p = await background();
+  await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.PENDING, [], { at: dec3(10, 0) });
+  await givenRequest(p.ope_a, 'battMin', '15', ChangeRequestStatus.APPROVED, [approve(p.kanri_c)], { at: dec3(10, 2) });
+  await givenRequest(p.ope_b, 'maxSpeed', '0.30', ChangeRequestStatus.APPLIED, [], { at: dec3(10, 5) });
+  await givenRequest(p.kanri_b, 'battWarn', '35', ChangeRequestStatus.APPLIED, [], { at: dec3(10, 10), direct: true });
+
+  const list = await listOf(p.kanri_a);
+
+  expect(list.map((r) => ({ key: r.settingKey, status: r.status }))).toEqual([
+    { key: 'logRetention', status: 'PENDING' },
+    { key: 'battMin', status: 'APPROVED' },
+    { key: 'battWarn', status: 'APPLIED' },
+    { key: 'maxSpeed', status: 'APPLIED' },
+  ]);
+  // オペレーターの一覧も同じ並び（自分の申請だけ。SETTINGS-040）
+  expect((await listOf(p.ope_a)).map((r) => r.settingKey)).toEqual(['logRetention', 'battMin']);
+});
+
+test('SETTINGS-082 ほかの人の処理中の申請がある項目は、オペレーターにも、処理中の申請があることとその状態・申請者を示し、申請させない', async () => {
+  const p = await background();
+  await givenRequest(p.ope_a, 'battWarn', '40', ChangeRequestStatus.PENDING);
+
+  const res = await p.ope_b.get<Record<string, unknown>[]>('/change-requests/open');
+
+  expect(res.status).toBe(200);
+  expect(res.body.map((r) => ({ key: r.settingKey, status: r.status, by: r.requestedByName }))).toEqual([{ key: 'battWarn', status: 'PENDING', by: 'ope_a' }]);
+  // 理由などの中身は、オペレーターBには返さない
+  expect(Object.keys(res.body[0]).sort()).toEqual(['createdAt', 'requestedByName', 'settingKey', 'settingLabel', 'status']);
+  // オペレーターBの申請の一覧には、オペレーターAの申請は入らないまま（SETTINGS-040）
+  expect(await listOf(p.ope_b)).toEqual([]);
+  // オペレーターBは「バッテリー警告」を申請できない
+  expectError(await submit(p.ope_b, { key: 'battWarn', value: '45', reason: 'r', effect: 'e' }), 409, OPEN_EXISTS);
+  expect(await requestCount()).toBe(1);
+});
+
+test('SETTINGS-084 閲覧者に、全項目の今の値を示す（申請を始められないことは画面のテスト、申請を断ることは SETTINGS-004）', async () => {
+  const p = await background();
+
+  const res = await p.etsuran.get<{ values: Record<string, string> }>('/settings');
+
+  expect(res.status).toBe(200);
+  expect(Object.keys(res.body.values).sort()).toEqual(['autoDispatch', 'battMin', 'battWarn', 'hours', 'keepout', 'logRetention', 'map', 'maxSpeed', 'obstacle', 'waypoints']);
+});
+
+test('SETTINGS-090 承認待ちの申請を審査できる管理者には、要る承認の数のうち、何人が承認したかを示す', async () => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, 'maxSpeed', '0.30', ChangeRequestStatus.PENDING);
+
+  expect((await review(p.kanri_a, id, 'APPROVE')).status).toBe(200);
+
+  for (const admin of [p.kanri_b, p.kanri_c]) {
+    const r = (await listOf(admin)).find((x) => x.settingKey === 'maxSpeed')!;
+    expect({ status: r.status, approvals: r.approvals, approvalsNeeded: r.approvalsNeeded }).toEqual({ status: 'PENDING', approvals: 1, approvalsNeeded: 2 });
+  }
+});
+
+test('SETTINGS-099 名前を変えられた申請者にも、運行管理システムは利用者で判断して自分の申請を返し、承認待ちなら取り下げられる', async () => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.PENDING);
+  expect((await p.kanri_a.patch(`/users/${idOf(p.ope_a)}`, { username: 'ope_a2' })).status).toBe(200);
+
+  const renamed = await world.api.loginAs('OPERATOR', 'ope_a2');
+  const list = await listOf(renamed);
+
+  // 申請者の名前は申請したときのまま。自分の申請かどうかは利用者 ID で見る（画面も同じ。frontend のテスト）
+  expect(list.map((r) => ({ key: r.settingKey, by: r.requestedByName, mine: r.requestedByUserId === renamed.user!.id }))).toEqual([{ key: 'logRetention', by: 'ope_a', mine: true }]);
+  expect((await withdraw(renamed, id)).status).toBe(200);
+  expect((await loadRequest(id)).status).toBe(ChangeRequestStatus.WITHDRAWN);
+});
+
+test('SETTINGS-100 今の設定の値には、項目ごとに、最後に変えた人と変えた日時を、閲覧者も含めて全員に示す', async () => {
+  const p = await background();
+  const id = await givenRequest(p.ope_a, 'logRetention', '120', ChangeRequestStatus.APPROVED, [approve(p.kanri_b)]);
+  const before = new Date();
+  expect((await apply(p.kanri_b, id)).status).toBe(200);
+  const after = new Date();
+
+  const res = await p.etsuran.get<{ values: Record<string, string>; changes: Record<string, { byName: string | null; at: string }> }>('/settings');
+
+  expect(res.body.values.logRetention).toBe('120');
+  expect(res.body.changes.logRetention.byName).toBe('kanri_b');
+  between(new Date(res.body.changes.logRetention.at), before, after);
+  // 一度も変えていない項目には、変えた人も日時も無い
+  expect(res.body.changes.battWarn).toBeUndefined();
 });

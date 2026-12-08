@@ -3,7 +3,7 @@
 // 設定項目ごとの DB のキー（system_settings の key）はここに置く（項目の一覧そのものは domain の settings/settingItems.ts）
 import { Prisma, SettingCategory, type PrismaClient } from '@prisma/client';
 import { OPEN_CHANGE_REQUEST_STATUSES, SETTING_KEYS, settingItem, type SettingKey, type StoredSettings } from '@ve-con/domain';
-import type { Approvers, ChangeRequestRecord, ChangeRequests, NewChangeRequest, Recipients, SettingNoticeRecord, SettingNotices, SettingsRepositories, SettingsStore } from '../application/ports';
+import type { Approvers, ChangeRequestRecord, ChangeRequests, NewChangeRequest, Recipients, SettingChange, SettingChanges, SettingNoticeRecord, SettingNotices, SettingsRepositories, SettingsStore } from '../application/ports';
 
 /** system_settings のキー */
 export const SETTING_DB_KEYS: Record<SettingKey, string> = {
@@ -33,11 +33,25 @@ async function readStored(db: Client): Promise<StoredSettings> {
   return out;
 }
 
-export class PrismaSettingsStore implements SettingsStore {
+export class PrismaSettingsStore implements SettingsStore, SettingChanges {
   constructor(private readonly prisma: PrismaClient) {}
 
   readStored(): Promise<StoredSettings> {
     return readStored(this.prisma);
+  }
+
+  /** 最後に変えた人は、system_settings に残した利用者の今の名前（利用者が消されていれば null）。日時は行を最後に書いた日時 */
+  async readChanges(): Promise<Partial<Record<SettingKey, SettingChange>>> {
+    const rows = await this.prisma.systemSetting.findMany({
+      where: { key: { in: Object.values(SETTING_DB_KEYS) } },
+      select: { key: true, updatedAt: true, updatedByUser: { select: { username: true } } },
+    });
+    const out: Partial<Record<SettingKey, SettingChange>> = {};
+    for (const k of SETTING_KEYS) {
+      const row = rows.find((r) => r.key === SETTING_DB_KEYS[k]);
+      if (row) out[k] = { byName: row.updatedByUser?.username ?? null, at: row.updatedAt };
+    }
+    return out;
   }
 }
 

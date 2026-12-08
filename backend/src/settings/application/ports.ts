@@ -9,10 +9,21 @@ import type { UnitOfWork } from '../../shared/application/unitOfWork';
 
 export type { Clock } from '../../shared/application/clock';
 
+/** 項目を最後に変えた人と日時（SETTINGS-100）。変えた人が消された・記録が無いときは byName が null */
+export interface SettingChange {
+  byName: string | null;
+  at: Date;
+}
+
 /** 保存されている設定の値を読む口（system_settings） */
 export interface SettingsStore {
   /** 申請できる全項目のうち、保存されているもの */
   readStored(): Promise<StoredSettings>;
+}
+
+/** 項目ごとに、最後に変えた人と日時を読む口（一度も変えていない項目は入らない） */
+export interface SettingChanges {
+  readChanges(): Promise<Partial<Record<SettingKey, SettingChange>>>;
 }
 
 /** 申請への回答（承認・不承認）。画面に返す項目 */

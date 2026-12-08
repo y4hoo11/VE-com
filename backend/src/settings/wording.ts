@@ -85,6 +85,7 @@ export const DIRECT_CHANGE_DEFAULT_REASON = '管理者による直接の変更';
 export const SETTINGS_HTTP_FAILURES = {
   settings: { error: '設定の取得に失敗しました', log: '設定の取得エラー:' },
   list: { error: '申請の取得に失敗しました', log: '申請の取得エラー:' },
+  open: { error: '処理中の申請の取得に失敗しました', log: '処理中の申請の取得エラー:' },
   submit: { error: '申請の送信に失敗しました', log: '申請の作成エラー:' },
   review: { error: '承認・不承認の処理に失敗しました', log: '承認の処理エラー:' },
   withdraw: { error: '申請の取り下げに失敗しました', log: '申請の取り下げエラー:' },
