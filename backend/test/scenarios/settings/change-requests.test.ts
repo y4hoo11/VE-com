@@ -773,6 +773,60 @@ test.each([
   expect(await requestCount()).toBe(count);
 });
 
+test('SETTINGS-050 管理者が危険度 L2 の項目をサインを付けて直接変えたら、承認なしで値を変え、変更済みの申請として記録を残し、変えた人を除く全員に知らせる', async () => {
+  const p = await background();
+  const screens = {
+    kanri_b: await world.openScreen(p.kanri_b),
+    kanri_c: await world.openScreen(p.kanri_c),
+    ope_a: await world.openScreen(p.ope_a),
+    ope_b: await world.openScreen(p.ope_b),
+  };
+  const changer = await world.openScreen(p.kanri_a);
+
+  const before = new Date();
+  expect((await direct(p.kanri_a, { key: 'battWarn', value: '35', reason: '' })).status).toBe(201);
+  const after = new Date();
+
+  // 設定の値と、最後に変えた人
+  expect(await valueOf(p.kanri_c, 'battWarn')).toBe('35');
+  expect((await lastChangeOf('battWarn'))?.by).toBe(idOf(p.kanri_a));
+  // 変更済みの申請が1つ記録され、直接の変更の印が付く。理由が空なら既定の文
+  const records = await testDb().settingChangeRequest.findMany();
+  expect(records).toHaveLength(1);
+  const r = records[0];
+  expect({
+    status: r.status,
+    direct: r.direct,
+    currentValue: r.currentValue,
+    requestedValue: r.requestedValue,
+    reason: r.reason,
+    requestedByName: r.requestedByName,
+    appliedByName: r.appliedByName,
+    signature: r.signature,
+  }).toEqual({
+    status: ChangeRequestStatus.APPLIED,
+    direct: true,
+    currentValue: '30',
+    requestedValue: '35',
+    reason: '管理者による直接の変更',
+    requestedByName: 'kanri_a',
+    appliedByName: 'kanri_a',
+    signature: 'kanri_a',
+  });
+  between(r.appliedAt, before, after);
+  // ログインしている全員の端末で表示が切り替わり、申請が変わったことが知らされる
+  await changer.waitForEvent<{ values: Record<string, string> }>('settings:changed', (e) => e.values.battWarn === '35');
+  await changer.waitForEvent('change-requests:changed');
+  // 変えた人を除く全員に、項目・前の値・新しい値・変えた人を付けて知らせる（2026-12-08 に決めた）
+  const expected = { kind: 'APPLIED', requestId: r.id, settingLabel: 'バッテリー警告のしきい値', before: '30', after: '35', by: 'kanri_a', comment: null };
+  for (const screen of Object.values(screens)) expect(await screen.waitForEvent<NoticeBody>('notices:new')).toMatchObject(expected);
+  await quiet();
+  expect(changer.eventsNamed('notices:new')).toEqual([]);
+  // あとで閲覧者がログインしたら、同じ知らせが示される
+  const etsuran = await world.api.loginAs('VIEWER', 'etsuran');
+  expect(await noticesOf(etsuran)).toEqual([expect.objectContaining(expected)]);
+});
+
 // =====================================================================
 // ほぼ同時の操作（@不変）。2つの操作を同時に送り、何度か繰り返して、どの順で処理されても決まりが崩れないかを確かめる
 // =====================================================================
