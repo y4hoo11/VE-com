@@ -1,7 +1,9 @@
 // settings/application/ports.ts
 // 設定と承認の application が外を呼ぶ口（ポート）。実装は settings/outbound/、組み立ては main/settings.ts（docs/architecture.md の 11・12章）。
 // application は Prisma・Express・socket.io を import しない。
-// ロック：申請の承認・取り下げは、読んでから条件を付けずに書く（前の changeRequestController.ts と同じ。同時に操作されたときの扱いは変えていない）
+// ロック（ほぼ同時の操作。SETTINGS-080・081・087〜089・101・112）：申請・承認・不承認・取り下げ・反映・直接の変更は、
+//   UnitOfWork の中でロックを取ってから、読み直して確かめ、書く。あとから来た操作は、先の操作が終わるのを待ち、その結果を読んで判断する。
+//   ロックを取る順番は、いつも 項目 → 申請（デッドロックを避けるため。shared/application/unitOfWork.ts）
 import type { ChangeRequestStatus, ReviewDecision, SettingKey, StoredSettings } from '@ve-con/domain';
 import type { UnitOfWork } from '../../shared/application/unitOfWork';
 
@@ -70,18 +72,11 @@ export interface NewChangeRequest {
   applied?: { direct: true; appliedValue: string; appliedByName: string; signature: string; appliedAt: Date };
 }
 
-/** 申請を読み書きする口（トランザクションの外） */
+/** 申請を読む口（トランザクションの外。書くのは SettingsRepositories） */
 export interface ChangeRequests {
   /** 新しい順に最大 limit 件。requestedBy を渡すと、その人の申請だけ */
   list(filter: { requestedBy?: string; limit: number }): Promise<ChangeRequestRecord[]>;
   find(id: string): Promise<ChangeRequestRecord | null>;
-  /** その項目に処理中（承認待ち・承認済み）の申請があるか */
-  hasOpen(key: SettingKey): Promise<boolean>;
-  create(data: NewChangeRequest): Promise<ChangeRequestRecord>;
-  /** 回答を足し、申請の状態を変える（1つのトランザクション） */
-  addReview(id: string, review: { userId: string; reviewerName: string; decision: ReviewDecision; comment: string | null }, status: ChangeRequestStatus): Promise<void>;
-  /** 取り下げる（取り下げた日時を残す） */
-  withdraw(id: string, at: Date): Promise<void>;
 }
 
 /** サイン（自分のパスワードを入れ直すこと）を確かめる口（利用者のパスワードは認証が持つ） */
@@ -96,8 +91,21 @@ export interface Approvers {
   countAdminsExcept(userId: string): Promise<number>;
 }
 
-/** 設定を書き換えるトランザクションの中で使う口 */
-export interface SettingsRepositories {
+/** 設定と申請を書き換えるトランザクションの中で使う口（読むのも、ロックのあとはこの口から） */
+export interface SettingsRepositories extends SettingsStore {
+  /**
+   * 項目をロックする（トランザクションが終わるまで、同じ項目の申請・直接の変更・反映は待つ）。
+   * 電池の2つ（battWarn・battMin）は、互いの値で決まりを確かめるので、同じロックにする
+   */
+  lockSetting(key: SettingKey): Promise<void>;
+  /** 申請の行をロックしてから読む（トランザクションが終わるまで、その申請へのほかの操作は待つ）。無ければ null */
+  lockRequest(id: string): Promise<ChangeRequestRecord | null>;
+  /** その項目に処理中（承認待ち・承認済み）の申請があるか */
+  hasOpen(key: SettingKey): Promise<boolean>;
+  /** 回答を足し、申請の状態を変える */
+  addReview(id: string, review: { userId: string; reviewerName: string; decision: ReviewDecision; comment: string | null }, status: ChangeRequestStatus): Promise<void>;
+  /** 取り下げる（取り下げた日時を残す） */
+  withdraw(id: string, at: Date): Promise<void>;
   /** 設定の値を書く（無ければ作る） */
   writeSetting(key: SettingKey, value: string, userId: string): Promise<void>;
   /** 申請を反映済みにする */

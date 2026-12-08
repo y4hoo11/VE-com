@@ -36,12 +36,15 @@ function setup(stored: StoredSettings = {}) {
   const requests: ChangeRequests = {
     list: async () => rows,
     find: async (id) => rows.find((r) => r.id === id) ?? null,
+  };
+  // ロックは何もしない（同時に来る操作は、シナリオのテストが本物の DB で確かめる）
+  const repos: SettingsRepositories = {
+    readStored: async () => ({ ...stored }),
+    lockSetting: async () => {},
+    lockRequest: async (id) => rows.find((r) => r.id === id) ?? null,
     hasOpen: async (key) => rows.some((r) => r.settingKey === key && (r.status === 'PENDING' || r.status === 'APPROVED')),
-    create: async (data) => record(data),
     addReview: async () => {},
     withdraw: async () => {},
-  };
-  const repos: SettingsRepositories = {
     writeSetting: async (key, value) => {
       written.push([key, value]);
       stored[key] = value;

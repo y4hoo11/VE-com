@@ -23,19 +23,29 @@ const withReviews = { reviews: { orderBy: { createdAt: 'asc' } } } satisfies Pri
 
 type Client = PrismaClient | Prisma.TransactionClient;
 
+async function readStored(db: Client): Promise<StoredSettings> {
+  const rows = await db.systemSetting.findMany({ where: { key: { in: Object.values(SETTING_DB_KEYS) } } });
+  const out: StoredSettings = {};
+  for (const k of SETTING_KEYS) {
+    const row = rows.find((r) => r.key === SETTING_DB_KEYS[k]);
+    if (row) out[k] = row.value;
+  }
+  return out;
+}
+
 export class PrismaSettingsStore implements SettingsStore {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async readStored(): Promise<StoredSettings> {
-    const rows = await this.prisma.systemSetting.findMany({ where: { key: { in: Object.values(SETTING_DB_KEYS) } } });
-    const out: StoredSettings = {};
-    for (const k of SETTING_KEYS) {
-      const row = rows.find((r) => r.key === SETTING_DB_KEYS[k]);
-      if (row) out[k] = row.value;
-    }
-    return out;
+  readStored(): Promise<StoredSettings> {
+    return readStored(this.prisma);
   }
 }
+
+/**
+ * 項目のロックの名前。電池の2つは互いの値で決まりを確かめるので、同じ名前にする。
+ * system_settings の行は、まだ無いこと（初めて変えるとき）があるので、行ではなく、名前でロックする（PostgreSQL の advisory lock）
+ */
+const lockName = (key: SettingKey): string => (key === 'battWarn' || key === 'battMin' ? 'settings:battery' : `settings:${key}`);
 
 function createData(data: NewChangeRequest): Prisma.SettingChangeRequestUncheckedCreateInput {
   return {
@@ -82,30 +92,6 @@ export class PrismaChangeRequests implements ChangeRequests {
   find(id: string): Promise<ChangeRequestRecord | null> {
     return this.prisma.settingChangeRequest.findUnique({ where: { id }, include: withReviews });
   }
-
-  async hasOpen(key: SettingKey): Promise<boolean> {
-    const open = await this.prisma.settingChangeRequest.findFirst({ where: { settingKey: key, status: { in: [...OPEN_CHANGE_REQUEST_STATUSES] } } });
-    return open !== null;
-  }
-
-  create(data: NewChangeRequest): Promise<ChangeRequestRecord> {
-    return createRequest(this.prisma, data);
-  }
-
-  async addReview(
-    id: string,
-    review: { userId: string; reviewerName: string; decision: 'APPROVE' | 'REJECT'; comment: string | null },
-    status: ChangeRequestRecord['status'],
-  ): Promise<void> {
-    await this.prisma.$transaction([
-      this.prisma.settingChangeReview.create({ data: { requestId: id, ...review } }),
-      this.prisma.settingChangeRequest.update({ where: { id }, data: { status } }),
-    ]);
-  }
-
-  async withdraw(id: string, at: Date): Promise<void> {
-    await this.prisma.settingChangeRequest.update({ where: { id }, data: { status: 'WITHDRAWN', withdrawnAt: at } });
-  }
 }
 
 /** 申請を審査できる人（users の表の役割が ADMIN の利用者）を数える */
@@ -120,6 +106,26 @@ export class PrismaApprovers implements Approvers {
 /** トランザクションの中のリポジトリ（PrismaUnitOfWork に渡す） */
 export function settingsRepositories(tx: Prisma.TransactionClient): SettingsRepositories {
   return {
+    readStored: () => readStored(tx),
+    async lockSetting(key) {
+      // トランザクションが終わると外れる。ほかの advisory lock と名前がぶつからないよう、名前を hashtext で数にする
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockName(key)}))`;
+    },
+    async lockRequest(id) {
+      await tx.$queryRaw`SELECT id FROM setting_change_requests WHERE id = ${id} FOR UPDATE`;
+      return tx.settingChangeRequest.findUnique({ where: { id }, include: withReviews });
+    },
+    async hasOpen(key) {
+      const open = await tx.settingChangeRequest.findFirst({ where: { settingKey: key, status: { in: [...OPEN_CHANGE_REQUEST_STATUSES] } } });
+      return open !== null;
+    },
+    async addReview(id, review, status) {
+      await tx.settingChangeReview.create({ data: { requestId: id, ...review } });
+      await tx.settingChangeRequest.update({ where: { id }, data: { status } });
+    },
+    async withdraw(id, at) {
+      await tx.settingChangeRequest.update({ where: { id }, data: { status: 'WITHDRAWN', withdrawnAt: at } });
+    },
     async writeSetting(key, value, userId) {
       const dbKey = SETTING_DB_KEYS[key];
       await tx.systemSetting.upsert({
