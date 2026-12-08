@@ -17,6 +17,7 @@ import { dispatch } from './dispatch';
 import { safety } from './safety';
 import { fleetMonitoring } from './fleetMonitoring';
 import { remoteOperation } from './remoteOperation';
+import { log } from '../shared/log';
 
 /** Express の app と HTTP サーバーを作り、通信と見回りを始める。listen はしない */
 export function startBackend() {
@@ -41,7 +42,7 @@ export function startBackend() {
       await prisma.$queryRaw`SELECT 1`;
       res.json({ status: 'ok', database: 'connected', mqtt: mqtt() });
     } catch (error) {
-      console.error('[health] DB につながりません:', error);
+      log.error({ event: 'DB_UNREACHABLE', msg: '状態の確認で、DB につながらなかった', err: error });
       res.status(500).json({ status: 'error', database: 'disconnected', mqtt: mqtt() });
     }
   });

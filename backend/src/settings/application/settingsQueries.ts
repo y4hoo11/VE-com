@@ -1,7 +1,7 @@
 // settings/application/settingsQueries.ts
 // 設定の値を読む（画面の GET /api/settings と、ほかのコンテキストの問い合わせ口）と、申請の一覧・処理中の申請の要約。
 // ほかのコンテキスト（運行管理：自動割り当ての ON/OFF・電池のしきい値・使う地図、地図：使う地図）は、main/ から関数で受け取る
-import { activeMapId, autoDispatchEnabled, opsSettings, orderChangeRequests, seesAllChangeRequests, settingValues, type ChangeRequestStatus, type OpsSettings, type SettingKey } from '@ve-con/domain';
+import { SETTING_ITEMS, activeMapId, autoDispatchEnabled, opsSettings, orderChangeRequests, seesAllChangeRequests, settingValues, type ChangeRequestStatus, type OpsSettings, type SettingKey } from '@ve-con/domain';
 import type { Actor, ChangeRequestRecord, ChangeRequests, SettingChange, SettingChanges, SettingsStore } from './ports';
 
 /** 申請の一覧で返す、終わった申請と直接の変更の記録の最大の件数（処理中の申請は、ほかに全部返す） */
@@ -32,6 +32,11 @@ export function makeSettingsQueries(deps: { store: SettingsStore & SettingChange
     },
     async autoDispatchEnabled(): Promise<boolean> {
       return autoDispatchEnabled(await store.readStored());
+    },
+    /** 設定「ログの保存期間」[日]。数でなければ既定値 */
+    async logRetentionDays(): Promise<number> {
+      const n = Number(settingValues(await store.readStored()).logRetention);
+      return Number.isInteger(n) && n > 0 ? n : Number(SETTING_ITEMS.logRetention.def);
     },
     /**
      * 管理者はすべて（変更履歴を含む）、それ以外は自分の申請だけ（SETTINGS-040）。

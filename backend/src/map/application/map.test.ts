@@ -1,12 +1,13 @@
 // 地図の application の単体テスト（ポートを偽物にして、主な分かれ道だけ）
 import { expect, test } from 'vitest';
+import type { LogEntry } from '../../shared/application/logger';
 import { makeDistributeActiveMap } from './distributeActiveMap';
 import { makeWaypointQueries } from './waypointQueries';
 
 function setup(activeMapId: () => Promise<string>) {
   const sent: string[] = [];
   const errors: string[] = [];
-  const logger = { info: () => {}, warn: () => {}, error: (m: string) => errors.push(m) };
+  const logger = { info: () => {}, warn: () => {}, error: (e: LogEntry) => errors.push(e.event) };
   const distribute = makeDistributeActiveMap({ setting: { activeMapId }, publisher: { publish: (id) => sent.push(id) }, logger });
   return { distribute, sent, errors };
 }
@@ -28,7 +29,7 @@ test('今の設定の地図を配る。読めなければ記録だけ残して�
   });
   await ng.distribute.publishFromSettings();
   expect(ng.sent).toEqual([]);
-  expect(ng.errors).toEqual(['[MQTT] 使う地図を読めませんでした:']);
+  expect(ng.errors).toEqual(['MAP_READ_FAILED']);
 });
 
 test('地点は今の地図の一覧から名前か別名で引く', () => {

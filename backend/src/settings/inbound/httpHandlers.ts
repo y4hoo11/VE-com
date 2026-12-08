@@ -15,6 +15,8 @@ import type { makeChangeSettingDirectly } from '../application/changeSettingDire
 import type { ChangeRequestResult } from '../application/settingChanges';
 import { DIRECT_CHANGE_DEFAULT_REASON, SETTINGS_HTTP_FAILURES as F, type SettingsOperation } from '../wording';
 import { presentChangeRequest, presentChangeRequestResult, text } from './presenters';
+import { log } from '../log';
+import { httpFailure } from '../../shared/outbound/logEntries';
 
 const actorOf = (req: Request): Actor => req.user!;
 
@@ -33,34 +35,34 @@ export function makeSettingsHttpHandlers(deps: {
   const { queries } = deps;
 
   /** ユースケースを呼んで応答する。想定外の失敗は 500（文は操作ごと） */
-  const respond = async (res: Response, op: SettingsOperation, okStatus: number, run: () => Promise<ChangeRequestResult>) => {
+  const respond = async (req: Request, res: Response, op: SettingsOperation, okStatus: number, run: () => Promise<ChangeRequestResult>) => {
     try {
       const { status, body } = presentChangeRequestResult(op, await run(), okStatus);
       res.status(status).json(body);
     } catch (e) {
-      console.error(F[op].log, e);
+      log.error(httpFailure(F[op].log, e, req));
       res.status(500).json({ error: F[op].error });
     }
   };
 
   return {
     /** GET /api/settings — 運行の設定と、申請できる全項目の今の値 */
-    getSettings: async (_req: Request, res: Response) => {
+    getSettings: async (req: Request, res: Response) => {
       try {
         const { ops, values, changes } = await queries.current();
         res.json({ ops, values, changes });
       } catch (e) {
-        console.error(F.settings.log, e);
+        log.error(httpFailure(F.settings.log, e, req));
         res.status(500).json({ error: F.settings.error });
       }
     },
 
     /** GET /api/change-requests/open — 処理中の申請の要約（全員。だれの申請でも。SETTINGS-082） */
-    open: async (_req: Request, res: Response) => {
+    open: async (req: Request, res: Response) => {
       try {
         res.json(await queries.openSummaries());
       } catch (e) {
-        console.error(F.open.log, e);
+        log.error(httpFailure(F.open.log, e, req));
         res.status(500).json({ error: F.open.error });
       }
     },
@@ -70,7 +72,7 @@ export function makeSettingsHttpHandlers(deps: {
       try {
         res.json((await queries.listChangeRequests(actorOf(req))).map(presentChangeRequest));
       } catch (e) {
-        console.error(F.list.log, e);
+        log.error(httpFailure(F.list.log, e, req));
         res.status(500).json({ error: F.list.error });
       }
     },
@@ -80,7 +82,7 @@ export function makeSettingsHttpHandlers(deps: {
       try {
         res.json({ count: await deps.notices.waitingCount(actorOf(req)) });
       } catch (e) {
-        console.error(F.waiting.log, e);
+        log.error(httpFailure(F.waiting.log, e, req));
         res.status(500).json({ error: F.waiting.error });
       }
     },
@@ -90,7 +92,7 @@ export function makeSettingsHttpHandlers(deps: {
       try {
         res.json(await deps.notices.unread(actorOf(req)));
       } catch (e) {
-        console.error(F.notices.log, e);
+        log.error(httpFailure(F.notices.log, e, req));
         res.status(500).json({ error: F.notices.error });
       }
     },
@@ -102,14 +104,14 @@ export function makeSettingsHttpHandlers(deps: {
         await deps.notices.markRead(actorOf(req), ids);
         res.status(204).end();
       } catch (e) {
-        console.error(F.readNotices.log, e);
+        log.error(httpFailure(F.readNotices.log, e, req));
         res.status(500).json({ error: F.readNotices.error });
       }
     },
 
     /** POST /api/change-requests — ボディ: { key, value, reason, effect?, safetyRule?, pledges?（同意した誓約の文の配列） } */
     submit: (req: Request, res: Response) =>
-      respond(res, 'submit', 201, () =>
+      respond(req, res, 'submit', 201, () =>
         deps.submit(actorOf(req), {
           key: text(req.body?.key),
           value: text(req.body?.value),
@@ -122,17 +124,17 @@ export function makeSettingsHttpHandlers(deps: {
 
     /** POST /api/change-requests/:id/review — ボディ: { decision: 'APPROVE' | 'REJECT', comment? } */
     review: (req: Request, res: Response) =>
-      respond(res, 'review', 200, () => deps.review(actorOf(req), String(req.params.id), { decision: req.body?.decision, comment: text(req.body?.comment) })),
+      respond(req, res, 'review', 200, () => deps.review(actorOf(req), String(req.params.id), { decision: req.body?.decision, comment: text(req.body?.comment) })),
 
     /** POST /api/change-requests/:id/withdraw（申請した本人。承認待ち・変更待ちのときだけ） */
-    withdraw: (req: Request, res: Response) => respond(res, 'withdraw', 200, () => deps.withdraw(actorOf(req), String(req.params.id))),
+    withdraw: (req: Request, res: Response) => respond(req, res, 'withdraw', 200, () => deps.withdraw(actorOf(req), String(req.params.id))),
 
     /** POST /api/change-requests/:id/apply — ボディ: { signature }（サイン＝自分のパスワード） */
-    apply: (req: Request, res: Response) => respond(res, 'apply', 200, () => deps.apply(actorOf(req), String(req.params.id), { signature: password(req.body?.signature) })),
+    apply: (req: Request, res: Response) => respond(req, res, 'apply', 200, () => deps.apply(actorOf(req), String(req.params.id), { signature: password(req.body?.signature) })),
 
     /** POST /api/settings/direct — ボディ: { key, value, reason?, signature }（サイン＝自分のパスワード） */
     direct: (req: Request, res: Response) =>
-      respond(res, 'direct', 201, () =>
+      respond(req, res, 'direct', 201, () =>
         deps.direct(actorOf(req), {
           key: text(req.body?.key),
           value: text(req.body?.value),

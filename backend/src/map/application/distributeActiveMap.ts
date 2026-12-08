@@ -10,7 +10,7 @@ export function makeDistributeActiveMap(deps: { setting: ActiveMapSetting; publi
 
   const publish = (mapId: string) => {
     if (!isMapId(mapId)) {
-      logger.error(`[MQTT] 地図の名前が正しくないので送りません: ${mapId}`);
+      logger.error({ event: 'MAP_ID_INVALID', msg: `地図の名前が正しくないので送らない: ${mapId}`, detail: { mapId } });
       return;
     }
     publisher.publish(mapId);
@@ -22,7 +22,7 @@ export function makeDistributeActiveMap(deps: { setting: ActiveMapSetting; publi
       try {
         publish(await setting.activeMapId());
       } catch (e) {
-        logger.error('[MQTT] 使う地図を読めませんでした:', e);
+        logger.error({ event: 'MAP_READ_FAILED', msg: '使う地図を設定から読めなかった', err: e });
       }
     },
   };

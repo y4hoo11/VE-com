@@ -289,7 +289,7 @@ export interface Logger {
 | 1件ずつ書き終えてから次へ進む（同期） | ためて、まとめて書く | 運行管理システムが落ちる直前の行まで残り、止まった時刻（`docs/troubles.md` の T-03）を示しやすい。定期報告は記録しないので件数は少なく、運行を待たせない |
 | 自前で書く | pino などのライブラリ | 形はこの節で決まっていて、日ごとのファイルと保存期間で消すだけなら短く書ける。依存も増えない |
 
-- 古いファイルは、日付が替わってその日の最初の記録を書いたときに消す（消すためのタイマーは持たない。ずっと動かし続けても1日1回、日付が替わった直後に走る。SETTINGS-116）。日数は、main が設定「ログの保存期間」を読む関数を渡す。記録を書く処理は、消し終わるのを待たない
+- 古いファイルは、日付が替わってその日の最初の記録を書いたときに消す（消すためのタイマーは持たない。ずっと動かし続けても1日1回、日付が替わった直後に走る。SETTINGS-118）。日数は、main が設定「ログの保存期間」を読む関数を渡す。記録を書く処理は、消し終わるのを待たない
 - ファイルに書けないとき（ディスクが埋まったなど）は、標準出力にだけ出して続ける。記録のせいで運行を止めない
 - **同じ失敗（例外の付いた記録）の繰り返しは、書き先で1分ごとにまとめる**（2026-12-08 に人間が決めた）。同じ失敗とは、重さ・コンテキスト・`event`・車両・タスク・利用者・`msg`・例外の文・`detail` が全部同じもの。最初の1件は全部書き、続くあいだは1分ごとに、同じ `event` で `detail` に `repeated`・`from`・`to`（何回・いつからいつまで）を足した1行だけ書く（利用者・例外の名前と文も残す。スタックは最初の1件だけ）。1分間1回も起きなければまとめるのをやめ、次はまた最初の1件として書く。**例外の付いていない記録（緊急停止・命令を送ったこと・状態の変化など）は、まとめずに毎回書く**（2件目の緊急停止を取りこぼさないため）。止まるとき（終わった・落ちた）は、まとめた分を書いてから止まる。DB が止まったときに、定期報告の失敗などでファイルが埋まらないようにしつつ、途中で落ちても、最後の行から1分以内の幅で、いつまで続いたかを示せるようにするため
 - `err` は、名前・文・コード（あれば）・スタックにして書く
@@ -385,7 +385,7 @@ frontend/src/
 | domain・application・出口・入口（地図） | `packages/domain/src/map/`・`backend/src/map/` | domain：`mapId.ts`・`waypoints.ts`。application：`waypointQueries.ts`（地点名 → 座標。運行管理が使う）、`distributeActiveMap.ts`（使う地図を配る）。出口：`yamlWaypointFiles.ts`（地点のファイルの読み込みと読み直し）、`mqttMapPublisher.ts`（QoS 1・retain）。入口：`activeMapPublishing.ts`（MQTT につながるたびに配る） |
 | application・出口・入口（認証） | `backend/src/auth/` | 汎用なので domain は作らない（10章）。application：`login.ts`（ログイン・トークンの確認 `makeAuthenticate`）、`manageUsers.ts`、`userInput.ts`（利用者の値のルール）、`ports.ts`。出口：`prismaUsers.ts`、`bcryptPasswords.ts`、`jwtTokens.ts`、`inMemoryLoginSessions.ts`、`authConfig.ts`。入口：`httpHandlers.ts`、`middleware.ts`（`requireAuth`・`requireRole`）。文は `wording.ts` |
 | 起動（設定と承認・地図・認証） | `backend/src/main/` | `settings.ts`・`map.ts`・`auth.ts`。向きは 設定と承認 ← 地図 ← 運行管理（設定の値・地点を関数で渡す）、遠隔操作 ← 認証（手動操縦中か） |
-| 共通 | `backend/src/shared/` | `application/`：`unitOfWork.ts`・`clock.ts`・`logger.ts`・`vehicleLog.ts`（ポート）。`outbound/`：`prismaUnitOfWork.ts`・`systemClock.ts`・`consoleLogger.ts`・`prismaVehicleLogWriter.ts`（実装。車両の記録の画面への知らせ log:new もここ）。`socketServer.ts`（Socket.IO のサーバーと認証。確かめ方は main/ から渡す）、`mqttInbox.ts`・`keyedSerialQueue.ts`（MQTT の受信。車両ごとに1列）、`systemStatus.ts`（接続状態の知らせ）、`httpParams.ts`。全コンテキストで使う |
+| 共通 | `backend/src/shared/` | `application/`：`unitOfWork.ts`・`clock.ts`・`logger.ts`・`vehicleLog.ts`（ポート）、`logEvents.ts`（開発者向けの記録の出来事の種類の一覧）。`outbound/`：`prismaUnitOfWork.ts`・`systemClock.ts`・`jsonLineLogger.ts`・`logging.ts`（開発者向けの記録の書き先。11.5）・`logEntries.ts`（API・画面の命令が失敗したときの記録の中身を作る）・`prismaVehicleLogWriter.ts`（実装。車両の記録の画面への知らせ log:new もここ）。`log.ts`（shared と main の開発者向けの記録の口。各コンテキストにも `log.ts` を1つずつ置く。11.5）、`socketServer.ts`（Socket.IO のサーバーと認証。確かめ方は main/ から渡す）、`mqttInbox.ts`・`keyedSerialQueue.ts`（MQTT の受信。車両ごとに1列）、`systemStatus.ts`（接続状態の知らせ）、`httpParams.ts`。全コンテキストで使う |
 
 - **言葉の表は仮置き**：domain と application はコードで返し、`backend/src/dispatch/wording.ts` が今までと同じ日本語の文にする（応答・履歴・車両の記録）。frontend へ移すのは、応答と DB の形が変わるので別の PR（11章・12.0）
 - 層に分けていないもの：backend には無い（frontend の model・ui はまだ）
@@ -578,6 +578,7 @@ frontend/src/
   - `eventually(() => expect(…))`：条件がそろうまで待つ（backend が MQTT のメッセージを処理し終わるのを待つときなど）。決まった時間だけ眠る書き方はしない
   - `world.openScreen(client)`：画面の代わり（`screen.ts`）。その利用者のトークンで Socket.IO につなぐ。`emit('manual_emergency_stop', { vehicleId })` のように画面からの命令を送って返事を受け取り、backend が画面へ送る知らせ（`task:progress` など）を `eventsNamed`・`waitForEvent` で見る。テストが終わると切る
   - `world.flushCommands(operator)`：「車両に何も送られない」を確かめるための印（`flush.ts`）。backend がここまでに送った命令が全部 `world.vehicles` に届くまで待つ（印の車両とタスク。ID は `flush` で始まる）。そのあとで `commandsFor` を見る
+  - `world.devLog.records()`：backend が書いた開発者向けの記録（`devLog.ts`。11.5）。このテストが始まってからの分を、1行 JSON の形（`event`・`level`・`vehicleId` など）で返す。backend を立てる前に使い捨てのフォルダへ記録のファイルを書き始めさせ（本番は `backend/logs`）、そのファイルを読む。「記録に `TASK_PROGRESS_IGNORED` が残る」を確かめるときに使う
   - `givenVehicle`・`givenTask`・`givenSetting`・`testDb()`：前提のデータを作る・DB を確かめる。`givenVehicle` は最後の telemetry を今にし（しないと、オフライン検知が5秒で OFFLINE にする）、今いる地図を demo_map にする。「最後の定期報告から 3001 ミリ秒」のような条件は、時間を待たずに `lastHeartbeat` で作る
   - `lockRow(table, id)`・`holdLock(take)`・`waitForLockWaiters(pattern, count)`・`waitForStatementsDone(pattern)`：同時に起きる操作の順番を起こす（`locks.ts`。下の「同時に起きる場合」）。ロックを持ったまま落ちたテストの分は、`setupScenario` がテストごとに放す
 - **書き方**：自動割り当ては、API でタスクを作るとその場で走る。「自動割り当てが走る」は「今すぐ割り当て」（`POST /api/dispatch/auto/run`。走っている分が終わってから1回走り、終わってから応答する）で起こす。待ちの理由はタスク一覧（`GET /api/tasks` の `autoDispatchNote`）で見る。DB に書き込めないこと（DISPATCH-026）は、テスト用の DB にトリガーを置いて起こす

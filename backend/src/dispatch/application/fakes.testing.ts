@@ -3,6 +3,7 @@
 // UnitOfWork はロックの順番を記録するだけ（本物のロックとトランザクションは、シナリオのテストで確かめる）。
 // 本番のビルドには入れない（tsconfig.json の exclude）
 import type { TaskStatus, VehicleStatus } from '@ve-con/domain';
+import type { LogEntry } from '../../shared/application/logger';
 import type { DispatchEvent } from './events';
 import { AlreadyReissuedError } from './ports';
 import type {
@@ -204,7 +205,8 @@ export class FakeWorld {
 
   clock = { now: () => NOW };
   errors: string[] = [];
-  logger = { info: () => {}, warn: () => {}, error: (m: string) => void this.errors.push(m) };
+  /** 書いた error の記録の種類（event） */
+  logger = { info: () => {}, warn: () => {}, error: (e: LogEntry) => void this.errors.push(e.event) };
 }
 
 export const eventTypes = (events: DispatchEvent[]) => events.map((e) => e.type);

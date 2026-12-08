@@ -7,6 +7,6 @@ export async function recordAfterCommit(vehicleLog: VehicleLog, logger: Logger, 
   try {
     await vehicleLog.record(vehicleId, event);
   } catch (e) {
-    logger.error(`[車両の記録] ${vehicleId} の記録（${event.kind}）に失敗しました:`, e);
+    logger.error({ event: 'VEHICLE_LOG_WRITE_FAILED', msg: `${vehicleId} の車両の記録（${event.kind}）を書けなかった`, vehicleId, err: e, detail: { kind: event.kind } });
   }
 }
