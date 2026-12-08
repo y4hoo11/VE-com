@@ -717,6 +717,7 @@ type DemoReq = {
   appliedValue: string | null;
   appliedByName: string | null;
   signature: string | null;
+  withdrawnAt: string | null;
   appliedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -762,6 +763,7 @@ function makeReq(key: string, value: string, by: string, d: { reason: string; ef
     appliedValue: null,
     appliedByName: null,
     signature: null,
+    withdrawnAt: null,
     appliedAt: null,
     createdAt: iso(at),
     updatedAt: iso(at),
@@ -840,9 +842,11 @@ function reviewRequest(r: DemoReq, body: Record<string, unknown>): Result {
   if (!decision) return fail(400, '承認か不承認かを指定してください');
   if (decision === 'REJECT' && !comment) return fail(400, '不承認の理由を入力してください');
   if (comment.length > TEXT_MAX) return fail(400, TOO_LONG);
-  if (r.status !== 'PENDING') return fail(409, 'この申請は承認待ちではありません');
+  // 変更待ちの申請は、承認はできないが、申請者以外の管理者なら（承認した人も）不承認にできる（運行管理システムと同じ）
+  const rejectApproved = r.status === 'APPROVED' && decision === 'REJECT';
+  if (r.status !== 'PENDING' && !rejectApproved) return fail(409, 'この申請は承認待ちではありません');
   if (r.requestedByName === demoUser.name) return fail(403, '自分の申請は承認・不承認できません');
-  if (r.reviews.some((v) => v.reviewerName === demoUser.name)) return fail(409, 'この申請にはすでに回答しています');
+  if (!rejectApproved && r.reviews.some((v) => v.reviewerName === demoUser.name)) return fail(409, 'この申請にはすでに回答しています');
   addReview(r, demoUser.name, decision, comment);
   return ok(r);
 }
@@ -859,17 +863,20 @@ function demoApprove(r: DemoReq): Result {
 
 function withdrawRequest(r: DemoReq): Result {
   if (r.requestedByName !== demoUser.name) return fail(403, '自分の申請だけ取り下げられます');
-  if (r.status !== 'PENDING') return fail(409, '承認待ちの申請だけ取り下げられます');
+  if (r.status !== 'PENDING' && r.status !== 'APPROVED') return fail(409, '承認待ち・変更待ちの申請だけ取り下げられます');
   r.status = 'WITHDRAWN';
   r.updatedAt = iso();
+  r.withdrawnAt = r.updatedAt;
   reqChanged();
   return ok(r);
 }
 
 function applyRequest(r: DemoReq, body: Record<string, unknown>): Result {
   if (!isAdmin()) return fail(403, 'この操作の権限がありません');
-  if (str(body.signature) !== demoUser.name) return fail(400, 'サインには、あなたのユーザー名を入力してください');
-  if (r.status !== 'APPROVED') return fail(409, '承認がそろった申請だけ変更できます');
+  // デモにはパスワードが無いので、サインは空でなければよい（運行管理システムは本人のパスワードと照らし合わせる）
+  if (typeof body.signature !== 'string' || !body.signature) return fail(400, 'パスワードを入力してください');
+  if (r.status === 'APPLIED') return fail(409, 'この申請は変更済みです');
+  if (r.status !== 'APPROVED') return fail(409, '必要な承認が済んだ申請だけ変更できます');
   if (!r.reviews.some((v) => v.reviewerName === demoUser.name && v.decision === 'APPROVE')) return fail(403, 'この申請を承認した管理者だけが変更できます');
   const err = checkValue(r.settingKey, r.requestedValue, true);
   if (err) return fail(409, `${err}（申請のあとに条件が変わりました）`);
@@ -887,7 +894,8 @@ function directChange(body: Record<string, unknown>): Result {
   const value = str(body.value);
   if (!item) return fail(400, 'この項目は変更できません');
   if (item.rank >= 3) return fail(403, 'L3 の項目は、管理者でも申請と2人の承認が必要です');
-  if (str(body.signature) !== demoUser.name) return fail(400, 'サインには、あなたのユーザー名を入力してください');
+  if (typeof body.signature !== 'string' || !body.signature) return fail(400, 'パスワードを入力してください');
+  if (str(body.reason).length > TEXT_MAX) return fail(400, TOO_LONG);
   const err = checkValue(key, value);
   if (err) return fail(400, err);
   if (hasOpen(key)) return fail(409, 'この項目には処理中の申請があります。先に申請を処理してください');

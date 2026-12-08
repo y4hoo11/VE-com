@@ -222,6 +222,8 @@ function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
   const need = needApprovals(r.rank);
   const reviewed = r.reviews.some((v) => v.name === me);
   const canReview = r.status === 'PENDING' && r.requester !== me && !reviewed;
+  // 変更待ちの申請は、承認はできないが、申請者以外の管理者なら不承認にして止められる（SETTINGS-111）
+  const canReject = canReview || (r.status === 'APPROVED' && r.requester !== me);
 
   const decide = async (decision: 'APPROVE' | 'REJECT') => {
     setBusy(true);
@@ -235,7 +237,7 @@ function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
   let state: ReactNode = null;
   if (r.status === 'PENDING' && r.requester === me) state = '自分の申請は承認・不承認できません。';
   else if (r.status === 'PENDING' && reviewed) state = `承認済み（${ok.length}/${need}）`;
-  else if (r.status === 'APPROVED') state = `変更は ${ok.map((v) => v.name).join('、')} が行います。`;
+  else if (r.status === 'APPROVED') state = `変更は ${ok.map((v) => v.name).join('、')} が行います。${r.requester !== me ? '止めるときは、理由を付けて不承認にできます。' : ''}`;
   else if (r.status !== 'PENDING') state = '処理済みの申請です。';
 
   return (
@@ -250,11 +252,7 @@ function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
       >
         <div className="px-5">
           <RequestDetail r={r} item={item} />
-          {canReview && (
-            <FormRow label="不承認の理由" hint={`不承認にするときは必須。申請者に通知されます。承認に添えるときも ${TEXT_LIMIT_HINT}`}>
-              <textarea rows={2} className={cx(inputCls, 'block resize-none rounded-lg px-3 py-2')} placeholder="例：安全ルール案が具体的でないため" value={comment} onChange={(e) => setComment(e.target.value)} />
-            </FormRow>
-          )}
+          {canReject && <RejectComment comment={comment} onChange={setComment} withApprove={canReview} />}
           {state && <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">{state}</div>}
         </div>
         <div className="flex items-center gap-3 px-5 py-3.5">
@@ -268,15 +266,15 @@ function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
             </Btn>
           )}
           <div className="flex-1" />
+          {canReject && (
+            <Btn variant="dangerO" className="px-6 py-2" disabled={busy || !comment.trim()} title={!comment.trim() ? '不承認の理由を入力してください' : undefined} onClick={() => decide('REJECT')}>
+              不承認
+            </Btn>
+          )}
           {canReview && (
-            <>
-              <Btn variant="dangerO" className="px-6 py-2" disabled={busy || !comment.trim()} title={!comment.trim() ? '不承認の理由を入力してください' : undefined} onClick={() => decide('REJECT')}>
-                不承認
-              </Btn>
-              <Btn variant="pri" className="px-8 py-2" disabled={busy} onClick={() => decide('APPROVE')}>
-                承認する
-              </Btn>
-            </>
+            <Btn variant="pri" className="px-8 py-2" disabled={busy} onClick={() => decide('APPROVE')}>
+              承認する
+            </Btn>
           )}
         </div>
       </Card>
@@ -288,8 +286,18 @@ function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
   );
 }
 
+/** 不承認の理由の欄（承認待ちなら、承認に添える言葉にも使う） */
+function RejectComment({ comment, onChange, withApprove }: { comment: string; onChange: (v: string) => void; withApprove: boolean }) {
+  return (
+    <FormRow label="不承認の理由" hint={`不承認にするときは必須。申請者に通知されます。${withApprove ? '承認に添えるときも ' : ''}${TEXT_LIMIT_HINT}`}>
+      <textarea rows={2} className={cx(inputCls, 'block resize-none rounded-lg px-3 py-2')} placeholder="例：安全ルール案が具体的でないため" value={comment} onChange={(e) => onChange(e.target.value)} />
+    </FormRow>
+  );
+}
+
 // ---------------------------------------------------------------
-// 変更画面：承認された申請の反映、または申請なしの変更（L1/L2）。どちらもサインが必要
+// 変更画面：承認された申請の反映、または申請なしの変更（L1/L2）。どちらもサイン（自分のパスワードを入れ直すこと）が必要。
+// 承認された申請は、反映せずに理由を付けて不承認にもできる（SETTINGS-111）
 // ---------------------------------------------------------------
 function ChangeView({ item, req }: { item: SettingItem; req?: ChangeRequest }) {
   const s = useStore();
@@ -298,16 +306,26 @@ function ChangeView({ item, req }: { item: SettingItem; req?: ChangeRequest }) {
   const [value, setValue] = useState('');
   const [reason, setReason] = useState('');
   const [sign, setSign] = useState('');
+  const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const open = !req ? openFor(s.requests, item.key) : undefined;
   const newValue = req ? req.value : value;
   const err = req ? null : valueError(item, value, cur);
-  const signedOk = sign.trim() === me;
+  // パスワードは前後の空白も含めてそのまま送る（合うかは運行管理システムが確かめる）
+  const signedOk = sign !== '';
   const now = new Date();
 
   const run = async () => {
     setBusy(true);
-    const r = req ? await applyRequest(req.id, sign.trim()) : await directChange({ key: item.key, value: value.trim(), reason: reason.trim(), signature: sign.trim() });
+    const r = req ? await applyRequest(req.id, sign) : await directChange({ key: item.key, value: value.trim(), reason: reason.trim(), signature: sign });
+    setBusy(false);
+    if (r) nav(LIST);
+    else setSign('');
+  };
+  const reject = async () => {
+    if (!req) return;
+    setBusy(true);
+    const r = await reviewRequest(req.id, 'REJECT', comment.trim());
     setBusy(false);
     if (r) nav(LIST);
   };
@@ -352,11 +370,10 @@ function ChangeView({ item, req }: { item: SettingItem; req?: ChangeRequest }) {
               {item.label}：{fmtSetting(item.key, cur)} → <b className="text-blue-700 dark:text-blue-300">{newValue.trim() ? fmtSetting(item.key, newValue.trim()) : '（未入力）'}</b>
             </div>
           </FormRow>
-          <FormRow label="サイン" hint="確認のため、あなたのユーザー名を入力してください" required>
-            <input className={cx(inputCls, 'w-72! py-2', sign && !signedOk && 'border-red-400')} placeholder={me} value={sign} onChange={(e) => setSign(e.target.value)} />
+          <FormRow label="サイン" hint="確認のため、あなたのパスワードを入力し直してください" required>
+            <input type="password" autoComplete="current-password" className={cx(inputCls, 'w-72! py-2')} value={sign} onChange={(e) => setSign(e.target.value)} />
             <div className="mt-1.5 text-xs text-slate-500">
               署名者：{me}（{s.user.role}） / {now.getFullYear()}/{String(now.getMonth() + 1).padStart(2, '0')}/{String(now.getDate()).padStart(2, '0')}
-              {sign && !signedOk && <span className="ml-2 text-red-600">ユーザー名と一致しません</span>}
             </div>
           </FormRow>
           {open && (
@@ -364,13 +381,19 @@ function ChangeView({ item, req }: { item: SettingItem; req?: ChangeRequest }) {
               この項目には処理中の申請があります（{open.requester} さん）。
             </div>
           )}
+          {req && <RejectComment comment={comment} onChange={setComment} withApprove={false} />}
         </div>
         <div className="flex items-center gap-3 px-5 py-3.5">
+          {req && (
+            <Btn variant="dangerO" className="px-6 py-2" disabled={busy || !comment.trim()} title={!comment.trim() ? '反映せずに止めるときは、不承認の理由を入力してください' : undefined} onClick={reject}>
+              反映せずに不承認
+            </Btn>
+          )}
           <div className="flex-1" />
           <Btn variant="ghost" onClick={() => nav(LIST)}>
             キャンセル
           </Btn>
-          <Btn variant="pri" className="px-8 py-2" disabled={busy || !signedOk || !!err || !!open} title={err ?? (!signedOk ? 'サインを入力してください' : undefined)} onClick={run}>
+          <Btn variant="pri" className="px-8 py-2" disabled={busy || !signedOk || !!err || !!open} title={err ?? (!signedOk ? 'パスワードを入力してください' : undefined)} onClick={run}>
             サインして変更する
           </Btn>
         </div>

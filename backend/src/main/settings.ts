@@ -1,6 +1,7 @@
 // main/settings.ts
 // 設定と承認（settings）を組み立てる（DI）。出口の実装をポートに差し、ユースケースと入口を作る。業務のルールは書かない（docs/architecture.md の 11・12章）。
-// 設定の値を読む口（queries）は、ほかのコンテキスト（運行管理・地図）の組み立てに関数で渡す
+// 設定の値を読む口（queries）は、ほかのコンテキスト（運行管理・地図）の組み立てに関数で渡す。
+// サイン（自分のパスワード）の照らし合わせは、認証の組み立て（main/auth.ts）から関数で受け取る（設定から認証を import しない）
 import { prisma } from '../shared/config/database';
 import { socketServer } from '../shared/socketServer';
 import { PrismaUnitOfWork } from '../shared/outbound/prismaUnitOfWork';
@@ -16,6 +17,8 @@ import { PrismaApprovers, PrismaChangeRequests, PrismaSettingsStore, settingsRep
 import { makeSocketSettingsNotifier } from '../settings/outbound/socketSettingsNotifier';
 import { makeSettingsHttpHandlers } from '../settings/inbound/httpHandlers';
 import { makeEventBus } from './eventBus';
+import { auth } from './auth';
+import type { Signatures } from '../settings/application/ports';
 
 function createSettings() {
   // ---- 出口 ----
@@ -23,6 +26,7 @@ function createSettings() {
   const store = new PrismaSettingsStore(prisma);
   const requests = new PrismaChangeRequests(prisma);
   const approvers = new PrismaApprovers(prisma);
+  const signatures: Signatures = { matches: (userId, password) => auth.checkPassword(userId, password) };
   const clock = systemClock;
 
   // ---- イベント：画面に知らせる（＋ main/map.ts が地図を配り、main/dispatch.ts が自動割り当てをやり直す） ----
@@ -40,9 +44,9 @@ function createSettings() {
       queries,
       submit: makeSubmitChangeRequest({ store, requests, approvers, events, clock }),
       review: makeReviewChangeRequest({ requests, events }),
-      withdraw: makeWithdrawChangeRequest({ requests, events }),
-      apply: makeApplyChangeRequest({ uow, store, requests, events, clock }),
-      direct: makeChangeSettingDirectly({ uow, store, requests, events, clock }),
+      withdraw: makeWithdrawChangeRequest({ requests, events, clock }),
+      apply: makeApplyChangeRequest({ uow, store, requests, signatures, events, clock }),
+      direct: makeChangeSettingDirectly({ uow, store, requests, signatures, events, clock }),
     }),
   };
 }

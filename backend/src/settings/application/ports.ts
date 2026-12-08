@@ -46,6 +46,8 @@ export interface ChangeRequestRecord {
   appliedByName: string | null;
   signature: string | null;
   appliedAt: Date | null;
+  /** 申請者が取り下げた日時（取り下げていなければ null） */
+  withdrawnAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
   reviews: ChangeReviewRecord[];
@@ -78,8 +80,14 @@ export interface ChangeRequests {
   create(data: NewChangeRequest): Promise<ChangeRequestRecord>;
   /** 回答を足し、申請の状態を変える（1つのトランザクション） */
   addReview(id: string, review: { userId: string; reviewerName: string; decision: ReviewDecision; comment: string | null }, status: ChangeRequestStatus): Promise<void>;
-  /** 取り下げる */
-  withdraw(id: string): Promise<void>;
+  /** 取り下げる（取り下げた日時を残す） */
+  withdraw(id: string, at: Date): Promise<void>;
+}
+
+/** サイン（自分のパスワードを入れ直すこと）を確かめる口（利用者のパスワードは認証が持つ） */
+export interface Signatures {
+  /** その利用者のパスワードと合うか */
+  matches(userId: string, password: string): Promise<boolean>;
 }
 
 /** 申請を審査できる人を数える口（利用者の表を読む） */

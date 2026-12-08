@@ -1,7 +1,7 @@
 // 認証の application の単体テスト（ポートを偽物にして、主な分かれ道だけ）
 import { describe, expect, test } from 'vitest';
 import type { AuthNotifier, AuthUser, Passwords, Tokens, Users } from './ports';
-import { makeAuthenticate, makeLogin } from './login';
+import { makeAuthenticate, makeCheckPassword, makeLogin } from './login';
 import { makeManageUsers } from './manageUsers';
 
 const alice: AuthUser & { passwordHash: string } = { id: 'u1', username: 'alice', role: 'ADMIN', passwordHash: 'hash:secret' };
@@ -35,8 +35,17 @@ function setup(opts: { driving?: boolean; admins?: string[] } = {}) {
   };
   const login = makeLogin({ users, passwords, tokens, sessions, notifier, isUserDriving: () => !!opts.driving });
   const authenticate = makeAuthenticate({ users, tokens, sessions });
-  return { login, authenticate, manage: makeManageUsers({ users, passwords, notifier }), calls };
+  return { login, authenticate, checkPassword: makeCheckPassword({ users, passwords }), manage: makeManageUsers({ users, passwords, notifier }), calls };
 }
+
+describe('設定の変更のサイン（本人のパスワード）', () => {
+  test('本人のパスワードと合うときだけ true。利用者がいないときも false', async () => {
+    const { checkPassword } = setup();
+    expect(await checkPassword(alice.id, 'secret')).toBe(true);
+    expect(await checkPassword(alice.id, 'bad')).toBe(false);
+    expect(await checkPassword('nobody', 'secret')).toBe(false);
+  });
+});
 
 describe('ログイン', () => {
   test('入力が無い・違う・手動操縦中は断る', async () => {

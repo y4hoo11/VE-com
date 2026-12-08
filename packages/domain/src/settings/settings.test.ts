@@ -126,11 +126,22 @@ describe('承認のルール', () => {
     expect(decideReview(request({ rank: 3, reviews: [{ userId: 'u2', decision: 'APPROVE' }] }), 'u3', 'APPROVE')).toEqual({ next: 'APPROVED' });
     expect(decideReview(request(), 'u2', 'REJECT')).toEqual({ next: 'REJECTED' });
   });
-  test('取り下げは本人が承認待ちのときだけ、反映は承認した管理者が承認済みのときだけ', () => {
+  test('変更待ちの申請は、承認はできないが、申請者以外の管理者なら承認した人も不承認にできる（SETTINGS-111）', () => {
+    const approved = request({ status: 'APPROVED', reviews: [{ userId: 'u2', decision: 'APPROVE' }] });
+    expect(decideReview(approved, 'u2', 'REJECT')).toEqual({ next: 'REJECTED' });
+    expect(decideReview(approved, 'u3', 'REJECT')).toEqual({ next: 'REJECTED' });
+    expect(decideReview(approved, 'u1', 'REJECT')).toEqual({ refusal: 'OWN_REQUEST' });
+    expect(decideReview(approved, 'u3', 'APPROVE')).toEqual({ refusal: 'NOT_PENDING' });
+    for (const status of ['REJECTED', 'WITHDRAWN', 'APPLIED'] as const) expect(decideReview(request({ status }), 'u2', 'REJECT')).toEqual({ refusal: 'NOT_PENDING' });
+  });
+  test('取り下げは本人が処理中（承認待ち・変更待ち）のときだけ、反映は承認した管理者が変更待ちのときだけ（変更済みは分けて断る）', () => {
     expect(decideWithdraw(request(), 'u2')).toBe('NOT_OWN_REQUEST');
-    expect(decideWithdraw(request({ status: 'APPROVED' }), 'u1')).toBe('NOT_PENDING');
+    expect(decideWithdraw(request({ status: 'APPROVED' }), 'u1')).toBeNull();
+    for (const status of ['REJECTED', 'WITHDRAWN', 'APPLIED'] as const) expect(decideWithdraw(request({ status }), 'u1')).toBe('NOT_OPEN');
     expect(decideWithdraw(request(), 'u1')).toBeNull();
     const approved = request({ status: 'APPROVED', reviews: [{ userId: 'u2', decision: 'APPROVE' }] });
+    expect(decideApply({ ...approved, status: 'APPLIED' }, 'u2')).toBe('ALREADY_APPLIED');
+    expect(decideApply({ ...approved, status: 'WITHDRAWN' }, 'u2')).toBe('NOT_APPROVED');
     expect(decideApply(request(), 'u2')).toBe('NOT_APPROVED');
     expect(decideApply(approved, 'u3')).toBe('NOT_APPROVER');
     expect(decideApply(approved, 'u2')).toBeNull();

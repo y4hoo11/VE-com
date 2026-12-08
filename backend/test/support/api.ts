@@ -12,7 +12,9 @@ export const USER_NAMES: Record<RoleName, string> = {
   OPERATOR: 'オペ太郎',
   VIEWER: '閲覧のみる子',
 };
-const PASSWORD = 'scenario-test-password';
+/** テストの利用者のパスワード（だれも同じ。設定の変更のサインにも使う） */
+export const TEST_PASSWORD = 'scenario-test-password';
+const PASSWORD = TEST_PASSWORD;
 
 export interface ApiResponse<T = unknown> {
   status: number;
