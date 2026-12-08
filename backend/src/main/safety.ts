@@ -3,7 +3,7 @@
 import { prisma } from '../shared/config/database';
 import { mqttClient } from '../shared/config/mqtt';
 import { systemClock } from '../shared/outbound/systemClock';
-import { consoleLogger } from '../shared/outbound/consoleLogger';
+import { loggerFor } from '../shared/outbound/logging';
 import type { SafetyEvent } from '../safety/application/events';
 import { makeEmergencyLatch } from '../safety/application/emergencyLatch';
 import { makeReportEmergency } from '../safety/application/reportEmergency';
@@ -31,7 +31,7 @@ function createSafety() {
   events.subscribe(notifySafetyEvent);
 
   // ---- ユースケース ----
-  const reportEmergency = makeReportEmergency({ latch, vehicles, vehicleLog, events, logger: consoleLogger });
+  const reportEmergency = makeReportEmergency({ latch, vehicles, vehicleLog, events, logger: loggerFor('safety') });
   const emergencyStop = makeRequestEmergencyStop({ latch, vehicles, commands, vehicleLog, events });
   const release = makeReleaseEmergency({ latch, vehicles, commands, pendingMoves: { pendingMove: (id) => pendingMoves.get(id) }, vehicleLog, events });
 

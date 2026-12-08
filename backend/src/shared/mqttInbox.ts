@@ -11,7 +11,8 @@
 // どの種類をどのコンテキストが受けるかは main/server.ts が登録する（shared からコンテキストを import しないため）。
 // トピックの形は docs/agv_protocol.md 2-2〜2-9
 import type { MqttClient } from 'mqtt';
-import { KeyedSerialQueue } from './keyedSerialQueue';
+import { KeyedSerialQueue, QueueTimeoutError } from './keyedSerialQueue';
+import { loggerFor } from './outbound/logging';
 
 /** 受け取り口。vehicleId はトピックの agv/{id}/… の id、message は JSON を読んだもの */
 export type MqttReceiver = (vehicleId: string, message: Record<string, unknown>) => Promise<void>;
@@ -26,7 +27,18 @@ export interface MqttRoute {
   discardsQueued?: readonly string[];
 }
 
-const logError = (e: unknown) => console.error('MQTTメッセージの処理エラー:', e);
+const log = loggerFor('shared');
+
+/** 車両からの知らせの処理の失敗・時間切れを書く（vehicleId はトピックの agv/{id}/…、kind は種類） */
+const logError = (e: unknown, where?: { key: string; tag: string | undefined }) => {
+  const vehicleId = where?.key;
+  const kind = where?.tag;
+  if (e instanceof QueueTimeoutError) {
+    log.warn({ event: 'MQTT_MESSAGE_TIMEOUT', msg: e.message, vehicleId, detail: { kind, ms: e.ms } });
+    return;
+  }
+  log.error({ event: 'MQTT_MESSAGE_FAILED', msg: `車両からの知らせ${kind ? `（${kind}）` : ''}の処理が失敗した`, vehicleId, err: e, ...(kind ? { detail: { kind } } : {}) });
+};
 
 export class MqttInbox {
   private readonly routes = new Map<string, MqttRoute>();
@@ -54,9 +66,9 @@ export class MqttInbox {
       const topics = this.topics;
       this.client.subscribe(topics, undefined, (err: Error | null) => {
         if (!err) {
-          console.log(`[MQTT] 購読開始: ${topics.join(', ')}`);
+          log.info({ event: 'MQTT_SUBSCRIBED', msg: `車両からの知らせの購読を始めた: ${topics.join(', ')}`, detail: { topics } });
         } else {
-          console.error('[MQTT] 購読エラー:', err);
+          log.error({ event: 'MQTT_SUBSCRIBE_FAILED', msg: '車両からの知らせを購読できなかった', err, detail: { topics } });
         }
       });
     };
@@ -79,7 +91,7 @@ export class MqttInbox {
       message = JSON.parse(payload.toString());
       route.onArrival?.(vehicleId, message);
     } catch (e) {
-      logError(e);
+      logError(e, { key: vehicleId, tag: kind });
       return;
     }
     for (const other of route.discardsQueued ?? []) this.queue.discard(vehicleId, other);
@@ -88,9 +100,9 @@ export class MqttInbox {
     if (mode === 'immediate') {
       // 列の外で、すぐ呼ぶ（受け取り口の最初の await までは、ここで同期に走る）
       try {
-        route.receive(vehicleId, message).catch(logError);
+        route.receive(vehicleId, message).catch((e) => logError(e, { key: vehicleId, tag: kind }));
       } catch (e) {
-        logError(e);
+        logError(e, { key: vehicleId, tag: kind });
       }
       return;
     }

@@ -4,6 +4,9 @@
 import type { MqttClient } from 'mqtt';
 import type { VehicleCommand } from '@ve-con/domain';
 import type { RemoteCommands } from '../application/ports';
+import { loggerFor } from '../../shared/outbound/logging';
+
+const log = loggerFor('remote-operation');
 
 /** 命令を、車両に送る形にする */
 export function toCommandPayload(c: VehicleCommand): object {
@@ -39,6 +42,6 @@ export class MqttRemoteCommands implements RemoteCommands {
   private publish(vehicleId: string, command: object) {
     const topic = `agv/${vehicleId}/command`;
     this.client.publish(topic, JSON.stringify(command));
-    console.log(`[MQTT送信] ${topic}:`, command);
+    log.info({ event: 'COMMAND_SENT', msg: `${topic} に命令を送った`, vehicleId, detail: { topic, command } });
   }
 }

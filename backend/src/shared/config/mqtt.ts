@@ -1,6 +1,9 @@
 // mqtt.ts
 import mqtt from 'mqtt';
 import dotenv from 'dotenv';
+import { loggerFor, redactUrl } from '../outbound/logging';
+
+const log = loggerFor('shared');
 
 dotenv.config();
 
@@ -19,7 +22,7 @@ let lastErrorText = '';
 
 mqttClient.on('connect', () => {
   lastErrorText = '';
-  console.log(' [MQTT] ブローカーに接続しました:', MQTT_BROKER_URL);
+  log.info({ event: 'MQTT_CONNECTED', msg: `中継（MQTT ブローカー）につながった: ${redactUrl(MQTT_BROKER_URL)}`, detail: { url: redactUrl(MQTT_BROKER_URL) } });
 });
 
 mqttClient.on('error', (err) => {
@@ -33,5 +36,5 @@ mqttClient.on('error', (err) => {
     code === 'ECONNREFUSED'
       ? '（ブローカーが起動していません。Docker の mosquitto が動いているか確認してください）'
       : '';
-  console.error(` [MQTT] 接続エラー: ${detail}${hint} ※再接続を続けます`);
+  log.error({ event: 'MQTT_CONNECT_FAILED', msg: `中継（MQTT ブローカー）につながらない: ${detail}${hint}（つなぎ直しを続ける）`, ...(typeof code === 'string' ? { detail: { code } } : {}) });
 });

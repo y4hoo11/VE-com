@@ -1,6 +1,7 @@
 // auth/outbound/authConfig.ts
 // 認証の設定（前は auth/config/auth.ts）。トークンの署名とパスワードのハッシュの出口が使う
 import dotenv from 'dotenv';
+import { loggerFor } from '../../shared/outbound/logging';
 
 dotenv.config();
 
@@ -8,7 +9,7 @@ dotenv.config();
 const secret = process.env.JWT_SECRET;
 
 if (!secret) {
-  console.error('[Auth] 環境変数 JWT_SECRET が設定されていません。backend/.env に追加してください');
+  loggerFor('auth').error({ event: 'CONFIG_MISSING', msg: '環境変数 JWT_SECRET が設定されていません。backend/.env に追加してください', detail: { name: 'JWT_SECRET' } });
   process.exit(1);
 }
 

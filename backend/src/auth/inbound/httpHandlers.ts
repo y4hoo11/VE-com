@@ -6,6 +6,9 @@ import type { Request, Response } from 'express';
 import type { makeLogin } from '../application/login';
 import type { ManageUsers, UserResult } from '../application/manageUsers';
 import { DUPLICATE_MESSAGES, LOGIN_MESSAGES, ME_NOT_FOUND, USER_HTTP_FAILURES as F, USER_REFUSALS } from '../wording';
+import { loggerFor, httpFailure } from '../../shared/outbound/logging';
+
+const log = loggerFor('auth');
 
 type Failure = keyof typeof F;
 
@@ -27,7 +30,7 @@ export function makeAuthHttpHandlers(deps: { login: ReturnType<typeof makeLogin>
       const { status, body } = await run();
       res.status(status).json(body);
     } catch (error) {
-      console.error(F[failure].log, error);
+      log.error(httpFailure(F[failure].log, error));
       res.status(500).json({ error: F[failure].error });
     }
   };
@@ -47,7 +50,7 @@ export function makeAuthHttpHandlers(deps: { login: ReturnType<typeof makeLogin>
         }
         res.json({ success: true, token: result.token, user: { id: result.user.id, username: result.user.username, role: result.user.role } });
       } catch (error) {
-        console.error('ログインエラー:', error);
+        log.error(httpFailure('ログインの処理が失敗した', error, req));
         res.status(500).json({ success: false, message: LOGIN_MESSAGES.failed });
       }
     },

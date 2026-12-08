@@ -27,11 +27,11 @@ export function makeReportEmergency(deps: {
   logger: Logger;
 }): ReportEmergency {
   return async ({ vehicleId, reason, code, source, raw }) => {
-    deps.logger.error(`[MQTT緊急検知] ${vehicleId}: ${reason}`);
+    deps.logger.error({ event: 'EMERGENCY_REPORTED', msg: `${vehicleId} が緊急停止を知らせてきた: ${reason}`, vehicleId, detail: { code, source } });
     deps.latch.record(vehicleId, code);
 
     if (!(await deps.vehicles.markEmergency(vehicleId))) {
-      deps.logger.warn(`[MQTT緊急検知] 未登録の車両 ${vehicleId} からの緊急停止のため、記録しませんでした`);
+      deps.logger.warn({ event: 'EMERGENCY_FROM_UNKNOWN_VEHICLE', msg: `登録されていない車両 ${vehicleId} からの緊急停止なので、車両の記録には残さなかった`, vehicleId });
       return;
     }
     const log = await deps.vehicleLog.write(vehicleId, { kind: 'EMERGENCY_REPORTED', reason, details: raw });

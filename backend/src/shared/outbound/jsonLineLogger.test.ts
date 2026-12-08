@@ -1,0 +1,126 @@
+// 開発者向けの記録の書き先（docs/architecture.md の 11.5）：標準出力は読める1行、ファイルは日ごとの1行 JSON、保存期間を過ぎたファイルを消す
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import type { LogEntry } from '../application/logger';
+import { LogSink, localIso, toReadableLine, toRecord } from './jsonLineLogger';
+import { makeLogFileCleanup } from './logging';
+
+let dir: string;
+let now: Date;
+let out: string[];
+let errOut: string[];
+const makeSink = () => new LogSink({ now: () => now, out: (l) => out.push(l), errOut: (l) => errOut.push(l) });
+const readLines = (name: string) =>
+  fs
+    .readFileSync(path.join(dir, name), 'utf-8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l));
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vecon-log-'));
+  now = new Date(2026, 11, 8, 10, 0, 0, 123);
+  out = [];
+  errOut = [];
+});
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+test('時刻は、ミリ秒と時差付きの ISO 8601 で書く', () => {
+  expect(localIso(now)).toMatch(/^2026-12-08T10:00:00\.123[+-]\d{2}:\d{2}$/);
+});
+
+test('ファイルには、11.5 の項目を1行の JSON で書く。コンテキストは口を作るときに付く', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  sink.logger('fleet-monitoring').warn({ event: 'MQTT_MESSAGE_TIMEOUT', msg: '時間切れ', vehicleId: 'AGV-01', detail: { kind: 'task' } });
+
+  const [line] = readLines('backend-2026-12-08.jsonl');
+  expect(line).toEqual({ time: localIso(now), level: 'warn', event: 'MQTT_MESSAGE_TIMEOUT', context: 'fleet-monitoring', vehicleId: 'AGV-01', msg: '時間切れ', detail: { kind: 'task' } });
+});
+
+test('例外は、名前・文・コード・スタックにして書く', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  const err = Object.assign(new Error('つながらない'), { code: 'ECONNREFUSED' });
+  sink.logger('shared').error({ event: 'DB_UNREACHABLE', msg: 'DB につながらなかった', err });
+
+  const [line] = readLines('backend-2026-12-08.jsonl');
+  expect(line.err).toMatchObject({ name: 'Error', message: 'つながらない', code: 'ECONNREFUSED' });
+  expect(line.err.stack).toContain('つながらない');
+});
+
+test('標準出力には、人が読める1行を出す。warn・error は標準エラーへ', () => {
+  const sink = makeSink();
+  sink.logger('dispatch').info({ event: 'TASK_ASSIGNED', msg: '割り当てた', taskId: 'T1', vehicleId: 'AGV-01' });
+  sink.logger('safety').warn({ event: 'WEB_ESTOP', msg: '止めた', vehicleId: 'AGV-02', userId: 'u1' });
+
+  expect(out).toEqual(['10:00:00.123 INFO dispatch TASK_ASSIGNED AGV-01 task:T1 割り当てた']);
+  expect(errOut).toEqual(['10:00:00.123 WARN safety WEB_ESTOP AGV-02 user:u1 止めた']);
+});
+
+test('startFiles を呼ぶまでは、ファイルを作らない（テストで記録のファイルを残さないため）', () => {
+  makeSink().logger('shared').info({ event: 'SERVER_STARTED', msg: '起動した' });
+  expect(fs.readdirSync(dir)).toEqual([]);
+});
+
+test('日が替わったら、新しいファイルに書く', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  sink.logger('shared').info({ event: 'SERVER_STARTED', msg: '1日目' });
+  now = new Date(2026, 11, 9, 0, 0, 0, 1);
+  sink.logger('shared').info({ event: 'SERVER_STARTED', msg: '2日目' });
+
+  expect(fs.readdirSync(dir).sort()).toEqual(['backend-2026-12-08.jsonl', 'backend-2026-12-09.jsonl']);
+  expect(readLines('backend-2026-12-09.jsonl').map((l) => l.msg)).toEqual(['2日目']);
+});
+
+test('SETTINGS-116 1日に1回、「ログの保存期間」を過ぎた日の開発者向けの記録を消す（今日を含めて保存期間の日数分を残す）', async () => {
+  // 「ログの保存期間」が 90 日で、今は 2026-12-08。記録の名前でないファイルは触らない
+  const sink = makeSink();
+  sink.startFiles(dir);
+  for (const name of ['backend-2026-09-09.jsonl', 'backend-2026-09-10.jsonl', 'backend-2026-12-08.jsonl', 'memo.txt']) fs.writeFileSync(path.join(dir, name), '');
+  const written: LogEntry[] = [];
+  const log = { info: (e: LogEntry) => void written.push(e), warn: () => {}, error: (e: LogEntry) => void written.push(e) };
+
+  await makeLogFileCleanup({ sink, retentionDays: async () => 90, log })();
+
+  expect(fs.readdirSync(dir).sort()).toEqual(['backend-2026-09-10.jsonl', 'backend-2026-12-08.jsonl', 'memo.txt']);
+  expect(written).toEqual([expect.objectContaining({ event: 'LOG_FILES_DELETED', detail: { days: 90, files: ['backend-2026-09-09.jsonl'] } })]);
+});
+
+test('保存期間を読めなくても、止まらずに記録に残す', async () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  const written: LogEntry[] = [];
+  const log = { info: () => {}, warn: () => {}, error: (e: LogEntry) => void written.push(e) };
+
+  await makeLogFileCleanup({ sink, retentionDays: async () => Promise.reject(new Error('DB につながらない')), log })();
+
+  expect(written.map((e) => e.event)).toEqual(['LOG_FILES_DELETE_FAILED']);
+});
+
+test('ファイルに書けないときは、標準出力にだけ出して続ける。続けて失敗しているあいだの知らせは1回だけ', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  fs.mkdirSync(path.join(dir, 'backend-2026-12-08.jsonl')); // 同じ名前のフォルダがあると書けない
+  const log = sink.logger('shared');
+  log.info({ event: 'SERVER_STARTED', msg: '1' });
+  log.info({ event: 'SERVER_STARTED', msg: '2' });
+
+  expect(out).toHaveLength(2);
+  expect(errOut.filter((l) => l.startsWith('記録のファイルに書けません'))).toHaveLength(1);
+});
+
+test('detail が JSON にできなくても、記録は捨てない', () => {
+  const cyclic: Record<string, unknown> = {};
+  cyclic.self = cyclic;
+  const record = toRecord(now, 'info', 'shared', { event: 'SERVER_STARTED', msg: '起動した', detail: cyclic });
+  expect(() => toReadableLine(record)).not.toThrow();
+
+  const sink = makeSink();
+  sink.startFiles(dir);
+  sink.logger('shared').info({ event: 'SERVER_STARTED', msg: '起動した', detail: cyclic });
+  expect(readLines('backend-2026-12-08.jsonl')[0].detail).toEqual({ unserializable: '[object Object]' });
+});

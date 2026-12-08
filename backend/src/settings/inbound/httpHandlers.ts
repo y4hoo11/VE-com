@@ -14,6 +14,9 @@ import type { makeChangeSettingDirectly } from '../application/changeSettingDire
 import type { ChangeRequestResult } from '../application/settingChanges';
 import { DIRECT_CHANGE_DEFAULT_REASON, SETTINGS_HTTP_FAILURES as F, type SettingsOperation } from '../wording';
 import { presentChangeRequest, presentChangeRequestResult, text } from './presenters';
+import { loggerFor, httpFailure } from '../../shared/outbound/logging';
+
+const log = loggerFor('settings');
 
 const actorOf = (req: Request): Actor => req.user!;
 
@@ -36,7 +39,7 @@ export function makeSettingsHttpHandlers(deps: {
       const { status, body } = presentChangeRequestResult(op, await run(), okStatus);
       res.status(status).json(body);
     } catch (e) {
-      console.error(F[op].log, e);
+      log.error(httpFailure(F[op].log, e));
       res.status(500).json({ error: F[op].error });
     }
   };
@@ -48,7 +51,7 @@ export function makeSettingsHttpHandlers(deps: {
         const { ops, values } = await queries.current();
         res.json({ ops, values });
       } catch (e) {
-        console.error(F.settings.log, e);
+        log.error(httpFailure(F.settings.log, e));
         res.status(500).json({ error: F.settings.error });
       }
     },
@@ -58,7 +61,7 @@ export function makeSettingsHttpHandlers(deps: {
       try {
         res.json((await queries.listChangeRequests(actorOf(req))).map(presentChangeRequest));
       } catch (e) {
-        console.error(F.list.log, e);
+        log.error(httpFailure(F.list.log, e, req));
         res.status(500).json({ error: F.list.error });
       }
     },

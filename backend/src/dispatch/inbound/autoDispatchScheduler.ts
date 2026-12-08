@@ -8,6 +8,9 @@
 import type { Clock } from '../../shared/application/clock';
 import type { DispatchEventPublisher } from '../application/events';
 import type { AutoWaitingReason, RunAutoDispatch } from '../application/runAutoDispatch';
+import { loggerFor } from '../../shared/outbound/logging';
+
+const log = loggerFor('dispatch');
 
 export interface AutoDispatchSchedulerDeps {
   run: RunAutoDispatch;
@@ -33,7 +36,11 @@ export class AutoDispatchScheduler {
     if (this.timer) return;
     this.deps.onRequest((reason) => this.kick(reason));
     this.timer = setInterval(() => this.kick('定期'), this.deps.intervalMs);
-    console.log(`[自動割り当て] 開始（${this.deps.intervalMs / 1000}秒ごとに見回り。ON/OFF は設定「自動割り当て」）`);
+    log.info({
+      event: 'WATCHER_STARTED',
+      msg: `自動割り当ての見回りを始めた（${this.deps.intervalMs / 1000}秒ごと。ON/OFF は設定「自動割り当て」）`,
+      detail: { watcher: 'auto-dispatch', intervalMs: this.deps.intervalMs },
+    });
     this.kick('起動');
   }
 
@@ -82,7 +89,7 @@ export class AutoDispatchScheduler {
         await this.runOnce();
       } while (this.again);
     } catch (e) {
-      console.error('[自動割り当て] エラー:', e);
+      log.error({ event: 'AUTO_ASSIGN_FAILED', msg: '自動割り当ての見回りが失敗した', err: e });
     } finally {
       this.running = false;
     }
