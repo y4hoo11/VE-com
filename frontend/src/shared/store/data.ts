@@ -277,6 +277,8 @@ export const REQ_STATUS: Record<ReqStatus, { label: string; cls: string }> = {
 
 export interface Review {
   name: string;
+  /** 回答した利用者の ID（削除された利用者は null） */
+  userId: string | null;
   decision: 'APPROVE' | 'REJECT';
   comment: string;
   at: number;
@@ -296,7 +298,12 @@ export interface ChangeRequest {
   status: ReqStatus;
   direct: boolean; // 管理者が申請なしで変更した記録
   requester: string;
+  /** 申請者の利用者 ID（本人かどうかは名前ではなくこれで見る。名前は変えられるため。SETTINGS-097） */
+  requesterId: string | null;
   reviews: Review[];
+  /** 承認した管理者の数と、要る承認の数（運行管理システムが数える。SETTINGS-090） */
+  approvals: number;
+  approvalsNeeded: number;
   appliedValue: string | null;
   appliedBy: string | null;
   signature: string | null;
@@ -305,4 +312,45 @@ export interface ChangeRequest {
   updatedAt: number;
 }
 export const approvalsOf = (r: ChangeRequest) => r.reviews.filter((v) => v.decision === 'APPROVE');
-export const isOpenReq = (r: ChangeRequest) => r.status === 'PENDING' || r.status === 'APPROVED';
+export const isOpenReq = (r: { status: ReqStatus }) => r.status === 'PENDING' || r.status === 'APPROVED';
+/** 自分の申請か。名前ではなく利用者 ID で見る（名前は変えられるため。SETTINGS-097・099） */
+export const isMyReq = (r: ChangeRequest, userId: string) => r.requesterId === userId;
+
+/**
+ * 申請の一覧の並び（運行管理システムと同じ。domain の orderChangeRequests。SETTINGS-074・102）。
+ * 処理中の申請を先に、申請した日時の古い順。そのあとに、終わった申請と直接の変更の記録を、申請した日時の新しい順
+ */
+export function orderReqs<T extends { status: ReqStatus; at: number }>(list: readonly T[]): T[] {
+  const open = list.filter(isOpenReq).sort((a, b) => a.at - b.at);
+  const done = list.filter((r) => !isOpenReq(r)).sort((a, b) => b.at - a.at);
+  return [...open, ...done];
+}
+
+/** 処理中の申請の要約（だれの申請でも、全員が見られる。理由などの中身は無い。SETTINGS-082） */
+export interface OpenReqSummary {
+  key: string;
+  label: string;
+  status: ReqStatus;
+  requester: string;
+  at: number;
+}
+
+/** 項目を最後に変えた人と日時（SETTINGS-100）。変えた人が消されていれば by が null */
+export interface SettingChange {
+  by: string | null;
+  at: number;
+}
+
+/** 申請のお知らせ（運行管理システムが利用者ごとに残す。REJECTED: 自分の申請が不承認になった。APPLIED: 設定が変わった） */
+export interface SettingNotice {
+  id: string;
+  kind: 'REJECTED' | 'APPLIED';
+  requestId: string;
+  key: string;
+  label: string;
+  before: string;
+  after: string;
+  by: string;
+  comment: string | null;
+  at: number;
+}

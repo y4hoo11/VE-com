@@ -10,17 +10,20 @@ import {
 } from './settingItems.js';
 import { checkBatteryOrder, checkSettingValue } from './validation.js';
 import {
+  approvalCount,
   approvalsNeeded,
   canChangeDirectly,
   CHANGE_REQUEST_PLEDGES,
   CHANGE_REQUEST_TEXT_MAX,
   lacksApprovers,
+  orderChangeRequests,
   decideApply,
   decideReview,
   decideSubmit,
   decideWithdraw,
   readReviewDecision,
   seesAllChangeRequests,
+  waitsForAdmin,
   type ChangeRequestSummary,
 } from './approvals.js';
 
@@ -145,5 +148,39 @@ describe('承認のルール', () => {
     expect(decideApply(request(), 'u2')).toBe('NOT_APPROVED');
     expect(decideApply(approved, 'u3')).toBe('NOT_APPROVER');
     expect(decideApply(approved, 'u2')).toBeNull();
+  });
+});
+
+describe('対応を待つ申請', () => {
+  test('承認待ちは、自分の申請でなく、まだ回答していないとき。変更待ちは、自分が承認したとき。終わった申請は待たない', () => {
+    expect(waitsForAdmin(request(), 'u2')).toBe(true);
+    expect(waitsForAdmin(request(), 'u1')).toBe(false);
+    expect(waitsForAdmin(request({ rank: 3, reviews: [{ userId: 'u2', decision: 'APPROVE' }] }), 'u2')).toBe(false);
+    expect(waitsForAdmin(request({ rank: 3, reviews: [{ userId: 'u2', decision: 'APPROVE' }] }), 'u3')).toBe(true);
+    const approved = request({ status: 'APPROVED', reviews: [{ userId: 'u2', decision: 'APPROVE' }] });
+    expect(waitsForAdmin(approved, 'u2')).toBe(true);
+    expect(waitsForAdmin(approved, 'u3')).toBe(false);
+    expect(waitsForAdmin(request({ status: 'REJECTED' }), 'u2')).toBe(false);
+  });
+});
+
+describe('申請の一覧', () => {
+  test('承認した数は、不承認の回答を数えない', () => {
+    expect(approvalCount(request())).toBe(0);
+    expect(approvalCount(request({ rank: 3, reviews: [{ userId: 'u2', decision: 'APPROVE' }, { userId: 'u3', decision: 'REJECT' }] }))).toBe(1);
+  });
+
+  test('処理中を古い順に先に、終わった申請と直接の変更を新しい順にあとに並べる', () => {
+    const at = (m: number) => new Date(Date.UTC(2026, 11, 3, 10, m));
+    const list = [
+      { id: 'a', status: 'REJECTED' as const, createdAt: at(0) },
+      { id: 'b', status: 'APPROVED' as const, createdAt: at(2) },
+      { id: 'c', status: 'APPLIED' as const, createdAt: at(5) },
+      { id: 'd', status: 'PENDING' as const, createdAt: at(1) },
+      { id: 'e', status: 'APPLIED' as const, createdAt: at(10).toISOString() },
+    ];
+    expect(orderChangeRequests(list).map((r) => r.id)).toEqual(['d', 'b', 'e', 'c', 'a']);
+    // 元の配列は変えない
+    expect(list.map((r) => r.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
   });
 });

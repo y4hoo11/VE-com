@@ -77,9 +77,15 @@ router.post('/settings/direct', requireRole('ADMIN'), settingsApi.direct);
 
 // 設定変更の申請API（申請は ADMIN と OPERATOR、承認・変更は ADMIN）
 router.get('/change-requests', settingsApi.list);
+router.get('/change-requests/waiting-count', settingsApi.waitingCount);
+router.get('/change-requests/open', settingsApi.open); // 処理中の申請の要約（全員。SETTINGS-082）
 router.post('/change-requests', canOperate, settingsApi.submit);
 router.post('/change-requests/:id/review', requireRole('ADMIN'), settingsApi.review);
 router.post('/change-requests/:id/withdraw', canOperate, settingsApi.withdraw);
 router.post('/change-requests/:id/apply', requireRole('ADMIN'), settingsApi.apply);
+
+// 申請のお知らせAPI（全員。自分あてのものだけ）
+router.get('/notices', settingsApi.notices);
+router.post('/notices/read', settingsApi.readNotices);
 
 export default router;

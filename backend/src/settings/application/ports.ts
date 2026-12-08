@@ -1,16 +1,29 @@
 // settings/application/ports.ts
 // 設定と承認の application が外を呼ぶ口（ポート）。実装は settings/outbound/、組み立ては main/settings.ts（docs/architecture.md の 11・12章）。
 // application は Prisma・Express・socket.io を import しない。
-// ロック：申請の承認・取り下げは、読んでから条件を付けずに書く（前の changeRequestController.ts と同じ。同時に操作されたときの扱いは変えていない）
+// ロック（ほぼ同時の操作。SETTINGS-080・081・087〜089・101・112）：申請・承認・不承認・取り下げ・反映・直接の変更は、
+//   UnitOfWork の中でロックを取ってから、読み直して確かめ、書く。あとから来た操作は、先の操作が終わるのを待ち、その結果を読んで判断する。
+//   ロックを取る順番は、いつも 項目 → 申請（デッドロックを避けるため。shared/application/unitOfWork.ts）
 import type { ChangeRequestStatus, ReviewDecision, SettingKey, StoredSettings } from '@ve-con/domain';
 import type { UnitOfWork } from '../../shared/application/unitOfWork';
 
 export type { Clock } from '../../shared/application/clock';
 
+/** 項目を最後に変えた人と日時（SETTINGS-100）。変えた人が消された・記録が無いときは byName が null */
+export interface SettingChange {
+  byName: string | null;
+  at: Date;
+}
+
 /** 保存されている設定の値を読む口（system_settings） */
 export interface SettingsStore {
   /** 申請できる全項目のうち、保存されているもの */
   readStored(): Promise<StoredSettings>;
+}
+
+/** 項目ごとに、最後に変えた人と日時を読む口（一度も変えていない項目は入らない） */
+export interface SettingChanges {
+  readChanges(): Promise<Partial<Record<SettingKey, SettingChange>>>;
 }
 
 /** 申請への回答（承認・不承認）。画面に返す項目 */
@@ -70,18 +83,41 @@ export interface NewChangeRequest {
   applied?: { direct: true; appliedValue: string; appliedByName: string; signature: string; appliedAt: Date };
 }
 
-/** 申請を読み書きする口（トランザクションの外） */
+/** 申請を読む口（トランザクションの外。書くのは SettingsRepositories） */
 export interface ChangeRequests {
   /** 新しい順に最大 limit 件。requestedBy を渡すと、その人の申請だけ */
   list(filter: { requestedBy?: string; limit: number }): Promise<ChangeRequestRecord[]>;
   find(id: string): Promise<ChangeRequestRecord | null>;
-  /** その項目に処理中（承認待ち・承認済み）の申請があるか */
-  hasOpen(key: SettingKey): Promise<boolean>;
-  create(data: NewChangeRequest): Promise<ChangeRequestRecord>;
-  /** 回答を足し、申請の状態を変える（1つのトランザクション） */
-  addReview(id: string, review: { userId: string; reviewerName: string; decision: ReviewDecision; comment: string | null }, status: ChangeRequestStatus): Promise<void>;
-  /** 取り下げる（取り下げた日時を残す） */
-  withdraw(id: string, at: Date): Promise<void>;
+  /** 処理中（承認待ち・変更待ち）の申請すべて */
+  listOpen(): Promise<ChangeRequestRecord[]>;
+}
+
+/** 申請のお知らせの種類（REJECTED: 自分の申請が不承認になった。APPLIED: 設定が変わった） */
+export type SettingNoticeKind = 'REJECTED' | 'APPLIED';
+
+/** 利用者ごとの申請のお知らせ。中身は申請から作る（SETTINGS-091・092・115） */
+export interface SettingNoticeRecord {
+  id: string;
+  userId: string;
+  kind: SettingNoticeKind;
+  createdAt: Date;
+  request: ChangeRequestRecord;
+}
+
+/** お知らせを読む・読んだ印を付ける口（トランザクションの外。作るのは SettingsRepositories） */
+export interface SettingNotices {
+  /** その人のまだ読んでいないお知らせのうち、since より後に作ったもの。新しい順 */
+  listUnread(userId: string, since: Date): Promise<SettingNoticeRecord[]>;
+  /** その人のお知らせに、読んだ印を付ける（ほかの人のお知らせの id は無視する） */
+  markRead(userId: string, ids: readonly string[], at: Date): Promise<void>;
+}
+
+/** 知らせる相手を選ぶ口（利用者の表を読む） */
+export interface Recipients {
+  /** その人を除いた管理者の利用者 ID */
+  adminsExcept(userId: string): Promise<string[]>;
+  /** その人を除いた全員（管理者・オペレーター・閲覧者）の利用者 ID */
+  everyoneExcept(userId: string): Promise<string[]>;
 }
 
 /** サイン（自分のパスワードを入れ直すこと）を確かめる口（利用者のパスワードは認証が持つ） */
@@ -96,13 +132,28 @@ export interface Approvers {
   countAdminsExcept(userId: string): Promise<number>;
 }
 
-/** 設定を書き換えるトランザクションの中で使う口 */
-export interface SettingsRepositories {
+/** 設定と申請を書き換えるトランザクションの中で使う口（読むのも、ロックのあとはこの口から） */
+export interface SettingsRepositories extends SettingsStore {
+  /**
+   * 項目をロックする（トランザクションが終わるまで、同じ項目の申請・直接の変更・反映は待つ）。
+   * 電池の2つ（battWarn・battMin）は、互いの値で決まりを確かめるので、同じロックにする
+   */
+  lockSetting(key: SettingKey): Promise<void>;
+  /** 申請の行をロックしてから読む（トランザクションが終わるまで、その申請へのほかの操作は待つ）。無ければ null */
+  lockRequest(id: string): Promise<ChangeRequestRecord | null>;
+  /** その項目に処理中（承認待ち・承認済み）の申請があるか */
+  hasOpen(key: SettingKey): Promise<boolean>;
+  /** 回答を足し、申請の状態を変える */
+  addReview(id: string, review: { userId: string; reviewerName: string; decision: ReviewDecision; comment: string | null }, status: ChangeRequestStatus): Promise<void>;
+  /** 取り下げる（取り下げた日時を残す） */
+  withdraw(id: string, at: Date): Promise<void>;
   /** 設定の値を書く（無ければ作る） */
   writeSetting(key: SettingKey, value: string, userId: string): Promise<void>;
   /** 申請を反映済みにする */
   markApplied(id: string, applied: { appliedValue: string; appliedByName: string; signature: string; appliedAt: Date }): Promise<void>;
   createChangeRequest(data: NewChangeRequest): Promise<ChangeRequestRecord>;
+  /** 申請のお知らせを、受け取る人ごとに作る。before より前に作ったお知らせは消す（30 日で消す。2026-12-08 に決めた） */
+  createNotices(kind: SettingNoticeKind, requestId: string, userIds: readonly string[], cleanBefore: Date): Promise<SettingNoticeRecord[]>;
 }
 
 export type SettingsUnitOfWork = UnitOfWork<SettingsRepositories>;

@@ -7,7 +7,7 @@ import { settings } from './settings';
 import { logSink, makeLogFileCleanup } from '../shared/outbound/logging';
 import { log } from '../shared/log';
 
-// 日付が替わって、その日の最初の記録を書いたら、設定「ログの保存期間」を過ぎた日のファイルを消す（SETTINGS-116）。
+// 日付が替わって、その日の最初の記録を書いたら、設定「ログの保存期間」を過ぎた日のファイルを消す（SETTINGS-118）。
 // 起動した日も、最初の記録で消す。消し終わるのを、記録を書く処理は待たない
 const deleteOldLogFiles = makeLogFileCleanup({ sink: logSink, retentionDays: () => settings.queries.logRetentionDays(), log });
 logSink.onNewDay(() => void deleteOldLogFiles());

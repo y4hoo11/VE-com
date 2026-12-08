@@ -143,3 +143,38 @@ export function decideApply(request: ChangeRequestSummary, userId: string): Appl
 
 /** L3 の項目は、管理者でも申請と2人の承認が必要（直接は変えられない） */
 export const canChangeDirectly = (item: SettingItem): boolean => item.rank < 3;
+
+// ---- 対応を待つ申請（SETTINGS-077・097） ----
+
+/**
+ * その管理者の対応を待っている申請か。承認待ちで、自分の申請でなく、まだ回答していないもの（審査を待つ）と、
+ * 変更待ちで、自分が承認したもの（反映を待つ）。自分の申請かどうかは、名前ではなく利用者で決める（名前は変えられるため）
+ */
+export function waitsForAdmin(request: ChangeRequestSummary, userId: string): boolean {
+  if (request.status === ChangeRequestStatus.PENDING) {
+    return request.requestedByUserId !== userId && !request.reviews.some((v) => v.userId === userId);
+  }
+  if (request.status === ChangeRequestStatus.APPROVED) {
+    return request.reviews.some((v) => v.userId === userId && v.decision === ReviewDecision.APPROVE);
+  }
+  return false;
+}
+
+// ---- 申請の一覧（SETTINGS-090・102） ----
+
+/** 承認した管理者の数（不承認の回答は数えない）。要る数は approvalsNeeded（SETTINGS-090） */
+export const approvalCount = (request: Pick<ChangeRequestSummary, 'reviews'>): number => request.reviews.filter((v) => v.decision === ReviewDecision.APPROVE).length;
+
+/** 処理中（承認待ち・変更待ち）の申請か */
+export const isOpenChangeRequest = (status: ChangeRequestStatus): boolean => OPEN_CHANGE_REQUEST_STATUSES.includes(status);
+
+/**
+ * 申請の一覧の並び（SETTINGS-074・102。2026-12-04 に決めた）。
+ * 処理中の申請を先に、申請した日時の古い順（待っている時間が長い順）。そのあとに、終わった申請と直接の変更の記録を、申請した日時の新しい順
+ */
+export function orderChangeRequests<T extends { status: ChangeRequestStatus; createdAt: Date | string }>(list: readonly T[]): T[] {
+  const at = (r: T): number => new Date(r.createdAt).getTime();
+  const open = list.filter((r) => isOpenChangeRequest(r.status)).sort((a, b) => at(a) - at(b));
+  const done = list.filter((r) => !isOpenChangeRequest(r.status)).sort((a, b) => at(b) - at(a));
+  return [...open, ...done];
+}

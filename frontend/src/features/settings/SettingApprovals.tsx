@@ -24,7 +24,7 @@ export function SettingApprovals() {
     const r = s.requests.find((x) => x.id === rid);
     const item = r && settingItem(r.key);
     if (!r || !item) return <NotFound text={s.loaded ? '申請が見つかりません。' : '読み込み中です…'} />;
-    const iApproved = approvalsOf(r).some((v) => v.name === s.user.name);
+    const iApproved = approvalsOf(r).some((v) => v.userId === s.user.id);
     return r.status === 'APPROVED' && iApproved ? <ChangeView key={r.id} item={item} req={r} /> : <ReviewView key={r.id} r={r} item={item} />;
   }
   return <ApprovalList />;
@@ -44,8 +44,12 @@ function NotFound({ text }: { text: string }) {
 // ---------------------------------------------------------------
 function ApprovalList() {
   const s = useStore();
-  const me = s.user.name;
+  const me = s.user.id; // 本人かどうかは利用者 ID で見る（名前は変えられるため。SETTINGS-097）
+  // 運行管理システムは、処理中を古い順に先に、終わった申請と直接の変更の記録を新しい順に返す（SETTINGS-074・102）
   const history = s.requests.filter((r) => !isOpenReq(r)).slice(0, 50);
+  // 処理中の申請がある項目を、申請した日時の古い順（待っている時間が長い順）に先に並べ、ほかの項目は設定項目の順のまま（SETTINGS-102）
+  const openAt = (key: string) => openFor(s.requests, key)?.at ?? Infinity;
+  const items = [...SETTING_ITEMS].sort((a, b) => openAt(a.key) - openAt(b.key));
   return (
     <div className="space-y-3">
       <Card title="申請の承認">
@@ -60,10 +64,10 @@ function ApprovalList() {
             </tr>
           </thead>
           <tbody>
-            {SETTING_ITEMS.map((item) => {
+            {items.map((item) => {
               const r = openFor(s.requests, item.key);
               const ok = r ? approvalsOf(r) : [];
-              const mine = ok.some((v) => v.name === me);
+              const mine = ok.some((v) => v.userId === me);
               const toChange = r?.status === 'APPROVED' && mine;
               return (
                 <tr key={item.key} className={cx('border-b border-slate-100 align-top dark:border-slate-800', toChange && 'bg-blue-50/60 dark:bg-blue-950/30')}>
@@ -84,7 +88,7 @@ function ApprovalList() {
                         <div className="flex flex-wrap items-center gap-2">
                           <ReqChip status={r.status} />
                           <span className="text-xs text-slate-500">
-                            承認 {ok.length}/{needApprovals(r.rank)}
+                            承認 {r.approvals}/{r.approvalsNeeded}
                           </span>
                         </div>
                         <div className="mt-1 text-xs text-slate-600 dark:text-slate-300">
@@ -116,14 +120,14 @@ function ApprovalList() {
         </table>
       </Card>
 
-      <Card title={<>変更の記録 <span className="text-xs font-normal text-slate-500">新しい順に 50 件</span></>}>
+      <Card title={<>変更の記録 <span className="text-xs font-normal text-slate-500">申請した日時の新しい順に 50 件</span></>}>
         {!history.length ? (
           <div className="p-6 text-center text-sm text-slate-400">まだ記録はありません</div>
         ) : (
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs text-slate-500 dark:bg-slate-800">
               <tr>
-                <th className="px-4 py-2">日時</th>
+                <th className="px-4 py-2">申請日時</th>
                 <th className="py-2">項目</th>
                 <th className="py-2">内容</th>
                 <th className="py-2">結果</th>
@@ -135,7 +139,7 @@ function ApprovalList() {
             <tbody>
               {history.map((r) => (
                 <tr key={r.id} className="border-b border-slate-100 align-top last:border-b-0 dark:border-slate-800">
-                  <td className="px-4 py-2 whitespace-nowrap text-slate-500">{fmtDT(r.appliedAt ?? r.updatedAt)}</td>
+                  <td className="px-4 py-2 whitespace-nowrap text-slate-500">{fmtDT(r.at)}</td>
                   <td className="py-2 pr-3">
                     <Tag tone={RANKS[r.rank].tone}>{RANKS[r.rank].short}</Tag> {r.label}
                   </td>
@@ -143,9 +147,13 @@ function ApprovalList() {
                     {fmtSetting(r.key, r.cur)} → <b>{fmtSetting(r.key, r.appliedValue ?? r.value)}</b>
                   </td>
                   <td className="py-2 pr-3">
-                    <ReqChip status={r.status} />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <ReqChip status={r.status} />
+                      {/* 直接の変更には印を付ける（SETTINGS-074） */}
+                      {r.direct && <Tag tone="gray">直接の変更</Tag>}
+                    </div>
                   </td>
-                  <td className="py-2 pr-3">{r.direct ? <span className="text-slate-400">—（直接変更）</span> : r.requester}</td>
+                  <td className="py-2 pr-3">{r.direct ? <span className="text-slate-400">—</span> : r.requester}</td>
                   <td className="py-2 pr-3 text-xs">
                     {r.reviews.length
                       ? r.reviews.map((v) => (
@@ -215,15 +223,15 @@ function RequestDetail({ r, item }: { r: ChangeRequest; item: SettingItem }) {
 
 function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
   const s = useStore();
-  const me = s.user.name;
+  const me = s.user.id; // 本人かどうかは利用者 ID で見る（名前は変えられるため。SETTINGS-097）
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const ok = approvalsOf(r);
-  const need = needApprovals(r.rank);
-  const reviewed = r.reviews.some((v) => v.name === me);
-  const canReview = r.status === 'PENDING' && r.requester !== me && !reviewed;
+  const need = r.approvalsNeeded; // 運行管理システムが返す（SETTINGS-090）
+  const reviewed = r.reviews.some((v) => v.userId === me);
+  const canReview = r.status === 'PENDING' && r.requesterId !== me && !reviewed;
   // 変更待ちの申請は、承認はできないが、申請者以外の管理者なら不承認にして止められる（SETTINGS-111）
-  const canReject = canReview || (r.status === 'APPROVED' && r.requester !== me);
+  const canReject = canReview || (r.status === 'APPROVED' && r.requesterId !== me);
 
   const decide = async (decision: 'APPROVE' | 'REJECT') => {
     setBusy(true);
@@ -235,9 +243,9 @@ function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
   };
 
   let state: ReactNode = null;
-  if (r.status === 'PENDING' && r.requester === me) state = '自分の申請は承認・不承認できません。';
+  if (r.status === 'PENDING' && r.requesterId === me) state = '自分の申請は承認・不承認できません。';
   else if (r.status === 'PENDING' && reviewed) state = `承認済み（${ok.length}/${need}）`;
-  else if (r.status === 'APPROVED') state = `変更は ${ok.map((v) => v.name).join('、')} が行います。${r.requester !== me ? '止めるときは、理由を付けて不承認にできます。' : ''}`;
+  else if (r.status === 'APPROVED') state = `変更は ${ok.map((v) => v.name).join('、')} が行います。${r.requesterId !== me ? '止めるときは、理由を付けて不承認にできます。' : ''}`;
   else if (r.status !== 'PENDING') state = '処理済みの申請です。';
 
   return (

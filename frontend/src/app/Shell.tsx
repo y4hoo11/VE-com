@@ -237,7 +237,7 @@ function BellPop() {
       <div className="mb-2 flex items-center">
         <b>通知</b>
         <div className="flex-1" />
-        <button type="button" className="text-xs text-blue-600 hover:underline" onClick={() => { s.notes.forEach((n) => (n.read = true)); markReqRead(req.filter((n) => !n.action).map((n) => n.key)); emit(); }}>
+        <button type="button" className="text-xs text-blue-600 hover:underline" onClick={() => { s.notes.forEach((n) => (n.read = true)); markReqRead(req.filter((n) => !n.action)); emit(); }}>
           すべて既読にする
         </button>
       </div>
@@ -255,7 +255,7 @@ function BellPop() {
               type="button"
               key={n.key}
               onClick={() => {
-                if (!n.action) markReqRead([n.key]);
+                if (!n.action) markReqRead([n]);
                 closePop();
                 nav(n.link);
               }}

@@ -11,7 +11,7 @@ export const logSink = new LogSink();
 export const loggerFor = (context: LogContext): Logger => logSink.logger(context);
 
 /**
- * 設定「ログの保存期間」を過ぎた日の記録のファイルを消す（SETTINGS-116）。日付が替わって、その日の最初の記録を書いたときに呼ぶ（main/app.ts）。
+ * 設定「ログの保存期間」を過ぎた日の記録のファイルを消す（SETTINGS-118）。日付が替わって、その日の最初の記録を書いたときに呼ぶ（main/app.ts）。
  * 消せなくても運行は止めず、記録に残す
  */
 export function makeLogFileCleanup(deps: { sink: LogSink; retentionDays: () => Promise<number>; log: Logger }) {
