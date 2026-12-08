@@ -56,10 +56,10 @@ test('例外は、名前・文・コード・スタックにして書く', () =>
 test('標準出力には、人が読める1行を出す。warn・error は標準エラーへ', () => {
   const sink = makeSink();
   sink.logger('dispatch').info({ event: 'TASK_ASSIGNED', msg: '割り当てた', taskId: 'T1', vehicleId: 'AGV-01' });
-  sink.logger('safety').warn({ event: 'WEB_ESTOP', msg: '止めた', vehicleId: 'AGV-02', userId: 'u1' });
+  sink.logger('safety').error({ event: 'WEB_ESTOP', msg: '止めた', vehicleId: 'AGV-02', userId: 'u1' });
 
   expect(out).toEqual(['10:00:00.123 INFO dispatch TASK_ASSIGNED AGV-01 task:T1 割り当てた']);
-  expect(errOut).toEqual(['10:00:00.123 WARN safety WEB_ESTOP AGV-02 user:u1 止めた']);
+  expect(errOut).toEqual(['10:00:00.123 ERROR safety WEB_ESTOP AGV-02 user:u1 止めた']);
 });
 
 test('startFiles を呼ぶまでは、ファイルを作らない（テストで記録のファイルを残さないため）', () => {
@@ -231,8 +231,8 @@ test('例外の付いていない記録（状態の変化・緊急停止・命�
   const safety = sink.logger('safety');
   safety.error({ event: 'EMERGENCY_REPORTED', msg: 'AGV-01 が緊急停止を知らせてきた: 非常停止ボタン', vehicleId: 'AGV-01' });
   safety.error({ event: 'EMERGENCY_REPORTED', msg: 'AGV-01 が緊急停止を知らせてきた: 非常停止ボタン', vehicleId: 'AGV-01' });
-  safety.warn({ event: 'WEB_ESTOP', msg: '画面から AGV-01 の緊急停止を受けた', vehicleId: 'AGV-01', userId: 'u1' });
-  safety.warn({ event: 'WEB_ESTOP', msg: '画面から AGV-01 の緊急停止を受けた', vehicleId: 'AGV-01', userId: 'u1' });
+  safety.error({ event: 'WEB_ESTOP', msg: '画面から AGV-01 の緊急停止を受けた', vehicleId: 'AGV-01', userId: 'u1' });
+  safety.error({ event: 'WEB_ESTOP', msg: '画面から AGV-01 の緊急停止を受けた', vehicleId: 'AGV-01', userId: 'u1' });
 
   expect(readLines('backend-2026-12-08.jsonl')).toHaveLength(6);
 });

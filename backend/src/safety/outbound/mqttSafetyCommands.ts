@@ -17,7 +17,7 @@ export class MqttSafetyCommands implements SafetyCommands {
     const topic = `agv/${vehicleId}/command`;
     const command = { action: 'EMERGENCY_STOP' };
     this.client.publish(topic, JSON.stringify(command));
-    log.warn({ event: 'COMMAND_SENT', msg: `${vehicleId} に緊急停止の命令を送った`, vehicleId, detail: { topic, command } });
+    log.info({ event: 'COMMAND_SENT', msg: `${vehicleId} に緊急停止の命令を送った`, vehicleId, detail: { topic, command } });
   }
 
   pause(vehicleId: string) {

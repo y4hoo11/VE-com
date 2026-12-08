@@ -24,7 +24,7 @@ export function makeSafetySocketHandlers(deps: { emergencyStop: RequestEmergency
       const vehicleId = getVehicleId(data);
       if (!vehicleId) return ack?.({ ok: false, error: SAFETY_ERRORS.NO_VEHICLE_ID });
       try {
-        log.warn({ event: 'WEB_ESTOP', msg: `画面から ${vehicleId} の緊急停止を受けた`, vehicleId, userId: user.id });
+        log.error({ event: 'WEB_ESTOP', msg: `画面から ${vehicleId} の緊急停止を受けた`, vehicleId, userId: user.id });
         ack?.(presentEmergencyStop(await deps.emergencyStop({ vehicleId, actorName: user.username })));
       } catch (e) {
         log.error(socketFailure('緊急停止の処理が失敗した', e, user, vehicleId));
