@@ -98,3 +98,4 @@
       fps: 10.0
       jpeg_quality: 70
       calib_file: ""               # 空なら agv_main/config/camera_calib.yaml（launch が入れる）
+      http_port: 8092              # 画面のカメラの映像 http://<ラズパイ>:8092/video（自律走行PC を通さない。0 = 配信しない）
