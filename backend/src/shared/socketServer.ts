@@ -8,6 +8,7 @@
 import type { Server as HttpServer } from 'http';
 import { Server, type Socket } from 'socket.io';
 import type { AuthUser } from './types/express';
+import { log } from './log';
 
 /** トークンを確かめて利用者を返す（不正なら null） */
 export type Authenticate = (token: string) => Promise<AuthUser | null>;
@@ -44,17 +45,17 @@ class SocketServer {
           next();
         })
         .catch((e) => {
-          console.error('[WebSocket] 認証エラー:', e);
+          log.error({ event: 'SOCKET_AUTH_FAILED', msg: '画面の接続の認証が失敗した', err: e });
           next(new Error('auth_failed'));
         });
     });
 
     this.io.on('connection', (socket: Socket) => {
       const user = socket.data.user as AuthUser;
-      console.log(`[WebSocket] フロントエンド接続: ${socket.id} (${user.username})`);
+      log.info({ event: 'SOCKET_CONNECTED', msg: `画面がつながった: ${socket.id}`, userId: user.id, detail: { socketId: socket.id } });
       for (const h of this.handlers) h(socket, user);
-      socket.on('disconnect', () => {
-        console.log(`[WebSocket] クライアント切断: ${socket.id}`);
+      socket.on('disconnect', (reason) => {
+        log.info({ event: 'SOCKET_DISCONNECTED', msg: `画面が切れた: ${socket.id}`, userId: user.id, detail: { socketId: socket.id, reason } });
       });
     });
   }

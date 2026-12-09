@@ -4,6 +4,7 @@
 // つながっていない間に送った命令は、mqtt.js が覚えておき、つながったときに送る
 import type { MqttClient } from 'mqtt';
 import type { SafetyCommands } from '../application/ports';
+import { log } from '../log';
 
 export class MqttSafetyCommands implements SafetyCommands {
   constructor(private readonly client: MqttClient) {}
@@ -13,8 +14,10 @@ export class MqttSafetyCommands implements SafetyCommands {
   }
 
   emergencyStop(vehicleId: string) {
-    this.client.publish(`agv/${vehicleId}/command`, JSON.stringify({ action: 'EMERGENCY_STOP' }));
-    console.warn(`[MQTT送信] ${vehicleId} に緊急停止コマンドを発行しました`);
+    const topic = `agv/${vehicleId}/command`;
+    const command = { action: 'EMERGENCY_STOP' };
+    this.client.publish(topic, JSON.stringify(command));
+    log.info({ event: 'COMMAND_SENT', msg: `${vehicleId} に緊急停止の命令を送った`, vehicleId, detail: { topic, command } });
   }
 
   pause(vehicleId: string) {
@@ -28,6 +31,6 @@ export class MqttSafetyCommands implements SafetyCommands {
   private send(vehicleId: string, command: object) {
     const topic = `agv/${vehicleId}/command`;
     this.client.publish(topic, JSON.stringify(command));
-    console.log(`[MQTT送信] ${topic}:`, command);
+    log.info({ event: 'COMMAND_SENT', msg: `${topic} に命令を送った`, vehicleId, detail: { topic, command } });
   }
 }

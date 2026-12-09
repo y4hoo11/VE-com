@@ -13,9 +13,11 @@ import {
   approvalsOf,
   ERR,
   fmtSetting,
-  needApprovals,
+  orderReqs,
   SETTING_ITEMS,
   type ChangeRequest,
+  type OpenReqSummary,
+  type SettingChange,
   type SettingNotice,
   type Rank,
   type ReqStatus,
@@ -201,7 +203,9 @@ export const S = {
   ops: { battWarn: 30, battMin: 20, maxSpeed: 0.4, obstacle: 0.45 }, // maxSpeed は m/s
   // 申請できる設定項目の今の値（GET /api/settings の values）
   values: Object.fromEntries(SETTING_ITEMS.map((i) => [i.key, i.def])) as Record<string, string>,
-  requests: [] as ChangeRequest[], // 管理者はすべて、それ以外は自分の申請だけ
+  changes: {} as Record<string, SettingChange>, // 項目ごとに、最後に変えた人と日時（GET /api/settings の changes。一度も変えていない項目は無い。SETTINGS-100）
+  requests: [] as ChangeRequest[], // 管理者はすべて、それ以外は自分の申請だけ。処理中を古い順に先に、ほかは新しい順（SETTINGS-102）
+  openReqs: [] as OpenReqSummary[], // 処理中の申請の要約（だれの申請でも。GET /api/change-requests/open。SETTINGS-082）
   notices: [] as SettingNotice[], // 自分あての申請のお知らせのうち、まだ読んでいないもの（GET /api/notices）
   waiting: 0, // 自分（管理者）の対応を待つ申請の件数（GET /api/change-requests/waiting-count）
   seq: { note: 1, toast: 1 },
@@ -430,9 +434,10 @@ async function loadLogs() {
 }
 
 async function loadSettings() {
-  const res = await api.get<{ ops: OpsSettings; values?: Record<string, string> }>('/settings');
+  const res = await api.get<{ ops: OpsSettings; values?: Record<string, string>; changes?: Record<string, { byName: string | null; at: string }> }>('/settings');
   applyOps(res.data.ops);
   applyValues(res.data.values);
+  S.changes = Object.fromEntries(Object.entries(res.data.changes ?? {}).map(([k, c]) => [k, { by: c.byName, at: ms(c.at) ?? 0 }]));
 }
 function applyValues(v: Record<string, string> | undefined) {
   if (v) Object.assign(S.values, v);
@@ -724,6 +729,8 @@ function listen() {
     applyOps(st?.ops);
     applyValues(st?.values);
     emit();
+    // 最後に変えた人と日時は、知らせに入っていないので読み直す（SETTINGS-100）
+    loadSettings().then(emit, () => undefined);
   });
 
   // 設定変更の申請（申請・承認・不承認・変更）
@@ -759,7 +766,7 @@ function listen() {
 // 【仮】デモモードの切り替え（設定 → デモ）。この端末のブラウザだけで動き、サーバーには何も送らない
 // ---------------------------------------------------------------
 function clearData() {
-  Object.assign(S, { requests: [], notices: [], waiting: 0, vehicles: [], tasks: [], logs: [], notes: [], drawer: null, modal: null, popover: null, mapMode: null });
+  Object.assign(S, { requests: [], openReqs: [], notices: [], waiting: 0, vehicles: [], tasks: [], logs: [], notes: [], drawer: null, modal: null, popover: null, mapMode: null });
   pagedLogs.clear();
 }
 
@@ -805,7 +812,7 @@ export function startSession(user: { id?: string; username: string; role: string
 
 export function endSession() {
   inSession = false;
-  Object.assign(S, { requests: [], notices: [], waiting: 0, loaded: false, vehicles: [], tasks: [], logs: [], notes: [], drawer: null, modal: null, popover: null, mapMode: null });
+  Object.assign(S, { requests: [], openReqs: [], notices: [], waiting: 0, loaded: false, vehicles: [], tasks: [], logs: [], notes: [], drawer: null, modal: null, popover: null, mapMode: null });
   emit();
 }
 
@@ -1244,6 +1251,8 @@ interface ApiReq {
   createdAt: string;
   updatedAt: string;
   reviews: { userId: string | null; reviewerName: string; decision: 'APPROVE' | 'REJECT'; comment: string | null; createdAt: string }[];
+  approvals: number;
+  approvalsNeeded: number;
 }
 const toReq = (a: ApiReq): ChangeRequest => ({
   id: a.id,
@@ -1261,6 +1270,8 @@ const toReq = (a: ApiReq): ChangeRequest => ({
   requester: a.requestedByName,
   requesterId: a.requestedByUserId,
   reviews: a.reviews.map((v) => ({ name: v.reviewerName, userId: v.userId, decision: v.decision, comment: v.comment ?? '', at: ms(v.createdAt) ?? 0 })),
+  approvals: a.approvals,
+  approvalsNeeded: a.approvalsNeeded,
   appliedValue: a.appliedValue,
   appliedBy: a.appliedByName,
   signature: a.signature,
@@ -1271,11 +1282,22 @@ const toReq = (a: ApiReq): ChangeRequest => ({
 
 async function loadRequests() {
   const res = await api.get<ApiReq[]>('/change-requests');
-  S.requests = res.data.map(toReq);
+  S.requests = res.data.map(toReq); // 運行管理システムが並べた順のまま（SETTINGS-102）
+}
+interface ApiOpenReq {
+  settingKey: string;
+  settingLabel: string;
+  status: ReqStatus;
+  requestedByName: string;
+  createdAt: string;
+}
+async function loadOpenReqs() {
+  const res = await api.get<ApiOpenReq[]>('/change-requests/open');
+  S.openReqs = res.data.map((a) => ({ key: a.settingKey, label: a.settingLabel, status: a.status, requester: a.requestedByName, at: ms(a.createdAt) ?? 0 }));
 }
 async function reloadRequests() {
   try {
-    await Promise.all([loadRequests(), loadWaiting()]);
+    await Promise.all([loadRequests(), loadOpenReqs(), loadWaiting()]);
     emit();
   } catch (e) {
     console.error('申請の取得に失敗しました:', e);
@@ -1342,6 +1364,7 @@ async function reqAction(call: () => Promise<{ data: ApiReq }>, okMsg: string, f
     const i = S.requests.findIndex((x) => x.id === r.id);
     if (i >= 0) S.requests[i] = r;
     else S.requests.unshift(r);
+    S.requests = orderReqs(S.requests); // 一覧の並びを保つ（SETTINGS-102）
     emit();
     toast(okMsg, 'ok');
     return r;
@@ -1364,6 +1387,21 @@ export const reviewRequest = (id: string, decision: 'APPROVE' | 'REJECT', commen
   );
 
 export const withdrawRequest = (id: string) => reqAction(() => api.post<ApiReq>(`/change-requests/${id}/withdraw`), '申請を取り下げました', '申請の取り下げに失敗しました');
+
+/** 取り下げる前に確かめを求め、確かめたときだけ取り下げる（やめたら承認待ち・変更待ちのまま。SETTINGS-098） */
+export function askWithdrawRequest(id: string) {
+  const r = S.requests.find((x) => x.id === id);
+  if (!r) return;
+  openModal({
+    kind: 'confirm',
+    title: '申請を取り下げる',
+    body: `「${r.label}」を ${fmtSetting(r.key, r.value)} にする申請を取り下げます。`,
+    detail: ['それまでの承認・不承認の記録は残ります。', '取り下げたあと、同じ項目をまた申請できます。', '元に戻せません。'],
+    ok: '取り下げる',
+    danger: true,
+    onOk: () => void withdrawRequest(id),
+  });
+}
 
 export async function applyRequest(id: string, signature: string) {
   const r = await reqAction(() => api.post<ApiReq>(`/change-requests/${id}/apply`, { signature }), '設定を変更しました。変更の記録が残り、関係者に通知されます', '設定の変更に失敗しました');
@@ -1393,11 +1431,12 @@ export function reqNotes(): ReqNote[] {
   if (admin) {
     for (const r of S.requests) {
       const ok = approvalsOf(r);
+      const count = `承認 ${r.approvals}/${r.approvalsNeeded}`; // 運行管理システムが数える（SETTINGS-090）
       const action = (tone: ReqNote['tone'], text: string, at: number) =>
         out.push({ key: `${r.id}:${r.status}`, text, at, tone, link: `/settings/approvals/${r.id}`, action: true, read: false });
       // 本人かどうかは利用者 ID で見る（名前は変えられるため。SETTINGS-097）
       if (r.status === 'PENDING' && r.requesterId !== me && !r.reviews.some((v) => v.userId === me)) {
-        action('amber', `承認待ち：${r.label}（${r.requester} さん・承認 ${ok.length}/${needApprovals(r.rank)}）`, r.at);
+        action('amber', `承認待ち：${r.label}（${r.requester} さん・${count}）`, r.at);
       } else if (r.status === 'APPROVED' && ok.some((v) => v.userId === me)) {
         action('blue', `変更待ち：${r.label} を ${fmtSetting(r.key, r.value)} に変更してください`, r.updatedAt);
       }

@@ -7,6 +7,7 @@ import path from 'path';
 import { parse } from 'yaml';
 import { readWaypoints, type Waypoint } from '@ve-con/domain';
 import type { WaypointSource } from '../application/ports';
+import { log } from '../log';
 
 // 既定は monorepo の中の agv_navigation/config（src/map/outbound でも dist/map/outbound でも 4 つ上がリポジトリのルート）。
 // バックエンドを別の場所で動かすときは WAYPOINTS_DIR で変える
@@ -39,10 +40,10 @@ export class YamlWaypointFiles implements WaypointSource {
       if (hit && hit.file === file && hit.mtimeMs === mtimeMs) return hit.items;
       const items = readWaypoints(parse(fs.readFileSync(file, 'utf-8')));
       this.cache.set(mapId, { file, mtimeMs, items });
-      console.log(`[地点] 地図 ${mapId}: ${items.length} 件を読み込みました（${file}）`);
+      log.info({ event: 'WAYPOINTS_LOADED', msg: `地図 ${mapId} の地点を ${items.length} 件読んだ（${file}）`, detail: { mapId, count: items.length, file } });
       return items;
     } catch (e) {
-      console.error(`[地点] ${file} を読めませんでした:`, e);
+      log.error({ event: 'WAYPOINTS_READ_FAILED', msg: `地点のファイル ${file} を読めなかった`, err: e, detail: { mapId, file } });
       return this.cache.get(mapId)?.items ?? [];
     }
   }

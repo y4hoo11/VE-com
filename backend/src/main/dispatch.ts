@@ -6,7 +6,7 @@ import { socketServer } from '../shared/socketServer';
 import { recordVehicleLog } from '../shared/outbound/prismaVehicleLogWriter';
 import { PrismaUnitOfWork } from '../shared/outbound/prismaUnitOfWork';
 import { systemClock } from '../shared/outbound/systemClock';
-import { consoleLogger } from '../shared/outbound/consoleLogger';
+import { log as dispatchLog } from '../dispatch/log';
 import type { DispatchEvent, DispatchEventPublisher } from '../dispatch/application/events';
 import { makeAssignTask } from '../dispatch/application/assignTask';
 import { makeCancelTask } from '../dispatch/application/cancelTask';
@@ -61,7 +61,7 @@ function createDispatch() {
     pendingMove: fleetMonitoring.pendingMove,
   });
   const clock = systemClock;
-  const logger = consoleLogger;
+  const logger = dispatchLog;
 
   // ---- イベントの購読者：画面に知らせる（＋下で、車両が空いたら自動割り当てをやり直す） ----
   const subscribers: ((e: DispatchEvent) => void)[] = [(e) => notifier.notify(e)];

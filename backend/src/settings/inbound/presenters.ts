@@ -1,6 +1,7 @@
 // settings/inbound/presenters.ts
 // 設定と承認の HTTP の応答を作る出し方の関数。純粋な関数（docs/architecture.md の 11.3）。
 // 出す項目は一つずつ選ぶ（前の changeRequestController.ts の toJson と同じ項目。回答の id は BigInt なので文字列にする）
+import { approvalCount, approvalsNeeded } from '@ve-con/domain';
 import type { ChangeRequestRecord, ChangeReviewRecord } from '../application/ports';
 import type { ChangeRequestResult } from '../application/settingChanges';
 import { settingsRefusalResponse, type SettingsOperation } from '../wording';
@@ -42,6 +43,9 @@ export function presentChangeRequest(r: ChangeRequestRecord) {
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
     reviews: r.reviews.map(presentReview),
+    // 要る承認の数のうち、何人が承認したか（SETTINGS-090）
+    approvals: approvalCount(r),
+    approvalsNeeded: approvalsNeeded(r.rank),
   };
 }
 

@@ -13,6 +13,8 @@ import type { TaskQueries } from '../application/taskQueries';
 import type { UpdateTask } from '../application/updateTask';
 import { getStringParam } from '../../shared/httpParams';
 import { TASK_NOT_FOUND, presentAssignTaskManually, presentCreateTask, presentReissueTask, presentTaskList, presentUpdateTask, type HttpResponse } from './presenters';
+import { log } from '../log';
+import { httpFailure } from '../../shared/outbound/logEntries';
 
 export interface TaskHandlersDeps {
   queries: TaskQueries;
@@ -45,7 +47,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         const tasks = await deps.queries.list({ view: getStringParam(req.query.view), includeCancelled: getStringParam(req.query.includeCancelled) === 'true' });
         res.json(presentTaskList(tasks, deps.autoDispatchNote));
       } catch (error) {
-        console.error('タスク一覧取得エラー:', error);
+        log.error(httpFailure('タスクの一覧の取得が失敗した', error, req));
         res.status(500).json({ error: 'タスク一覧の取得に失敗しました' });
       }
     },
@@ -59,7 +61,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         if (!task) return res.status(404).json({ error: TASK_NOT_FOUND });
         res.json(task);
       } catch (error) {
-        console.error('タスク取得エラー:', error);
+        log.error(httpFailure('タスクの取得が失敗した', error, req));
         res.status(500).json({ error: 'タスクの取得に失敗しました' });
       }
     },
@@ -88,7 +90,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         if (result.kind === 'done') deps.events.publish(result.events);
         send(res, presentCreateTask(result));
       } catch (error) {
-        console.error('タスク作成エラー:', error);
+        log.error(httpFailure('タスクの作成が失敗した', error, req));
         res.status(500).json({ error: 'タスクの作成に失敗しました' });
       }
     },
@@ -105,7 +107,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         if (result.kind === 'done') deps.events.publish(result.events);
         send(res, presentAssignTaskManually(result));
       } catch (error) {
-        console.error('配車処理エラー:', error);
+        log.error(httpFailure('タスクの割り当てが失敗した', error, req));
         res.status(500).json({ error: '配車処理に失敗しました' });
       }
     },
@@ -154,7 +156,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         if (result.kind === 'done') deps.events.publish(result.events);
         send(res, presentUpdateTask(result));
       } catch (error) {
-        console.error('タスク更新エラー:', error);
+        log.error(httpFailure('タスクの更新が失敗した', error, req));
         res.status(500).json({ error: 'タスクの更新に失敗しました' });
       }
     },
@@ -168,7 +170,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         if (result.kind === 'done') deps.events.publish(result.events);
         send(res, presentReissueTask(result));
       } catch (error) {
-        console.error('タスク再発行エラー:', error);
+        log.error(httpFailure('タスクの再発行が失敗した', error, req));
         res.status(500).json({ error: 'タスクの再発行に失敗しました' });
       }
     },

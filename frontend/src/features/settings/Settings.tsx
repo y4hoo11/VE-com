@@ -1,8 +1,8 @@
 // 設定：左にメニュー。一覧はページ内、追加・編集はモーダル。項目の分類は setting_classification.xlsx に合わせる
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useParams } from 'react-router-dom';
-import { approvalsOf, CHANGE_PLEDGES, CHANGE_TEXT_MAX, fmtSetting, isOpenReq, needApprovals, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, TEXT_LIMIT_HINT, valueError, type ChangeRequest, type Rank, type SettingItem } from '../../shared/store/data';
-import { askDeleteUser, askDeleteVehicle, emit, MAP_ZOOMS, openModal, playAlarm, restartDemo, savePrefs, setDemoMode, setTestOnline, submitChangeRequest, toast, useStore, withdrawRequest, type MapZoom } from '../../shared/store/store';
+import { CHANGE_PLEDGES, CHANGE_TEXT_MAX, fmtSetting, isMyReq, isOpenReq, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, TEXT_LIMIT_HINT, valueError, type OpenReqSummary, type Rank, type SettingItem } from '../../shared/store/data';
+import { askDeleteUser, askDeleteVehicle, askWithdrawRequest, emit, MAP_ZOOMS, nav, openModal, playAlarm, restartDemo, savePrefs, setDemoMode, setTestOnline, submitChangeRequest, toast, useStore, type MapZoom } from '../../shared/store/store';
 import { Btn, Card, FormRow, inputCls, Kv, LockIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput, VChip } from '../../shared/ui/ui';
 import { cx, fmtDT, fmtT } from '../../shared/ui/uiUtils';
 import { api } from '../../shared/api/api';
@@ -240,6 +240,7 @@ function CurrentValues() {
               <th className="py-2">ランク</th>
               <th className="py-2">現在の値</th>
               <th className="py-2">初期値</th>
+              <th className="py-2">最後に変えた人</th>
               <th className="py-2 pr-4">影響</th>
             </tr>
           </thead>
@@ -247,6 +248,7 @@ function CurrentValues() {
             {SETTING_ITEMS.map((i) => {
               const v = s.values[i.key];
               const changed = v !== i.def;
+              const last = s.changes[i.key]; // 最後に変えた人と日時（閲覧者にも示す。SETTINGS-100）
               return (
                 <tr key={i.key} className="border-b border-slate-100 last:border-b-0 dark:border-slate-800">
                   <td className="px-4 py-2.5 font-medium">{i.label}</td>
@@ -262,6 +264,16 @@ function CurrentValues() {
                     )}
                   </td>
                   <td className="py-2.5 text-slate-500">{fmtSetting(i.key, i.def)}</td>
+                  <td className="py-2.5 pr-3 text-xs whitespace-nowrap text-slate-500">
+                    {last ? (
+                      <>
+                        <div className="font-medium text-slate-700 dark:text-slate-200">{last.by ?? '（削除された利用者）'}</div>
+                        <div>{fmtDT(last.at)}</div>
+                      </>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
                   <td className="py-2.5 pr-4 text-slate-500">{i.scope}</td>
                 </tr>
               );
@@ -490,7 +502,10 @@ function ChangeRequest() {
   const [key, setKey] = useState(SETTING_ITEMS[0].key);
   const [resetCount, setResetCount] = useState(0); // キャンセル・送信のあと、入力欄を空に戻す
   const item = settingItem(key);
-  const open = s.requests.find((r) => r.key === key && isOpenReq(r));
+  // ほかの人の申請も含めた、処理中の申請（オペレーターにも示す。SETTINGS-082）
+  const open = s.openReqs.find((r) => r.key === key);
+  // 閲覧者は申請を始められない。今の値は「現在の設定値」で見られる（SETTINGS-084）
+  if (s.user.role === 'VIEWER') return <ViewerNotice />;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_394px] items-start gap-3">
       <div className="flex min-w-0 flex-col gap-3">
@@ -579,7 +594,7 @@ function missingOf(item: SettingItem, cur: string, f: { value: string; reason: s
   );
 }
 
-function RequestFields({ item, cur, open, userName, role, onReset }: { item: SettingItem; cur: string; open?: ChangeRequest; userName: string; role: string; onReset: () => void }) {
+function RequestFields({ item, cur, open, userName, role, onReset }: { item: SettingItem; cur: string; open?: OpenReqSummary; userName: string; role: string; onReset: () => void }) {
   const [value, setValue] = useState('');
   const [reason, setReason] = useState('');
   const [effect, setEffect] = useState('');
@@ -589,7 +604,6 @@ function RequestFields({ item, cur, open, userName, role, onReset }: { item: Set
   const area = cx(inputCls, 'block resize-none rounded-lg px-3 py-2');
   const d = new Date();
   const today = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
-  const viewer = role === 'VIEWER';
 
   const submit = async () => {
     const missing = missingOf(item, cur, { value, reason, effect, rule, pledged });
@@ -648,7 +662,7 @@ function RequestFields({ item, cur, open, userName, role, onReset }: { item: Set
         <Btn className="px-6 py-2" onClick={() => toast('下書きの保存はまだ使えません', 'warn')}>
           下書きを保存
         </Btn>
-        <Btn variant="pri" className="px-8 py-2" disabled={!!open || viewer || sending} title={viewer ? '閲覧のみの権限では申請できません' : undefined} onClick={submit}>
+        <Btn variant="pri" className="px-8 py-2" disabled={!!open || sending} onClick={submit}>
           {sending ? '送信中…' : '申請する'}
         </Btn>
       </div>
@@ -656,10 +670,21 @@ function RequestFields({ item, cur, open, userName, role, onReset }: { item: Set
   );
 }
 
-// 自分が出した申請と、その結果（不承認の理由もここで見られる）
+// 閲覧者には、申請の入力を出さない（SETTINGS-084）
+function ViewerNotice() {
+  return (
+    <Card title="設定変更の申請" bodyClass="p-8 text-center text-sm text-slate-500">
+      <div className="mb-4">閲覧者は、設定の変更を申請できません。今の値は「現在の設定値」で見られます。</div>
+      <Btn onClick={() => nav('/settings/values')}>現在の設定値を見る</Btn>
+    </Card>
+  );
+}
+
+// 自分が出した申請と、その結果（不承認の理由もここで見られる）。
+// 自分の申請かどうかは利用者 ID で見る（名前を変えられても、自分の申請を示し、取り下げられる。SETTINGS-099）
 function MyRequests() {
   const s = useStore();
-  const mine = s.requests.filter((r) => r.requester === s.user.name && !r.direct);
+  const mine = s.requests.filter((r) => isMyReq(r, s.user.id) && !r.direct);
   return (
     <Card title="あなたの申請">
       {!mine.length ? (
@@ -702,11 +727,11 @@ function MyRequests() {
                     )}
                   </td>
                   <td className="py-2 pr-3 whitespace-nowrap text-slate-500">
-                    {approvalsOf(r).length} / {needApprovals(r.rank)}
+                    {r.approvals} / {r.approvalsNeeded}
                   </td>
                   <td className="py-2 pr-4 text-right">
                     {isOpenReq(r) && (
-                      <Btn size="sm" onClick={() => withdrawRequest(r.id)}>
+                      <Btn size="sm" onClick={() => askWithdrawRequest(r.id)}>
                         取り下げ
                       </Btn>
                     )}

@@ -1,0 +1,57 @@
+// shared/application/logEvents.ts
+// 開発者向けの記録の出来事の種類（event）の一覧（docs/architecture.md の 11.5）。
+// 同じ出来事は、どこで書いても同じ種類にする。あとから、この名前で絞り込む。
+// 同じ警告・異常の繰り返しは、記録の書き先が1分ごとにまとめる（種類はそのまま。detail.repeated に回数）
+// 車両の記録にも残す出来事は、車両の記録と同じコードにする（EMERGENCY_REPORTED・WEB_ESTOP・TASK_ASSIGNED・AUTO_ASSIGN_FAILED・COMMAND_SENT）
+export const LOG_EVENTS = [
+  // ---- 起動・設定 ----
+  'SERVER_STARTED', // 運行管理システムが起動し、受け付けを始めた
+  'CONFIG_MISSING', // 環境変数などの設定が足りない
+  'WATCHER_STARTED', // 見回り（通信断の検知・自動割り当てなど）を始めた
+  'LOG_FILES_DELETED', // 保存期間を過ぎた記録のファイルを消した
+  'LOG_FILES_DELETE_FAILED', // 記録のファイルを消せなかった
+
+  // ---- DB ----
+  'DB_UNREACHABLE', // DB につながらない（状態の確認で分かった）
+
+  // ---- 車両とのやりとりの中継（MQTT） ----
+  'MQTT_CONNECTED', // 中継につながった
+  'MQTT_CONNECT_FAILED', // 中継につながらない（つなぎ直しは続ける）
+  'MQTT_SUBSCRIBED', // 車両からの知らせの購読を始めた
+  'MQTT_SUBSCRIBE_FAILED', // 購読できなかった
+  'MQTT_MESSAGE_FAILED', // 車両からの知らせの処理が失敗した（壊れた JSON を含む）
+  'MQTT_MESSAGE_TIMEOUT', // 車両からの知らせの処理が時間切れになった（止めずに次へ進んだ）
+  'COMMAND_SENT', // 車両へ命令を送った
+  'MAP_PUBLISHED', // 使う地図を全車両へ配った
+
+  // ---- 画面とのやりとり（Socket.IO・HTTP） ----
+  'SOCKET_CONNECTED', // 画面がつながった
+  'SOCKET_DISCONNECTED', // 画面が切れた
+  'SOCKET_AUTH_FAILED', // 画面の認証で、思わぬ失敗が起きた
+  'SOCKET_REQUEST_FAILED', // 画面からの命令の処理が、思わぬ失敗で終わった
+  'HTTP_REQUEST_FAILED', // API の処理が、思わぬ失敗で終わった（500 を返した）
+  'AUTH_CHECK_FAILED', // API の認証の確かめで、思わぬ失敗が起きた
+
+  // ---- 安全 ----
+  'EMERGENCY_REPORTED', // 車両が緊急停止を知らせてきた
+  'EMERGENCY_FROM_UNKNOWN_VEHICLE', // 登録されていない車両から緊急停止が届いた
+  'WEB_ESTOP', // 画面から緊急停止を受けた
+
+  // ---- 車両の状態監視 ----
+  'OFFLINE_CHECK_FAILED', // 通信断の見回りが失敗した
+
+  // ---- 運行管理 ----
+  'TASK_ASSIGNED', // タスクを車両に割り当てた
+  'TASK_PROGRESS_IGNORED', // 担当でない車両からの進捗を無視した
+  'TASK_PROGRESS_UNKNOWN', // 状態が入っていない・知らない値・前に戻る状態の進捗を無視した（DISPATCH-078。@ready で、まだ書く所は無い）
+  'AUTO_ASSIGN_FAILED', // 自動割り当てが失敗した
+  'VEHICLE_LOG_WRITE_FAILED', // 車両の記録を書けなかった
+
+  // ---- 地図 ----
+  'MAP_ID_INVALID', // 使う地図の名前が正しくない
+  'MAP_READ_FAILED', // 使う地図を読めなかった
+  'WAYPOINTS_LOADED', // 地点のファイルを読んだ
+  'WAYPOINTS_READ_FAILED', // 地点のファイルを読めなかった
+] as const;
+
+export type LogEvent = (typeof LOG_EVENTS)[number];

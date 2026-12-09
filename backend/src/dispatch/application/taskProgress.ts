@@ -57,7 +57,14 @@ export function makeTaskProgress({ uow, reader, vehicleLog, clock, logger }: Tas
       const task = await reader.findTask(report.taskId);
       if (!task) return { kind: 'ignored' }; // DB に無いタスク（テスト用に送ったものなど）は無視
       const decision = decideProgressFor(task, report.vehicleId);
-      if (decision === 'NOT_ASSIGNED_TO_VEHICLE') logger.warn(`[タスク進捗] ${report.taskId} は ${report.vehicleId} に割り当てられていないため無視しました`);
+      if (decision === 'NOT_ASSIGNED_TO_VEHICLE') {
+        logger.warn({
+          event: 'TASK_PROGRESS_IGNORED',
+          msg: `${report.taskId} は ${report.vehicleId} に割り当てられていないので、進捗を無視した`,
+          taskId: report.taskId,
+          vehicleId: report.vehicleId,
+        });
+      }
       if (decision) return { kind: 'ignored' };
       const { taskId, vehicleId, status, phase, progress, message } = report;
       return { kind: 'accepted', task, events: [{ type: 'TaskProgressReported', taskId, vehicleId, status, phase, progress, message }] };

@@ -6,7 +6,7 @@
 //     await operator.delete('/tasks/X');
 //     await world.vehicles.waitForCommand('A', (c) => c.action === 'CANCEL_TASK');
 //   });
-// ファイルごとに backend を1つ立てる。テストごとに DB を空にし、捕まえた命令を忘れる。
+// ファイルごとに backend を1つ立てる。テストごとに DB を空にし、捕まえた命令と、開発者向けの記録を忘れる。
 // backend がメモリに持つ状態（docs/architecture.md の 11.1 の表）は、同じファイルのテストの間で残る
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest';
 import { Api, type ApiClient } from './api';
@@ -16,12 +16,15 @@ import { FakeVehicles } from './vehicles';
 import { Screen } from './screen';
 import { flushCommands } from './flush';
 import { releaseLocks } from './locks';
+import { DevLog } from './devLog';
 
 export interface ScenarioWorld {
   /** HTTP の API を呼ぶ（loginAs で役割を選ぶ） */
   readonly api: Api;
   /** 車両の代わり（publish と、命令を捕まえる） */
   readonly vehicles: FakeVehicles;
+  /** backend が書いた開発者向けの記録（このテストが始まってからの分。devLog.ts） */
+  readonly devLog: DevLog;
   /** 画面の代わりに、その利用者として Socket.IO につなぐ（テストが終わると切る） */
   openScreen(user: ApiClient): Promise<Screen>;
   /**
@@ -35,11 +38,13 @@ export function setupScenario(): ScenarioWorld {
   let backend: TestBackend | undefined;
   let api: Api | undefined;
   let vehicles: FakeVehicles | undefined;
+  let devLog: DevLog | undefined;
   const screens: Screen[] = [];
 
   beforeAll(async () => {
     await resetDb();
     vehicles = await FakeVehicles.connect();
+    devLog = await DevLog.start();
     backend = await startTestBackend(vehicles);
     api = new Api(backend.baseUrl);
   });
@@ -47,6 +52,7 @@ export function setupScenario(): ScenarioWorld {
   beforeEach(async () => {
     await resetDb();
     vehicles?.clear();
+    devLog?.clear();
   });
 
   // 画面を切る（手動操縦などの、画面につながった状態を次のテストに残さない）
@@ -58,6 +64,7 @@ export function setupScenario(): ScenarioWorld {
 
   afterAll(async () => {
     await backend?.stop();
+    devLog?.close();
     await vehicles?.close();
     await closeTestDb();
   });
@@ -70,6 +77,10 @@ export function setupScenario(): ScenarioWorld {
     get vehicles() {
       if (!vehicles) throw new Error('ブローカーにまだつないでいません（setupScenario の beforeAll の前）');
       return vehicles;
+    },
+    get devLog() {
+      if (!devLog) throw new Error('開発者向けの記録をまだ書き始めていません（setupScenario の beforeAll の前）');
+      return devLog;
     },
     async openScreen(user: ApiClient) {
       if (!backend) throw new Error('backend がまだ立っていません（setupScenario の beforeAll の前）');

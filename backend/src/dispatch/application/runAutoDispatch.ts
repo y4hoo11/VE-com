@@ -110,7 +110,7 @@ export function makeRunAutoDispatch(deps: RunAutoDispatchDeps): RunAutoDispatch 
           again = true;
         }
       } catch (e) {
-        logger.error(`[自動割り当て] ${a.taskId} → ${a.vehicleId} に失敗しました:`, e);
+        logger.error({ event: 'AUTO_ASSIGN_FAILED', msg: `${a.taskId} を ${a.vehicleId} に自動で割り当てられなかった`, taskId: a.taskId, vehicleId: a.vehicleId, err: e });
         waiting.set(a.taskId, { code: 'ASSIGN_FAILED' });
         await vehicleLog.record(a.vehicleId, { kind: 'AUTO_ASSIGN_FAILED', title: t.title }).catch(() => {});
       }
