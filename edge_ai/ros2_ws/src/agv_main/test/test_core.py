@@ -104,6 +104,46 @@ class TestSafety(unittest.TestCase):
         left = self.ev(1.0, 0.3, side)
         self.assertIn(left.state, (HOLD, SLOW))
 
+    def test_corner_zone_only_when_steering(self):
+        """斜め前の物: まっすぐなら見ない。切っている側だけ、ハンドルを切ったときに止まる"""
+        front = 0.21                                     # 車の中心から前端まで（全長 0.42 の半分）
+        left_diag = np.array([[front + 0.20, 0.25]])      # 帯（中心から 0.145）の外。左斜め前
+        self.assertEqual(self.ev(0.0, 0.3, left_diag).state, CLEAR)       # まっすぐ: 今まで通り
+        self.assertEqual(self.ev(0.05, 0.3, left_diag).state, CLEAR)      # ほんの少し（10% 未満）: 見ない
+        r = self.ev(0.6, 0.3, left_diag)                                   # 左に 60%: 止まる
+        self.assertEqual((r.state, r.throttle), (HOLD, 0.0))
+        self.assertIn("左斜め前", r.reason)
+        self.assertEqual(r.steer, 0.6)                                     # ハンドルはそのまま（切り直して逃げられる）
+        r = self.ev(-0.6, 0.3, left_diag)                                  # 右に切っているなら左は見ない
+        self.assertNotIn("斜め", r.reason)
+        self.assertEqual(self.ev(-0.6, 0.3, np.array([[front + 0.20, -0.25]])).state, HOLD)   # 右の物なら止まる
+
+    def test_corner_zone_grows_with_steer(self):
+        """範囲はハンドルの量に合わせて大きくなる（30% なら前へ 0.175・横へ 0.10）"""
+        front = 0.21
+        near = np.array([[front + 0.15, 0.18]])
+        far = np.array([[front + 0.30, 0.25]])
+        self.assertIn("左斜め前", self.ev(0.3, 0.3, near).reason)
+        self.assertNotIn("斜め", self.ev(0.3, 0.3, far).reason)            # 30% では届かない
+        self.assertIn("左斜め前", self.ev(0.6, 0.3, far).reason)           # 60% なら入る
+        self.assertNotIn("斜め", self.ev(0.6, 0.3, np.array([[front + 0.40, 0.25]])).reason)  # 0.35 より先は見ない
+
+    def test_corner_zone_reverse(self):
+        """後退でハンドル左: 車のお尻は右へ回るので、右斜め後ろを見る"""
+        back = 0.21
+        r = self.ev(0.6, -0.3, np.array([[-(back + 0.20), -0.25]]))
+        self.assertEqual(r.state, HOLD)
+        self.assertIn("右斜め後ろ", r.reason)
+        self.assertNotIn("斜め", self.ev(0.6, -0.3, np.array([[-(back + 0.20), 0.25]])).reason)
+        self.assertEqual(self.ev(0.6, 0.0, np.array([[0.41, 0.25]])).state, CLEAR)   # 止まっているときは関係ない
+
+    def test_corner_zone_off(self):
+        c = guard_cfg()
+        c["corner_ahead"] = 0.0
+        g = SafetyGuard(c)
+        r = g.evaluate(self.now, 0.6, 0.3, self.now, np.array([[0.41, 0.25]]), self.now)
+        self.assertNotIn("斜め", r.reason)
+
     def test_curve_scale_shortens_distance(self):
         # まっすぐ: 停止距離 0.22+0.35*0.3=0.325 → 0.30 先の物で止まる
         pts = np.array([[0.21 + 0.30, 0.0]])
@@ -111,6 +151,7 @@ class TestSafety(unittest.TestCase):
         # ハンドルいっぱい・curve_scale 0.6: 円弧の先 0.30m の物 → 0.325*0.6=0.195 より遠いので止まらない
         c = guard_cfg()
         c["curve_scale"] = 0.6
+        c["corner_ahead"] = 0.0        # 斜め前の範囲は切って、curve_scale だけを見る（その物は斜め前の範囲にも入るため）
         g = SafetyGuard(c)
         R = 0.257 / math.tan(math.radians(25.0))
         ang = (0.21 + 0.30) / R
@@ -119,6 +160,8 @@ class TestSafety(unittest.TestCase):
         self.assertNotEqual(r_full.state, HOLD)
         r_no_scale = self.g.evaluate(self.now, 1.0, 0.3, self.now, p, self.now)
         self.assertEqual(r_no_scale.state, HOLD)
+        c["corner_ahead"] = 0.35       # 斜め前の範囲を入れると、curve_scale があっても止まる（近いので）
+        self.assertEqual(SafetyGuard(c).evaluate(self.now, 1.0, 0.3, self.now, p, self.now).state, HOLD)
 
     def test_blocked_escalation(self):
         pts = np.array([[0.4, 0.0]])

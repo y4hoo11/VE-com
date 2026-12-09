@@ -31,6 +31,7 @@ ROBOT_DEFAULTS = {
     "camera_mount": {"x": 0.215, "y": -0.02, "z": 0.05, "pitch_deg": 0.0, "yaw_deg": 0.0},
     "safety": {
         "side_margin": 0.05, "stop_distance": 0.22, "speed_gain": 0.35, "slow_distance": 0.55, "curve_scale": 1.0,
+        "corner_ahead": 0.35, "corner_side": 0.20, "corner_min_steer": 0.1, "corner_full_steer": 0.6,
         "block_escalate_s": 15.0, "require_lidar": True, "lidar_timeout_s": 0.6,
         "drive_timeout_s": 0.5, "max_throttle": 0.6,
     },

@@ -5,6 +5,8 @@ Wi-Fi が切れても PC1 が固まっても、ここで止まる。
 
 - 進む方向（前進なら前, 後退なら後ろ）に障害物が近ければ止める / 減速する
 - ハンドルを切っているときは、曲がっていく先（円弧）を調べる
+- さらにハンドルを切っているときだけ、切っている側の「斜め前」（後退なら斜め後ろ）に範囲を足し、
+  そこに物があれば止める（円弧の帯の少し外にある物に、車の角が当たらないように。2026-12-09 から）
 - 止まった状態が長く続いたら Web に「BLOCKED」と知らせる（障害物がどけば自動で再開）
 - LiDAR が止まっている・PC1 (Nav2) から指令が来ない → 止める
 - 緊急停止（Web のボタン・車体のボタン）はラッチ（解除操作まで動かない）
@@ -46,6 +48,29 @@ def path_clearance(points: np.ndarray, curvature: float, half_width: float, fron
     return float(max(0.0, min(max_dist, (ang[m] * abs(R)).min() - front_offset)))
 
 
+def corner_zone_hit(points: np.ndarray, steer: float, reverse: bool, front_offset: float, body_half_width: float,
+                    ahead: float, side: float, min_steer: float, full_steer: float) -> tuple[float, int] | None:
+    """ハンドルを切っている側の斜め前（後退なら斜め後ろ）の範囲に物があるか。
+    範囲: 車の前端から前へ ahead、横は車の中心線から「車幅の半分 + side」まで（切っている側だけ）。
+    大きさはハンドルの量に合わせる（full_steer で最大、min_steer より小さければ範囲なし）。
+    戻り値: (前端から物までの距離 [m], 側 +1 = 左 / -1 = 右) か None"""
+    if points is None or len(points) == 0 or abs(steer) < min_steer or ahead <= 0.0:
+        return None
+    k = min(1.0, abs(steer) / max(1e-3, full_steer))
+    x = points[:, 0]
+    y = points[:, 1]
+    if reverse:
+        x = -x
+    # 曲がっていく側（path_clearance と同じ向き。後退でハンドル左なら、車のお尻は右へ回る）
+    turn = math.copysign(1.0, steer) * (-1.0 if reverse else 1.0)
+    d = x - front_offset
+    lat = y * turn
+    m = (d > -0.02) & (d <= ahead * k) & (lat >= 0.0) & (lat <= body_half_width + side * k)
+    if not m.any():
+        return None
+    return float(max(0.0, d[m].min())), int(turn)
+
+
 @dataclass
 class SafetyResult:
     steer: float
@@ -58,7 +83,8 @@ class SafetyResult:
 
 class SafetyGuard:
     def __init__(self, cfg):
-        self.half_width = float(cfg.get("robot_width", 0.19)) / 2.0 + float(cfg.get("side_margin", 0.05))
+        self.body_half_width = float(cfg.get("robot_width", 0.19)) / 2.0
+        self.half_width = self.body_half_width + float(cfg.get("side_margin", 0.05))
         self.half_length = float(cfg.get("robot_length", 0.42)) / 2.0
         self.wheelbase = float(cfg.get("wheelbase", 0.257))
         self.max_steer = math.radians(float(cfg.get("max_steer_deg", 25.0)))
@@ -71,6 +97,11 @@ class SafetyGuard:
         self.drive_timeout = float(cfg.get("drive_timeout_s", 0.5))
         self.max_thr = float(cfg.get("max_throttle", 0.6))
         self.curve_scale = float(cfg.get("curve_scale", 1.0))
+        # ハンドルを切ったときだけ見る「斜め前」の範囲（0 で使わない）
+        self.corner_ahead = float(cfg.get("corner_ahead", 0.35))
+        self.corner_side = float(cfg.get("corner_side", 0.20))
+        self.corner_min_steer = float(cfg.get("corner_min_steer", 0.1))
+        self.corner_full_steer = float(cfg.get("corner_full_steer", 0.6))
 
         self.estop_latched = False
         self.estop_reason = ""
@@ -141,6 +172,12 @@ class SafetyGuard:
         stop_d = (self.stop_d + self.speed_gain * abs(throttle)) * k_curve
         slow_d = (self.slow_d + self.speed_gain * abs(throttle)) * k_curve
         side = "後方" if reverse else "前方"
+        corner = corner_zone_hit(points, steer, reverse, self.half_length, self.body_half_width, self.corner_ahead,
+                                 self.corner_side, self.corner_min_steer, self.corner_full_steer)
+        if corner is not None:
+            dist, turn = corner
+            where = ("左" if turn > 0 else "右") + ("斜め後ろ" if reverse else "斜め前")
+            return self._finish(SafetyResult(steer, 0.0, HOLD, f"{where}に障害物 {dist:.2f}m", min(clearance, dist), events), now)
         if clearance <= stop_d:
             res = SafetyResult(steer, 0.0, HOLD, f"{side}障害物 {clearance:.2f}m", clearance, events)
         elif clearance < slow_d:
