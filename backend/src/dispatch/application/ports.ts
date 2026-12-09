@@ -128,7 +128,8 @@ export type TaskHistoryEvent =
   | { kind: 'STATUS_CHANGED'; from: TaskStatus; to: TaskStatus; actorId: string } // 手で状態を変えた
   | { kind: 'EDITED'; fields: string[]; actorId: string } // 内容を編集した（fields … 変えた項目の名前）
   | { kind: 'PROGRESS'; phase: TaskPhase | null; message: string } // 車両から進捗が届いた
-  | { kind: 'ACK_TIMEOUT'; vehicleId: string }; // 車両の受け取りが確かめられず、割り当て待ちに戻した（DISPATCH-027）
+  | { kind: 'ACK_TIMEOUT'; vehicleId: string } // 車両の受け取りが確かめられず、割り当て待ちに戻した（DISPATCH-027）
+  | { kind: 'COMPLETED_AFTER_CANCEL'; vehicleId: string }; // 取り消したあとに、車両から完了の知らせが届いた（DISPATCH-043）
 
 /** 車両の記録（DB の vehicle_logs。画面のお知らせにも出る）に残す出来事 */
 export type VehicleLogEvent =
@@ -143,7 +144,13 @@ export type VehicleLogEvent =
   /** 車両の受け取りが確かめられず、割り当て待ちに戻した（DISPATCH-027） */
   | { kind: 'TASK_ACK_TIMEOUT'; title: string }
   /** 割り当て待ちに戻したタスクを、その車両がまだ進めている（DISPATCH-028） */
-  | { kind: 'TASK_PROGRESS_AFTER_RETURN'; title: string };
+  | { kind: 'TASK_PROGRESS_AFTER_RETURN'; title: string }
+  /** 中止の命令を、車両が受け取った（中止の知らせ。DISPATCH-039） */
+  | { kind: 'TASK_ABORT_ACKNOWLEDGED'; title: string }
+  /** 中止の命令から 5000 ミリ秒、車両の受け取りが確かめられない（DISPATCH-040） */
+  | { kind: 'TASK_ABORT_NOT_ACKNOWLEDGED'; title: string }
+  /** 取り消したタスクを、その車両がまだ進めている（DISPATCH-041） */
+  | { kind: 'TASK_PROGRESS_AFTER_ABORT'; title: string };
 
 // ---- UnitOfWork の中で使うリポジトリ（トランザクションの中で読み書き・ロックする）----
 

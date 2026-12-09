@@ -38,6 +38,7 @@ export function makeTaskProgressReceiver({ progress, events }: { progress: TaskP
       message,
     };
     const accepted = await progress.accept(report);
+    if (accepted.kind === 'handled') events.publish(accepted.events);
     if (accepted.kind !== 'accepted') return;
     // 画面には毎回送る（進捗バー用）。DB に書く前に送る
     events.publish(accepted.events);

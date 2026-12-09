@@ -163,12 +163,13 @@ MQTT と Socket.IO は、受信が入口、送信が出口と、両方に出て�
   | 進捗の前回の値（同じ内容を何度も書かないため） | `dispatch/application/taskProgress.ts` | 消える。次の進捗をもう一度書く |
   | 自動割り当ての待ちの理由 | `dispatch/inbound/autoDispatchScheduler.ts` | 消える。次の見回りで作り直す |
   | 受け取りが確かめられず割り当て待ちに戻したタスクと、戻した時刻（DISPATCH-028・029） | `dispatch/application/assignAck.ts` | 消える。そのあとその車両から届く進捗は、担当でない車両の進捗として無視し、開発者向けの記録に警告を残す（DISPATCH-076）。戻すかどうか（DISPATCH-027）は DB の履歴の時刻で決めるので、消えない |
+  | 取り消して中止の命令を送ったタスクと、送った時刻・中止の知らせが届いたか（DISPATCH-039〜042。1 時間で忘れる） | `dispatch/application/cancelAck.ts` | 消える。そのあとその車両から届く実行中・取り消し済みの進捗は、終わったタスクの進捗として黙って無視する（届いていない警告も出ない）。取り消したあとの完了の知らせ（DISPATCH-043）は DB だけで決めるので、消えても完了にする |
   | 緊急停止のラッチ | `safety/outbound/inMemoryEmergencyCauses.ts`（覚え方は `safety/application/emergencyLatch.ts`） | ログの文字列から一部を戻す（上の表の問題。#63 で SAFETY-001〜004 が @ready になった：再起動しても時間がたっても、解除されるまで覚えておく） |
   | 地点の一覧 | `map/outbound/yamlWaypointFiles.ts` | ファイルから読み直す |
   | 【仮】テスト用に手動でオンラインにした車両 | `fleet-monitoring/outbound/inMemoryStores.ts` の `InMemoryTestOnline` | 消える。その車両は telemetry が無ければオフラインになる |
   | MQTT の受信の列（まだ処理していないメッセージ） | `shared/mqttInbox.ts`・`shared/keyedSerialQueue.ts` | 消える（たまっていた分は処理されない） |
 
-  メモリの状態のほかにも、2つ動かすと困ることがある：見回り（オフライン検知・自動割り当て・割り当ての受け取り・手動操縦のタイムアウト）のタイマーが両方で走る。自動割り当ての「今走っている」の排他がプロセスごと。画面への通知（Socket.IO）が、同じプロセスにつながった画面にしか届かない。MQTT の受信を両方が処理する
+  メモリの状態のほかにも、2つ動かすと困ることがある：見回り（オフライン検知・自動割り当て・割り当てと中止の受け取り・手動操縦のタイムアウト）のタイマーが両方で走る。自動割り当ての「今走っている」の排他がプロセスごと。画面への通知（Socket.IO）が、同じプロセスにつながった画面にしか届かない。MQTT の受信を両方が処理する
 
   このうち、消えてよいものと DB に移すものを決める（手動操縦の占有・やりかけの移動・緊急停止のラッチは動きが変わるので、人間に確認する。README の 9章）
 

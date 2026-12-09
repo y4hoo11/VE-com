@@ -1,7 +1,7 @@
 // dispatch/application/assignAck.ts
 // 割り当てを車両が受け取ったかの確かめ（spec/dispatch/auto-assign.feature の DISPATCH-025・027〜029）。
 //   - 受け取りの印は、車両から届く最初の実行中の知らせ（割り当て済みのタスクが実行中に変わる。taskProgress.ts が記録する：DISPATCH-025）
-//   - 見回り（inbound/assignAckWatcher.ts）が checkTimeouts を呼ぶ。割り当て（タスクの履歴の時刻）から 5000 ミリ秒たっても
+//   - 見回り（inbound/ackWatcher.ts）が checkTimeouts を呼ぶ。割り当て（タスクの履歴の時刻）から 5000 ミリ秒たっても
 //     割り当て済みのままなら、割り当て待ちに戻し、念のため中止の命令を送る（DISPATCH-027）。DB で決めるので、再起動しても残らない
 //   - 戻したタスクの進捗がその車両から届いたら、戻してから 5000 ミリ秒のうちは行き違いとして無視し（DISPATCH-029）、
 //     過ぎていたら異常として記録し、緊急停止をかける（DISPATCH-028）。戻した時刻はメモリに持つ（再起動すると忘れ、

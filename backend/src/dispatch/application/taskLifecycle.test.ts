@@ -188,7 +188,8 @@ const progressSetup = () => {
   const w = new FakeWorld();
   // 割り当て待ちに戻したタスクは無い（戻したあとの判断は、シナリオのテストの DISPATCH-028・029 が確かめる）
   const assignAck = { progressFromReturnedVehicle: async () => 'not_returned' as const };
-  return { w, progress: makeTaskProgress({ uow: w.uow, reader: w.reader, vehicleLog: w.vehicleLog, clock: w.clock, logger: w.logger, assignAck }) };
+  const cancelAck = { progressAfterCancel: async () => [] };
+  return { w, progress: makeTaskProgress({ uow: w.uow, reader: w.reader, vehicleLog: w.vehicleLog, clock: w.clock, logger: w.logger, assignAck, cancelAck }) };
 };
 const report = (over: Partial<TaskProgressReport> = {}): TaskProgressReport => ({
   vehicleId: 'A',

@@ -127,6 +127,12 @@ export const isReportableProgressStatus = (v: unknown): v is TaskStatus => (REPO
  */
 export const ASSIGN_ACK_TIMEOUT_MS = 5000;
 
+/**
+ * 中止の命令の受け取りを待つ時間 [ミリ秒]。過ぎても中止の知らせが無ければ警告する（DISPATCH-040）。
+ * この間に届いた実行中の進捗は行き違いとして無視し、過ぎたら異常とする（DISPATCH-041・042）
+ */
+export const CANCEL_ACK_TIMEOUT_MS = 5000;
+
 export type ProgressDecision = { kind: 'accept' } | { kind: 'ignore'; code: 'NOT_ASSIGNED_TO_VEHICLE' | 'TASK_FINISHED' };
 
 /**
