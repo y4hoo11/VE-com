@@ -20,6 +20,8 @@ export const AUTO_DISPATCH_DEFAULT = 'OFF';
 // 申請できる項目（L4 は企業から申請できないので入れない）
 export const SETTING_ITEMS = {
   logRetention: { label: 'ログの保存期間', rank: 1, def: '90', num: { min: 30, max: 365, int: true } },
+  // 時間。変えた値は次にログインしたときから効く（AUTH-001・007、SETTINGS-104）
+  loginHours: { label: 'ログインが有効な時間', rank: 1, def: '12', num: { min: 1, max: 72, int: true } },
   battWarn: { label: 'バッテリー警告のしきい値', rank: 2, def: '30', num: { min: 10, max: 50, int: true } },
   battMin: { label: '割り当てない残量（充電に戻る基準）', rank: 2, def: '20', num: { min: 10, max: 50, int: true } },
   hours: { label: '稼働時間帯（走行を許可する時間）', rank: 2, def: '終日' },

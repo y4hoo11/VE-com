@@ -20,6 +20,15 @@ export const api = axios.create({
 // ログアウトが必要になったことを AuthContext に知らせるイベント名
 export const AUTH_EXPIRED_EVENT = 'vecom:auth-expired';
 
+// ログインが切れた理由（運行管理システムが返す文）。ログインの画面が1回だけ出す（AUTH-004・010・012）
+export const LOGIN_NOTICE_KEY = 'vecom_login_notice';
+
+/** ログインが切れたので、理由の文があれば残してから、ログインの画面に戻す */
+export function endSession(notice?: string) {
+  if (notice) sessionStorage.setItem(LOGIN_NOTICE_KEY, notice);
+  window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+}
+
 // すべてのリクエストに、ログイン時にもらったトークンを自動で付ける
 api.interceptors.request.use((config) => {
   const token = sessionStorage.getItem(AUTH_CONFIG.tokenKey);
@@ -37,7 +46,8 @@ api.interceptors.response.use(
   (error) => {
     const isLoginRequest = error.config?.url === '/login';
     if (error.response?.status === 401 && !isLoginRequest) {
-      window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+      const notice = error.response.data?.notice;
+      endSession(typeof notice === 'string' ? notice : undefined);
     }
     return Promise.reject(error);
   }

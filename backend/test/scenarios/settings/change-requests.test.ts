@@ -1271,7 +1271,7 @@ test('SETTINGS-084 閲覧者に、全項目の今の値を示す（申請を始�
   const res = await p.etsuran.get<{ values: Record<string, string> }>('/settings');
 
   expect(res.status).toBe(200);
-  expect(Object.keys(res.body.values).sort()).toEqual(['autoDispatch', 'battMin', 'battWarn', 'hours', 'keepout', 'logRetention', 'map', 'maxSpeed', 'obstacle', 'waypoints']);
+  expect(Object.keys(res.body.values).sort()).toEqual(['autoDispatch', 'battMin', 'battWarn', 'hours', 'keepout', 'logRetention', 'loginHours', 'map', 'maxSpeed', 'obstacle', 'waypoints']);
 });
 
 test('SETTINGS-090 承認待ちの申請を審査できる管理者には、要る承認の数のうち、何人が承認したかを示す', async () => {

@@ -38,6 +38,11 @@ export function makeSettingsQueries(deps: { store: SettingsStore & SettingChange
       const n = Number(settingValues(await store.readStored()).logRetention);
       return Number.isInteger(n) && n > 0 ? n : Number(SETTING_ITEMS.logRetention.def);
     },
+    /** 設定「ログインが有効な時間」[時間]。数でなければ既定値（AUTH-001・007） */
+    async loginHours(): Promise<number> {
+      const n = Number(settingValues(await store.readStored()).loginHours);
+      return Number.isInteger(n) && n > 0 ? n : Number(SETTING_ITEMS.loginHours.def);
+    },
     /**
      * 管理者はすべて（変更履歴を含む）、それ以外は自分の申請だけ（SETTINGS-040）。
      * 処理中の申請を古い順に先に、そのあとに終わった申請と直接の変更の記録を新しい順に（SETTINGS-074・102）。

@@ -3,7 +3,10 @@
 //   - 同時にログインできるのは1端末だけ（後からログインした方が有効）。ただし前の端末が手動操縦中なら、新しいログインを断る（操縦を途中で切らないため）
 //   - 存在しないユーザー名でも同じ時間をかけて照合する（応答時間の差から「そのユーザー名が存在するか」を推測させない）
 //   - 「ユーザー名が違う」「パスワードが違う」を区別しない
+import type { Clock } from '../../shared/application/clock';
 import type { AuthNotifier, AuthUser, LoginSessions, Passwords, Tokens, Users } from './ports';
+
+const HOUR_MS = 60 * 60 * 1000;
 
 export type LoginResult =
   | { kind: 'refused'; reason: 'INPUT_REQUIRED' | 'BAD_CREDENTIALS' | 'DRIVING_ELSEWHERE' }
@@ -17,6 +20,9 @@ export function makeLogin(deps: {
   notifier: AuthNotifier;
   /** 手動操縦中か（遠隔操作のコンテキストが持つ。main/auth.ts から渡す） */
   isUserDriving: (userId: string) => boolean;
+  /** 設定「ログインが有効な時間」[時間]（設定のコンテキストが持つ。main/auth.ts から渡す。AUTH-001・007） */
+  loginHours: () => Promise<number>;
+  clock: Clock;
 }) {
   const { users, passwords, tokens, sessions, notifier } = deps;
   return async (input: { username: unknown; password: unknown }): Promise<LoginResult> => {
@@ -31,23 +37,40 @@ export function makeLogin(deps: {
     const sid = sessions.start(user.id); // これまでのログイン（前の端末のトークン）を無効にする
     notifier.replaceSession(user.id); // 前の端末に知らせて、ログイン画面に戻す
 
-    const token = tokens.issue({ userId: user.id, username: user.username, role: user.role, sid });
+    // 有効な時間は、ログインしたときの設定で決める。あとで設定を変えても、このログインには効かない（SETTINGS-104）
+    const expiresAt = new Date(deps.clock.now().getTime() + (await deps.loginHours()) * HOUR_MS);
+    const token = tokens.issue({ userId: user.id, username: user.username, role: user.role, sid, expiresAt });
     return { kind: 'done', token, user: { id: user.id, username: user.username, role: user.role } };
   };
 }
 
 /**
- * トークンを確かめ、その利用者が今も DB にいるか確かめて、最新のユーザー名・役割を返す。次のときは null：
- *   - 不正・期限切れのトークン
- *   - 削除された利用者（トークンの期限内でも使えなくする）。役割の変更もすぐ反映される
- *   - 同じアカウントで、後から別の端末がログインした（前の端末のトークン）
+ * ログインが無効になった理由。
+ *   INVALID_TOKEN … 偽の・壊れたトークン
+ *   EXPIRED       … ログインが有効な時間を過ぎた（AUTH-004）
+ *   REPLACED      … 同じアカウントで、後から別の端末がログインした（AUTH-010）
+ *   RESTARTED     … 運行管理システムを再起動する前のログイン（AUTH-012）
+ *   USER_GONE     … 削除された利用者（トークンの期限内でも使えなくする）
  */
-export function makeAuthenticate(deps: { users: Users; tokens: Tokens; sessions: LoginSessions }) {
-  return async (token: string): Promise<AuthUser | null> => {
+export type AuthRejection = 'INVALID_TOKEN' | 'EXPIRED' | 'REPLACED' | 'RESTARTED' | 'USER_GONE';
+
+export type AuthCheck = { kind: 'ok'; user: AuthUser } | { kind: 'rejected'; reason: AuthRejection; userId?: string };
+
+/**
+ * トークンを確かめ、その利用者が今も DB にいるか確かめて、最新のユーザー名・役割を返す（役割の変更もすぐ反映される。AUTH-005）。
+ * 使えないときは、理由を返す
+ */
+export function makeAuthenticate(deps: { users: Users; tokens: Tokens; sessions: LoginSessions; clock: Clock }) {
+  return async (token: string): Promise<AuthCheck> => {
     const claims = deps.tokens.read(token);
-    if (!claims) return null;
-    if (!deps.sessions.isCurrent(claims.userId, claims.sid)) return null;
-    return deps.users.findAuthUser(claims.userId);
+    if (!claims) return { kind: 'rejected', reason: 'INVALID_TOKEN' };
+    const { userId } = claims;
+    if (deps.clock.now().getTime() >= claims.expiresAt.getTime()) return { kind: 'rejected', reason: 'EXPIRED', userId };
+    const session = deps.sessions.check(userId, claims.sid);
+    if (session === 'unknown') return { kind: 'rejected', reason: 'RESTARTED', userId };
+    if (session === 'replaced') return { kind: 'rejected', reason: 'REPLACED', userId };
+    const user = await deps.users.findAuthUser(userId);
+    return user ? { kind: 'ok', user } : { kind: 'rejected', reason: 'USER_GONE', userId };
   };
 }
 

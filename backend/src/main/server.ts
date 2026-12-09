@@ -54,7 +54,7 @@ export function startBackend() {
   startSystemStatus(mqttClient);
   socketServer.onConnection(safety.socketHandlers);
   socketServer.onConnection(remoteOperation.socketHandlers);
-  socketServer.init(httpServer, auth.authenticate);
+  socketServer.init(httpServer, auth.socketAuthenticate);
 
   // 車両（MQTT の受信）：種類ごとに各コンテキストの入口へ（shared/mqttInbox.ts）。
   // 渡し方は入口が決める：緊急停止・経路・障害物の距離は列に入れずすぐ、定期報告は最新の1件だけ、ほかは車両ごとに1列で届いた順に

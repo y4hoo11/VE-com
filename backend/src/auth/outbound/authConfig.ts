@@ -15,8 +15,7 @@ if (!secret) {
 
 export const JWT_SECRET: string = secret;
 
-// トークンの有効期限（秒）。切れたら再ログインが必要
-export const JWT_EXPIRES_IN_SECONDS = 8 * 60 * 60; // 8時間
+// ログインが有効な時間は、設定「ログインが有効な時間」（既定 12 時間）で決める（AUTH-001・007。main/auth.ts が渡す）
 
 // パスワードハッシュの強さ（大きいほど安全だが遅い。10〜12が一般的）
 export const BCRYPT_ROUNDS = 10;

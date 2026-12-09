@@ -10,8 +10,8 @@ import { Server, type Socket } from 'socket.io';
 import type { AuthUser } from './types/express';
 import { log } from './log';
 
-/** トークンを確かめて利用者を返す（不正なら null） */
-export type Authenticate = (token: string) => Promise<AuthUser | null>;
+/** トークンを確かめて利用者を返す。使えなければ、画面に出す知らせの文（あれば）を返す */
+export type Authenticate = (token: string) => Promise<{ ok: true; user: AuthUser } | { ok: false; notice?: string }>;
 
 /** 画面がつながったときに呼ばれる。各コンテキストの入口が、その画面から受ける命令を登録する */
 export type ConnectionHandler = (socket: Socket, user: AuthUser) => void;
@@ -39,9 +39,14 @@ class SocketServer {
       const token = socket.handshake.auth?.token;
       if (typeof token !== 'string') return next(new Error('unauthorized'));
       authenticate(token)
-        .then((user) => {
-          if (!user) return next(new Error('unauthorized'));
-          socket.data.user = user;
+        .then((result) => {
+          if (!result.ok) {
+            // 画面は data.notice をログインの画面に出す（ログインが切れた理由。AUTH-004・010・012）
+            const err = new Error('unauthorized') as Error & { data?: { notice?: string } };
+            err.data = { notice: result.notice };
+            return next(err);
+          }
+          socket.data.user = result.user;
           next();
         })
         .catch((e) => {
