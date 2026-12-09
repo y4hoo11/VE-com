@@ -74,7 +74,7 @@ export function startBackend() {
   // 見回り
   fleetMonitoring.offlineWatcher.start();
   dispatch.scheduler.start();
-  dispatch.assignAckWatcher.start();
+  dispatch.ackWatcher.start();
   remoteOperation.watcher.start();
 
   return { app, httpServer };
@@ -84,7 +84,7 @@ export function startBackend() {
 export async function stopBackend() {
   fleetMonitoring.offlineWatcher.stop();
   dispatch.scheduler.stop();
-  dispatch.assignAckWatcher.stop();
+  dispatch.ackWatcher.stop();
   remoteOperation.watcher.stop();
   await socketServer.close();
   await mqttClient.endAsync();

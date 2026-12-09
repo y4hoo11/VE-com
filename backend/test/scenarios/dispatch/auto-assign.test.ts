@@ -414,7 +414,7 @@ test('DISPATCH-026 割り当てに失敗したら、エラーとして記録し�
 // ---- 割り当ての受け取りの確かめ（DISPATCH-025・027〜029）----
 // 「割り当ての命令から 5000 ミリ秒」は、割り当てたときにタスクの履歴に残る時刻で決まる。テストでは履歴の時刻を前にずらして用意する
 const ACK_TIMEOUT_MS = 5000;
-const WATCH_MS = 500; // 受け取りの見回りの間隔（src/dispatch/inbound/assignAckWatcher.ts）
+const WATCH_MS = 500; // 受け取りの見回りの間隔（src/dispatch/inbound/ackWatcher.ts）
 
 /** タスクXを車両Aに割り当て、割り当ての命令を送ったことにする（assignedAgoMs 前に割り当てた） */
 async function givenAssigned(vehicleId: string, taskId: string, assignedAgoMs: number, vehicle: Parameters<typeof givenVehicle>[0] = { id: vehicleId }) {

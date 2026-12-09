@@ -29,7 +29,8 @@ import { presentAutoDispatchNote } from '../dispatch/inbound/presenters';
 import { makeTaskHandlers } from '../dispatch/inbound/taskHandlers';
 import { makeTaskProgressReceiver } from '../dispatch/inbound/taskProgressReceiver';
 import { makeAssignAck } from '../dispatch/application/assignAck';
-import { AssignAckWatcher } from '../dispatch/inbound/assignAckWatcher';
+import { makeCancelAck } from '../dispatch/application/cancelAck';
+import { AckWatcher } from '../dispatch/inbound/ackWatcher';
 
 /** 運行管理システムが自分で緊急停止をかけたときの、操作した人の名前（車両の記録に残る） */
 const SYSTEM_ACTOR = '運行管理システム';
@@ -78,26 +79,28 @@ function createDispatch() {
 
   // ---- ユースケース ----
   const assignTask = makeAssignTask({ uow, commands, vehicleLog, logger });
-  const cancelTask = makeCancelTask({ uow, reader, commands, vehicleLog, clock, logger });
   const runAutoDispatch = makeRunAutoDispatch({ reader, settings, conditions: vehicleConditions, waypoints, commands, vehicleLog, clock, logger, assignTask });
   const assignTaskManually = makeAssignTaskManually({ reader, settings, conditions: vehicleConditions, assignTask });
   const createTask = makeCreateTask({ uow, reader, settings, waypoints });
   const reissueTask = makeReissueTask({ uow, reader });
   const updateTask = makeUpdateTask({ uow, reader, clock });
+  const systemStop = {
+    async emergencyStop(vehicleId: string) {
+      await safety.emergencyStop({ vehicleId, actorName: SYSTEM_ACTOR });
+    },
+  };
+  const cancelAck = makeCancelAck({ uow, vehicleLog, safety: systemStop, clock, logger });
+  const cancelTask = makeCancelTask({ uow, reader, commands, vehicleLog, clock, logger, cancelAck });
   const assignAck = makeAssignAck({
     uow,
     reader,
     commands,
     vehicleLog,
-    safety: {
-      async emergencyStop(vehicleId) {
-        await safety.emergencyStop({ vehicleId, actorName: SYSTEM_ACTOR });
-      },
-    },
+    safety: systemStop,
     clock,
     logger,
   });
-  const taskProgress = makeTaskProgress({ uow, reader, vehicleLog, clock, logger, assignAck });
+  const taskProgress = makeTaskProgress({ uow, reader, vehicleLog, clock, logger, assignAck, cancelAck });
 
   // ---- 入口 ----
   // ほかのコンテキストのイベントで、見回りを待たずに自動割り当てをやり直す（見回りを始めるときに購読する）：
@@ -130,8 +133,8 @@ function createDispatch() {
 
   return {
     scheduler,
-    /** 割り当ての受け取りの見回り（main/server.ts が始める・止める） */
-    assignAckWatcher: new AssignAckWatcher({ assignAck, events, logger }),
+    /** 割り当て・中止の受け取りの見回り（main/server.ts が始める・止める） */
+    ackWatcher: new AckWatcher({ checks: [() => assignAck.checkTimeouts(), () => cancelAck.checkTimeouts()], events, logger }),
     cancelTaskHandler: makeCancelTaskHandler({ cancelTask, events }),
     autoDispatchHandlers: makeAutoDispatchHandlers(scheduler),
     taskHandlers: makeTaskHandlers({

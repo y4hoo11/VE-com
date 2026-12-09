@@ -9,6 +9,7 @@
 import { TaskStatus, decideProgress, isFinishedTask, statusStamps, type TaskPhase } from '@ve-con/domain';
 import type { DispatchEvent } from './events';
 import type { AssignAck } from './assignAck';
+import type { CancelAck } from './cancelAck';
 import { recordAfterCommit } from './recordVehicleLog';
 import type { Clock, DispatchReader, DispatchUnitOfWork, Logger, TaskRecord, VehicleLog } from './ports';
 
@@ -31,7 +32,11 @@ export interface MoveResultReport {
   message: string;
 }
 
-export type AcceptProgressResult = { kind: 'ignored' } | { kind: 'accepted'; task: TaskRecord; events: DispatchEvent[] };
+export type AcceptProgressResult =
+  | { kind: 'ignored' }
+  /** 取り消したタスクの進捗を、ここで手当てし終えた（DISPATCH-039〜044）。events を送るだけで、record は呼ばない */
+  | { kind: 'handled'; events: DispatchEvent[] }
+  | { kind: 'accepted'; task: TaskRecord; events: DispatchEvent[] };
 
 export interface TaskProgress {
   accept(report: TaskProgressReport): Promise<AcceptProgressResult>;
@@ -51,9 +56,11 @@ export interface TaskProgressDeps {
   logger: Logger;
   /** 割り当て待ちに戻したタスクの進捗の判断（DISPATCH-028・029） */
   assignAck: Pick<AssignAck, 'progressFromReturnedVehicle'>;
+  /** 取り消したタスクの進捗の判断（DISPATCH-039〜044） */
+  cancelAck: Pick<CancelAck, 'progressAfterCancel'>;
 }
 
-export function makeTaskProgress({ uow, reader, vehicleLog, clock, logger, assignAck }: TaskProgressDeps): TaskProgress {
+export function makeTaskProgress({ uow, reader, vehicleLog, clock, logger, assignAck, cancelAck }: TaskProgressDeps): TaskProgress {
   // taskId → "status:phase"（同じ内容を何度も DB に書かないため）
   const lastState = new Map<string, string>();
 
@@ -77,6 +84,10 @@ export function makeTaskProgress({ uow, reader, vehicleLog, clock, logger, assig
           taskId: report.taskId,
           vehicleId: report.vehicleId,
         });
+      }
+      // 取り消したタスクに、担当だった車両から届いた進捗（DISPATCH-039〜044）
+      if (decision === 'TASK_FINISHED' && task.status === TaskStatus.CANCELLED) {
+        return { kind: 'handled', events: await cancelAck.progressAfterCancel(task, report) };
       }
       if (decision) return { kind: 'ignored' };
       const { taskId, vehicleId, status, phase, progress, message } = report;
