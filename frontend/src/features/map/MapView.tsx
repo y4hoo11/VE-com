@@ -67,9 +67,15 @@ type Props = {
   focusId?: string;
   wpSel?: string | null;
   onWpClick?: (name: string) => void;
+  /** マーカーの位置（地図・地点の画面だけ。spec/map/marker-editing.feature） */
+  markers?: { id: number; mount: 'wall' | 'floor'; x: number; y: number; yawDeg: number }[];
+  markerSel?: number | null;
+  onMarkerClick?: (id: number) => void;
+  /** 渡したときは、地図を押すと、その位置を返す（マーカーを置く位置を選ぶ） */
+  onPickPoint?: (p: Pt) => void;
 };
 
-export function MapView({ mapKey, focusId, wpSel, onWpClick }: Props) {
+export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel, onMarkerClick, onPickPoint }: Props) {
   const s = useStore();
   const ref = useRef<SVGSVGElement>(null);
   const mm = mapKey === 'wp' ? null : s.mapMode;
@@ -125,7 +131,10 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick }: Props) {
     if (e.button !== 0) return;
     const w = toWorld(e);
     if (mm) return mapModeClick(w);
+    if (onPickPoint) return onPickPoint({ x: Math.round(w.x * 100) / 100, y: Math.round(w.y * 100) / 100 });
     const t = e.target as Element;
+    const mk = t.closest('[data-marker]')?.getAttribute('data-marker');
+    if (mk && onMarkerClick) return onMarkerClick(Number(mk));
     const vid = t.closest('[data-vid]')?.getAttribute('data-vid');
     if (vid) return togglePop({ kind: 'veh', id: vid, x: e.clientX, y: e.clientY });
     const wn = t.closest('[data-wp]')?.getAttribute('data-wp');
@@ -203,6 +212,24 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick }: Props) {
                   {w.name}
                 </text>
               )}
+            </g>
+          );
+        })}
+
+        {/* マーカー（四角と、向きの線。壁なら表が向いている向き、床なら上辺の向き） */}
+        {markers?.map((m) => {
+          const sel = markerSel === m.id;
+          const r = 14 * K;
+          const len = 40 * K;
+          const rad = (m.yawDeg * Math.PI) / 180;
+          return (
+            <g key={`mk-${m.id}`} data-marker={m.id} className={cx(onMarkerClick && 'cursor-pointer')} aria-label={`マーカー ${m.id}`}>
+              {sel && <circle cx={X(m.x)} cy={Y(m.y)} r={34 * K} className="fill-violet-500/15 stroke-violet-500" strokeWidth={4 * K} />}
+              <line x1={X(m.x)} y1={Y(m.y)} x2={X(m.x) + Math.cos(rad) * len} y2={Y(m.y) - Math.sin(rad) * len} className="stroke-violet-600" strokeWidth={5 * K} />
+              <rect x={X(m.x) - r} y={Y(m.y) - r} width={r * 2} height={r * 2} className={cx('stroke-violet-700', m.mount === 'wall' ? 'fill-violet-500' : 'fill-white')} strokeWidth={4 * K} />
+              <text x={X(m.x)} y={Y(m.y) - 26 * K} textAnchor="middle" fontSize={22 * K} fontWeight={700} className="fill-violet-700 dark:fill-violet-300">
+                M{m.id}
+              </text>
             </g>
           );
         })}

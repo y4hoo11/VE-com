@@ -7,7 +7,7 @@ import { makeMarkerEditing } from './markerEditing';
 
 /** 5x5 マス・1マス 0.1 m・原点 (0, 0)。左の列だけ壁 */
 function smallGrid() {
-  const header = new TextEncoder().encode('P5 5 5 255\n');
+  const header = Uint8Array.from('P5 5 5 255\n', (c) => c.charCodeAt(0));
   const pixels = new Uint8Array(25).fill(254);
   for (let row = 0; row < 5; row++) pixels[row * 5] = 0;
   const bytes = new Uint8Array(header.length + pixels.length);
