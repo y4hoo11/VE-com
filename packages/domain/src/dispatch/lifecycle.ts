@@ -121,6 +121,12 @@ export const isTaskPhase = (v: unknown): v is TaskPhase => typeof v === 'string'
 export const REPORTABLE_PROGRESS_STATUSES: readonly TaskStatus[] = [TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED];
 export const isReportableProgressStatus = (v: unknown): v is TaskStatus => (REPORTABLE_PROGRESS_STATUSES as readonly unknown[]).includes(v);
 
+/**
+ * 割り当ての受け取りを待つ時間 [ミリ秒]。割り当ての命令からこの間に車両の受け取りが確かめられなければ、割り当て待ちに戻す（DISPATCH-027）。
+ * 戻したあとも同じ時間は、その車両から届く進捗を行き違いとして無視し、過ぎたら異常とする（DISPATCH-029・028）
+ */
+export const ASSIGN_ACK_TIMEOUT_MS = 5000;
+
 export type ProgressDecision = { kind: 'accept' } | { kind: 'ignore'; code: 'NOT_ASSIGNED_TO_VEHICLE' | 'TASK_FINISHED' };
 
 /**

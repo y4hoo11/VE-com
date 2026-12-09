@@ -37,6 +37,7 @@ export class SocketDispatchNotifier {
       case 'TaskReissued':
       case 'TaskUpdated':
       case 'TaskFinishedByVehicle':
+      case 'TaskReturnedToPending':
         return;
     }
   }

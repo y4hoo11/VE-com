@@ -127,7 +127,8 @@ export type TaskHistoryEvent =
   | { kind: 'REISSUED'; sourceTitle: string; actorName: string }
   | { kind: 'STATUS_CHANGED'; from: TaskStatus; to: TaskStatus; actorId: string } // 手で状態を変えた
   | { kind: 'EDITED'; fields: string[]; actorId: string } // 内容を編集した（fields … 変えた項目の名前）
-  | { kind: 'PROGRESS'; phase: TaskPhase | null; message: string }; // 車両から進捗が届いた
+  | { kind: 'PROGRESS'; phase: TaskPhase | null; message: string } // 車両から進捗が届いた
+  | { kind: 'ACK_TIMEOUT'; vehicleId: string }; // 車両の受け取りが確かめられず、割り当て待ちに戻した（DISPATCH-027）
 
 /** 車両の記録（DB の vehicle_logs。画面のお知らせにも出る）に残す出来事 */
 export type VehicleLogEvent =
@@ -136,7 +137,13 @@ export type VehicleLogEvent =
   | { kind: 'AUTO_ASSIGN_FAILED'; title: string }
   | { kind: 'TASK_PROGRESS'; title: string; status: TaskStatus; phase: TaskPhase | null; message: string }
   /** タスクでない移動（地点へ移動・ホームへ戻る）が終わった */
-  | { kind: 'MOVE_FINISHED'; command: 'GOTO' | 'RETURN_HOME'; goal: string; result: 'COMPLETED' | 'FAILED'; message: string };
+  | { kind: 'MOVE_FINISHED'; command: 'GOTO' | 'RETURN_HOME'; goal: string; result: 'COMPLETED' | 'FAILED'; message: string }
+  /** 割り当てたタスクを、車両が受け取った（最初の実行中の知らせ。DISPATCH-025） */
+  | { kind: 'TASK_ACKNOWLEDGED'; title: string }
+  /** 車両の受け取りが確かめられず、割り当て待ちに戻した（DISPATCH-027） */
+  | { kind: 'TASK_ACK_TIMEOUT'; title: string }
+  /** 割り当て待ちに戻したタスクを、その車両がまだ進めている（DISPATCH-028） */
+  | { kind: 'TASK_PROGRESS_AFTER_RETURN'; title: string };
 
 // ---- UnitOfWork の中で使うリポジトリ（トランザクションの中で読み書き・ロックする）----
 
@@ -154,8 +161,13 @@ export interface TaskRepository {
   create(task: NewTask): Promise<TaskRecord>;
   /** 今の状態が from のときだけ書き換え、書き換えたあとのタスクを返す（書き換えなかったら null） */
   updateIf(taskId: string, from: TaskStatus, change: TaskChange): Promise<TaskRecord | null>;
-  /** 車両からの進捗。終わっていない（完了・失敗・取り消し済みでない）ときだけ書き換える。ロックは取らない */
-  reportProgressIfUnfinished(taskId: string, change: TaskChange & { status: TaskStatus }): Promise<boolean>;
+  /**
+   * 車両からの進捗。終わっていない（完了・失敗・取り消し済みでない）ときで、まだその車両に割り当てているときだけ書き換える。ロックは取らない
+   * （読んだあとに割り当て待ちに戻していたら書かない。DISPATCH-027）
+   */
+  reportProgressIfUnfinished(taskId: string, vehicleId: string, change: TaskChange & { status: TaskStatus }): Promise<boolean>;
+  /** 割り当て済みで、その車両に割り当てているときだけ、割り当て待ちに戻す（割り当て先を空にする） */
+  revertToPendingIf(taskId: string, vehicleId: string): Promise<boolean>;
 }
 
 export interface VehicleRepository {
@@ -193,6 +205,8 @@ export interface DispatchReader {
   findVehicle(vehicleId: string): Promise<VehicleRecord | null>;
   /** その車両が受け持っている（割り当て済み・実行中の）タスクの数 */
   countActiveForVehicle(vehicleId: string): Promise<number>;
+  /** 割り当て済みのタスクと、割り当てた時刻（タスクの履歴の最後の割り当て。無ければ null） */
+  assignedTasks(): Promise<{ id: string; title: string; assignedVehicleId: string; assignedAt: Date | null }[]>;
   /** そのユーザーがいるか（作成者に記録してよいか） */
   userExists(userId: string): Promise<boolean>;
   /** そのタスクからもう再発行したか */
@@ -230,6 +244,11 @@ export interface VehicleCommands {
   isConnected(): boolean;
   assignTask(vehicleId: string, task: { taskId: string; title: string; startLocation: string | null; targetLocation: string | null }): void;
   cancelTask(vehicleId: string, taskId: string): void;
+}
+
+/** 緊急停止（安全のコンテキスト。画面から押すのと同じ口を、操作した人を「運行管理システム」として呼ぶ） */
+export interface EmergencyStopper {
+  emergencyStop(vehicleId: string): Promise<void>;
 }
 
 /** 車両の記録 */

@@ -186,7 +186,9 @@ test('手動の割り当て：確かめたあとに別の割り当てが先に�
 
 const progressSetup = () => {
   const w = new FakeWorld();
-  return { w, progress: makeTaskProgress({ uow: w.uow, reader: w.reader, vehicleLog: w.vehicleLog, clock: w.clock, logger: w.logger }) };
+  // 割り当て待ちに戻したタスクは無い（戻したあとの判断は、シナリオのテストの DISPATCH-028・029 が確かめる）
+  const assignAck = { progressFromReturnedVehicle: async () => 'not_returned' as const };
+  return { w, progress: makeTaskProgress({ uow: w.uow, reader: w.reader, vehicleLog: w.vehicleLog, clock: w.clock, logger: w.logger, assignAck }) };
 };
 const report = (over: Partial<TaskProgressReport> = {}): TaskProgressReport => ({
   vehicleId: 'A',
@@ -209,7 +211,8 @@ test('進捗：担当の車両からのものを受け付け、実行中にし�
   expect(w.tasks.get('X')).toMatchObject({ status: 'IN_PROGRESS', startedAt: NOW });
   expect(await run(progress, report({ progress: 50 }))).toEqual({ accepted: ['TaskProgressReported'], recorded: [] });
   expect(w.histories).toHaveLength(1);
-  expect(w.logs.map((l) => l.event.kind)).toEqual(['TASK_PROGRESS']);
+  // 割り当て済みのタスクの最初の知らせで、受け取ったことも記録する（DISPATCH-025）
+  expect(w.logs.map((l) => l.event.kind)).toEqual(['TASK_ACKNOWLEDGED', 'TASK_PROGRESS']);
 });
 
 test('進捗：終わったら終了日時を入れ、自動割り当てのやり直しを頼む', async () => {
