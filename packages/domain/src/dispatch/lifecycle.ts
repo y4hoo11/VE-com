@@ -114,6 +114,13 @@ export const TASK_PHASES = ['TO_START', 'LOADING', 'TO_TARGET', 'UNLOADING'] as 
 export type TaskPhase = (typeof TASK_PHASES)[number];
 export const isTaskPhase = (v: unknown): v is TaskPhase => typeof v === 'string' && (TASK_PHASES as readonly string[]).includes(v);
 
+/**
+ * 車両が進捗として知らせてよい状態（実行中・完了・失敗・中止）。
+ * 状態が入っていない・知らない値・割り当て待ち・割り当て済み（前に戻る状態）は、受け付けずに無視する（DISPATCH-078）
+ */
+export const REPORTABLE_PROGRESS_STATUSES: readonly TaskStatus[] = [TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED];
+export const isReportableProgressStatus = (v: unknown): v is TaskStatus => (REPORTABLE_PROGRESS_STATUSES as readonly unknown[]).includes(v);
+
 export type ProgressDecision = { kind: 'accept' } | { kind: 'ignore'; code: 'NOT_ASSIGNED_TO_VEHICLE' | 'TASK_FINISHED' };
 
 /**
