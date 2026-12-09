@@ -22,6 +22,8 @@ export * from './remote-operation/vehicleCommand.js';
 // 地図（map）
 export * from './map/mapId.js';
 export * from './map/waypoints.js';
+export * from './map/occupancyGrid.js';
+export * from './map/markerPositions.js';
 
 // 設定と承認（settings）
 export * from './settings/settingItems.js';

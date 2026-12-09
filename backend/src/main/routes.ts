@@ -6,6 +6,7 @@ import { auth } from './auth';
 import { dispatch } from './dispatch';
 import { fleetMonitoring } from './fleetMonitoring';
 import { settings } from './settings';
+import { map } from './map';
 
 const router = Router();
 
@@ -72,6 +73,13 @@ router.get('/logs', vehicles.logs);
 
 // 設定API（読むのは全員。変更はサイン付きで、申請・承認を通すか、管理者が L1・L2 を直接変更する）
 const settingsApi = settings.httpHandlers;
+// マーカーの位置（地図ごと）：見るのはだれでも、直すのは管理者だけ（spec/map/marker-editing.feature の MAP-071・072）
+const markersApi = map.markerHttpHandlers;
+router.get('/maps/:mapId/markers', markersApi.list);
+router.post('/maps/:mapId/markers', requireRole('ADMIN'), markersApi.add);
+router.put('/maps/:mapId/markers/:markerId', requireRole('ADMIN'), markersApi.update);
+router.delete('/maps/:mapId/markers/:markerId', requireRole('ADMIN'), markersApi.remove);
+
 router.get('/settings', settingsApi.getSettings);
 router.post('/settings/direct', requireRole('ADMIN'), settingsApi.direct);
 
