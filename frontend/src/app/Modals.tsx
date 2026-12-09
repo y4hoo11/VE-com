@@ -21,6 +21,7 @@ import {
 } from '../shared/store/store';
 import { Battery, Btn, Field, inputCls, Tag, VChip } from '../shared/ui/ui';
 import { cx } from '../shared/ui/uiUtils';
+import { vehicleInputError } from '../features/fleet-monitoring/vehicleInput';
 
 export function ModalHost() {
   const s = useStore();
@@ -454,9 +455,8 @@ function VehicleModal({ vehicleId }: { vehicleId?: string }) {
   const submit = async () => {
     if (!v && !/^AGV-\d{2}$/.test(id)) return setError('車両IDは「AGV-数字2桁」の形にしてください（例: AGV-05）');
     if (!v && veh(id)) return setError('その車両IDはすでに登録されています');
-    if (!name.trim()) return setError('名前を入力してください');
-    const badUrl = [cam, cam2].map((u) => u.trim()).some((u) => u && !/^https?:\/\/\S+$/i.test(u));
-    if (badUrl) return setError('カメラの URL は http:// か https:// で始まる形にしてください');
+    const inputError = vehicleInputError({ name, cameraUrl: cam, camera2Url: cam2 });
+    if (inputError) return setError(inputError);
     setBusy(true);
     try {
       await saveVehicle({ id, name: name.trim(), cameraUrl: cam.trim(), camera2Url: cam2.trim() }, !v);
