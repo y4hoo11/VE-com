@@ -71,6 +71,11 @@
       corner_side: 0.20            # 車の側面から外への幅 [m]
       corner_min_steer: 0.1        # ハンドルがこれ（10%）より小さいときは見ない（まっすぐ走るときは今まで通り）
       corner_full_steer: 0.6       # ハンドルがこれ（60%）以上で範囲がいちばん大きくなる（操作画面の A / D の最大と同じ）
+      # 狭い所から抜け出す: 人が手で操縦しているときだけ、障害物で止まったあと、同じ向きにアクセルを
+      # creep_after_s 秒押し続けたら creep_speed でゆっくり進む（Nav2 の自動運転では使わない。2026-12-09 から）
+      creep_after_s: 5.0           # 押し続ける秒数。0 にすると使わない
+      creep_speed: 0.08            # ゆっくり進む速さ [m/s]（min_speed より遅くはならない）
+      creep_min_distance: 0.05     # ゆっくり進んでいても、物までこれ [m] を切ったら止める
       block_escalate_s: 15.0       # この秒数止まり続けたら Web に「BLOCKED」を通知
       require_lidar: true          # LiDAR が動いていないときは走らせない
       lidar_timeout_s: 0.6

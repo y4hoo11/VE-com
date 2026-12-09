@@ -89,6 +89,9 @@ class RobotBridgeBase(Node):
         self.create_subscription(Twist, "cmd_vel", self._on_cmd_vel, 10)
         self.create_subscription(LaserScan, "scan", self._on_scan, SENSOR)
         self.create_subscription(Bool, "emergency_stop", self._on_estop_topic, LATCHED)
+        # 人が手で操縦している合図（drive_window・wasd_teleop・mission_manager の Web 操縦が出す）。
+        # 届いている間だけ、狭い所で「ゆっくり進む」を許す（Nav2 の自動運転では出ない）
+        self.create_subscription(Bool, "manual_drive", self._on_manual, 10)
         self.create_service(Trigger, "zero_yaw", self._on_zero_yaw)
 
         rates = self.cfg["rates"]
@@ -144,6 +147,10 @@ class RobotBridgeBase(Node):
         now = time.time()
         self.core.set_scan(msg.ranges, msg.angle_min, msg.angle_increment, now)
         self._scan_times.append(now)
+
+    def _on_manual(self, msg: Bool) -> None:
+        if msg.data:
+            self.core.set_manual(time.time())
 
     def _on_estop_topic(self, msg: Bool) -> None:
         if msg.data:
