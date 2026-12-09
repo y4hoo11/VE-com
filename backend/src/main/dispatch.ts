@@ -83,7 +83,6 @@ function createDispatch() {
   const assignTaskManually = makeAssignTaskManually({ reader, settings, conditions: vehicleConditions, assignTask });
   const createTask = makeCreateTask({ uow, reader, settings, waypoints });
   const reissueTask = makeReissueTask({ uow, reader });
-  const updateTask = makeUpdateTask({ uow, reader, clock });
   const systemStop = {
     async emergencyStop(vehicleId: string) {
       await safety.emergencyStop({ vehicleId, actorName: SYSTEM_ACTOR });
@@ -91,6 +90,7 @@ function createDispatch() {
   };
   const cancelAck = makeCancelAck({ uow, vehicleLog, safety: systemStop, clock, logger });
   const cancelTask = makeCancelTask({ uow, reader, commands, vehicleLog, clock, logger, cancelAck });
+  const updateTask = makeUpdateTask({ uow, reader, clock, commands, cancelAck });
   const assignAck = makeAssignAck({
     uow,
     reader,

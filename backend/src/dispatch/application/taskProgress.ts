@@ -34,7 +34,7 @@ export interface MoveResultReport {
 
 export type AcceptProgressResult =
   | { kind: 'ignored' }
-  /** 取り消したタスクの進捗を、ここで手当てし終えた（DISPATCH-039〜044）。events を送るだけで、record は呼ばない */
+  /** 終わったタスクの進捗を、ここで手当てし終えた（DISPATCH-039〜044・105〜107）。events を送るだけで、record は呼ばない */
   | { kind: 'handled'; events: DispatchEvent[] }
   | { kind: 'accepted'; task: TaskRecord; events: DispatchEvent[] };
 
@@ -56,8 +56,8 @@ export interface TaskProgressDeps {
   logger: Logger;
   /** 割り当て待ちに戻したタスクの進捗の判断（DISPATCH-028・029） */
   assignAck: Pick<AssignAck, 'progressFromReturnedVehicle'>;
-  /** 取り消したタスクの進捗の判断（DISPATCH-039〜044） */
-  cancelAck: Pick<CancelAck, 'progressAfterCancel'>;
+  /** 取り消した・手で終えたタスクの進捗の判断（DISPATCH-039〜044・105〜107） */
+  cancelAck: Pick<CancelAck, 'progressAfterAbort'>;
 }
 
 export function makeTaskProgress({ uow, reader, vehicleLog, clock, logger, assignAck, cancelAck }: TaskProgressDeps): TaskProgress {
@@ -85,9 +85,9 @@ export function makeTaskProgress({ uow, reader, vehicleLog, clock, logger, assig
           vehicleId: report.vehicleId,
         });
       }
-      // 取り消したタスクに、担当だった車両から届いた進捗（DISPATCH-039〜044）
-      if (decision === 'TASK_FINISHED' && task.status === TaskStatus.CANCELLED) {
-        return { kind: 'handled', events: await cancelAck.progressAfterCancel(task, report) };
+      // 終わったタスクに、担当だった車両から届いた進捗。取り消し・手で終えたあとの中止の確かめ（DISPATCH-039〜044・105〜107）
+      if (decision === 'TASK_FINISHED') {
+        return { kind: 'handled', events: await cancelAck.progressAfterAbort(task, report) };
       }
       if (decision) return { kind: 'ignored' };
       const { taskId, vehicleId, status, phase, progress, message } = report;

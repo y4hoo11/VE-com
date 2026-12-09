@@ -2,7 +2,7 @@
 // 作成・編集・状態の手動の変更・再発行・車両からの進捗のルール
 import { expect, test } from 'vitest';
 import { TaskStatus } from './task.js';
-import { VehicleStatus, shouldReleaseAfterManualFinish, shouldReturnToIdle } from './vehicle.js';
+import { VehicleStatus, shouldReturnToIdle } from './vehicle.js';
 import { decideNewTask, decideProgress, decideReissue, decideTaskEdit, isReportableProgressStatus, isTaskPhase, normalizePriority, statusStamps } from './lifecycle.js';
 
 const NOW = new Date('2026-12-02T10:00:00Z');
@@ -67,11 +67,11 @@ test('DISPATCH-110 割り当て待ちのタスクは内容を変えられる。�
   });
 });
 
-test('DISPATCH-103・104 手で終わらせたら、ほかに受け持ちが無ければ、車両の状態によらず待機中に戻す', () => {
-  expect(shouldReleaseAfterManualFinish(0)).toBe(true);
-  expect(shouldReleaseAfterManualFinish(1)).toBe(false);
-  // 取り消しとの違い（DISPATCH-033）
+test('DISPATCH-103・104 手で終わらせたら、取り消しと同じく、ほかに受け持ちが無く作業中の車両だけを待機中に戻す', () => {
+  expect(shouldReturnToIdle(VehicleStatus.RUNNING, 0)).toBe(true);
+  expect(shouldReturnToIdle(VehicleStatus.RUNNING, 1)).toBe(false);
   expect(shouldReturnToIdle(VehicleStatus.ERROR, 0)).toBe(false);
+  expect(shouldReturnToIdle(VehicleStatus.OFFLINE, 0)).toBe(false);
 });
 
 test.each([TaskStatus.FAILED, TaskStatus.CANCELLED])('DISPATCH-120 %s のタスクは再発行できる', (status) => {

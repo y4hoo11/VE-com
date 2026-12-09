@@ -77,12 +77,12 @@ test('再発行：確かめたあとに先を越されたら（一意の制約�
 
 const updateSetup = () => {
   const w = new FakeWorld();
-  return { w, update: makeUpdateTask({ uow: w.uow, reader: w.reader, clock: w.clock }) };
+  return { w, update: makeUpdateTask({ uow: w.uow, reader: w.reader, clock: w.clock, commands: w.vehicleCommands, cancelAck: { sent: () => {} } }) };
 };
 
-test('手で完了にすると、車両 → タスクの順にロックし、終了日時を入れ、車両を待機中に戻す（車両の状態によらない）', async () => {
+test('手で完了にすると、車両 → タスクの順にロックし、終了日時を入れ、作業中の車両を待機中に戻す', async () => {
   const { w, update } = updateSetup();
-  w.add(vehicleRecord({ id: 'A', status: 'ERROR' }), taskRecord({ id: 'X', status: 'IN_PROGRESS', assignedVehicleId: 'A' }));
+  w.add(vehicleRecord({ id: 'A', status: 'RUNNING' }), taskRecord({ id: 'X', status: 'IN_PROGRESS', assignedVehicleId: 'A' }));
   const r = await update({ taskId: 'X', content: {}, nextStatus: 'COMPLETED', actorId: 'u1' });
   if (r.kind !== 'done') throw new Error(r.kind);
   expect(w.locks).toEqual(['vehicle:A', 'task:X']);
@@ -90,6 +90,15 @@ test('手で完了にすると、車両 → タスクの順にロックし、終
   expect(w.vehicles.get('A')!.status).toBe('IDLE');
   expect(w.histories.map((h) => h.event)).toEqual([{ kind: 'STATUS_CHANGED', from: 'IN_PROGRESS', to: 'COMPLETED', actorId: 'u1' }]);
   expect(eventTypes(r.events)).toEqual(['TasksChanged', 'VehicleStatusChanged', 'TaskUpdated']);
+});
+
+test('手で完了にしても、異常停止中の車両の状態は変えない（DISPATCH-103）', async () => {
+  const { w, update } = updateSetup();
+  w.add(vehicleRecord({ id: 'A', status: 'ERROR' }), taskRecord({ id: 'X', status: 'IN_PROGRESS', assignedVehicleId: 'A' }));
+  const r = await update({ taskId: 'X', content: {}, nextStatus: 'COMPLETED', actorId: 'u1' });
+  if (r.kind !== 'done') throw new Error(r.kind);
+  expect(w.vehicles.get('A')!.status).toBe('ERROR');
+  expect(eventTypes(r.events)).toEqual(['TasksChanged', 'TaskUpdated']);
 });
 
 test('手で実行中にすると、始めた日時を入れる。車両はそのまま', async () => {
@@ -188,7 +197,7 @@ const progressSetup = () => {
   const w = new FakeWorld();
   // 割り当て待ちに戻したタスクは無い（戻したあとの判断は、シナリオのテストの DISPATCH-028・029 が確かめる）
   const assignAck = { progressFromReturnedVehicle: async () => 'not_returned' as const };
-  const cancelAck = { progressAfterCancel: async () => [] };
+  const cancelAck = { progressAfterAbort: async () => [] };
   return { w, progress: makeTaskProgress({ uow: w.uow, reader: w.reader, vehicleLog: w.vehicleLog, clock: w.clock, logger: w.logger, assignAck, cancelAck }) };
 };
 const report = (over: Partial<TaskProgressReport> = {}): TaskProgressReport => ({

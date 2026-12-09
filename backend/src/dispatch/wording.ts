@@ -163,5 +163,7 @@ export function vehicleLogEntry(vehicleId: string, e: VehicleLogEvent): { level:
       return { level: 'WARN', message: `タスク [${e.title}] の中止が、車両 ${vehicleId} に届いていません` };
     case 'TASK_PROGRESS_AFTER_ABORT':
       return { level: 'ERROR', message: `車両 ${vehicleId} が、取り消したタスク [${e.title}] を進めています` };
+    case 'TASK_PROGRESS_AFTER_FINISH':
+      return { level: 'ERROR', message: `車両 ${vehicleId} が、終えたタスク [${e.title}] を進めています` };
   }
 }
