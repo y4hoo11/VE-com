@@ -150,7 +150,9 @@ export type VehicleLogEvent =
   /** 中止の命令から 5000 ミリ秒、車両の受け取りが確かめられない（DISPATCH-040） */
   | { kind: 'TASK_ABORT_NOT_ACKNOWLEDGED'; title: string }
   /** 取り消したタスクを、その車両がまだ進めている（DISPATCH-041） */
-  | { kind: 'TASK_PROGRESS_AFTER_ABORT'; title: string };
+  | { kind: 'TASK_PROGRESS_AFTER_ABORT'; title: string }
+  /** 手で完了・失敗にしたタスクを、その車両がまだ進めている（DISPATCH-107） */
+  | { kind: 'TASK_PROGRESS_AFTER_FINISH'; title: string };
 
 // ---- UnitOfWork の中で使うリポジトリ（トランザクションの中で読み書き・ロックする）----
 

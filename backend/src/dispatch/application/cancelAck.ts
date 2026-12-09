@@ -1,5 +1,6 @@
 // dispatch/application/cancelAck.ts
-// 取り消して中止の命令を送ったあと、車両がその中止を受け取ったかの確かめ（spec/dispatch/cancel-task.feature の DISPATCH-039〜044）。
+// 取り消して・手で完了・失敗にして中止の命令を送ったあと、車両がその中止を受け取ったかの確かめ
+// （spec/dispatch/cancel-task.feature の DISPATCH-039〜044、task-lifecycle.feature の DISPATCH-105〜107）。
 //   - 受け取りの印は、車両から届く「中止した」という知らせ（状態が取り消し済みの進捗。DISPATCH-039）
 //   - 見回り（inbound/ackWatcher.ts）が checkTimeouts を呼ぶ。中止の命令から 5000 ミリ秒たっても印が無ければ、車両の記録に警告を残す（DISPATCH-040）
 //   - 取り消したタスクに、その車両から進捗が届いたとき：
@@ -7,6 +8,8 @@
 //       失敗 … いつでも無視する（DISPATCH-044）
 //       実行中 … 中止の命令から 5000 ミリ秒のうちで、まだ印が無ければ行き違いとして無視する（DISPATCH-042）。
 //               過ぎていたか、印のあとなら、異常として記録し、緊急停止をかける（1回だけ。DISPATCH-041）
+//   - 手で完了・失敗にしたタスクも、中止の知らせ・届いていない警告・実行中の進捗は同じに扱う（DISPATCH-105〜107）。
+//     完了・失敗の進捗は無視する（DISPATCH-075）。中止の命令を送っていない（覚えていない）終わったタスクの進捗も無視する
 //   中止の命令を送った時刻と印はメモリに持つ。再起動すると忘れ、そのあとの実行中・取り消し済みの進捗は、終わったタスクの進捗として黙って無視する
 import { CANCEL_ACK_TIMEOUT_MS, TaskStatus, type TaskPhase } from '@ve-con/domain';
 import type { DispatchEvent } from './events';
@@ -18,11 +21,11 @@ const KEEP_MS = 60 * 60 * 1000;
 
 export interface CancelAck {
   /** 中止の命令を送る（送る直前に呼ぶ。命令より先に印が届いても取りこぼさないように） */
-  sent(input: { taskId: string; vehicleId: string; title: string }): void;
+  sent(input: { taskId: string; vehicleId: string; title: string; finishedByHand?: boolean }): void;
   /** 中止の命令から 5000 ミリ秒たっても印が無いものを、車両の記録に警告として残す（見回りから呼ぶ） */
   checkTimeouts(): Promise<DispatchEvent[]>;
-  /** 取り消し済みのタスクに、担当だった車両から進捗が届いた */
-  progressAfterCancel(task: TaskRecord, report: { vehicleId: string; status: TaskStatus; phase: TaskPhase | null; message: string }): Promise<DispatchEvent[]>;
+  /** 終わった（取り消し済み・完了・失敗の）タスクに、担当だった車両から進捗が届いた */
+  progressAfterAbort(task: TaskRecord, report: { vehicleId: string; status: TaskStatus; phase: TaskPhase | null; message: string }): Promise<DispatchEvent[]>;
 }
 
 export interface CancelAckDeps {
@@ -36,6 +39,7 @@ export interface CancelAckDeps {
 interface Sent {
   vehicleId: string;
   title: string;
+  finishedByHand: boolean; // 手で完了・失敗にした（取り消しでない）
   at: number;
   acked: boolean; // 中止の知らせが届いた
   warned: boolean; // 届いていないと警告した
@@ -47,8 +51,8 @@ export function makeCancelAck({ uow, vehicleLog, safety, clock, logger }: Cancel
   const now = () => clock.now().getTime();
 
   return {
-    sent({ taskId, vehicleId, title }) {
-      sentByTask.set(taskId, { vehicleId, title, at: now(), acked: false, warned: false, stopped: false });
+    sent({ taskId, vehicleId, title, finishedByHand = false }) {
+      sentByTask.set(taskId, { vehicleId, title, finishedByHand, at: now(), acked: false, warned: false, stopped: false });
     },
 
     async checkTimeouts() {
@@ -66,10 +70,12 @@ export function makeCancelAck({ uow, vehicleLog, safety, clock, logger }: Cancel
       return [];
     },
 
-    async progressAfterCancel(task, report) {
+    async progressAfterAbort(task, report) {
       const { vehicleId } = report;
       const s = sentByTask.get(task.id);
       const mine = s && s.vehicleId === vehicleId ? s : null;
+      // 取り消していない終わったタスク（手で完了・失敗にした・車両が終えた）は、中止の命令を覚えているときだけ見る（DISPATCH-075）
+      if (task.status !== TaskStatus.CANCELLED && (!mine || report.status === TaskStatus.COMPLETED)) return [];
 
       switch (report.status) {
         case TaskStatus.CANCELLED: {
@@ -95,8 +101,9 @@ export function makeCancelAck({ uow, vehicleLog, safety, clock, logger }: Cancel
           if (!mine || mine.stopped) return [];
           if (!mine.acked && now() - mine.at < CANCEL_ACK_TIMEOUT_MS) return []; // 行き違い
           mine.stopped = true;
-          logger.error({ event: 'TASK_PROGRESS_AFTER_ABORT', msg: `${vehicleId} が、取り消したタスク [${task.title}] を進めているので、緊急停止をかけた`, taskId: task.id, vehicleId });
-          await recordAfterCommit(vehicleLog, logger, vehicleId, { kind: 'TASK_PROGRESS_AFTER_ABORT', title: task.title });
+          const what = mine.finishedByHand ? '終えた' : '取り消した';
+          logger.error({ event: 'TASK_PROGRESS_AFTER_ABORT', msg: `${vehicleId} が、${what}タスク [${task.title}] を進めているので、緊急停止をかけた`, taskId: task.id, vehicleId });
+          await recordAfterCommit(vehicleLog, logger, vehicleId, { kind: mine.finishedByHand ? 'TASK_PROGRESS_AFTER_FINISH' : 'TASK_PROGRESS_AFTER_ABORT', title: task.title });
           await safety.emergencyStop(vehicleId);
           return [];
         }
