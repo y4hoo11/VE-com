@@ -14,6 +14,8 @@ import { makeRequireAuth, makeSocketAuthenticate, requireRole } from '../auth/in
 import { systemClock } from '../shared/outbound/systemClock';
 import type { AuthNotifier } from '../auth/application/ports';
 import { remoteOperation } from './remoteOperation';
+import { PrismaSettingsStore } from '../settings/outbound/prismaSettings';
+import { loginHours as loginHoursSetting } from '@ve-con/domain';
 
 function createAuth() {
   // ---- 出口 ----
@@ -30,8 +32,9 @@ function createAuth() {
   // ---- ユースケース ----
   const clock = systemClock;
   // 設定の組み立て（main/settings.ts）は、サインの照らし合わせのためにこのファイルを import する。
-  // 輪にならないよう、設定はログインのときに読み込む
-  const loginHours = async () => (await import('./settings.js')).settings.queries.loginHours();
+  // 輪にならないよう、設定「ログインが有効な時間」は、設定の保存先から直接読む
+  const settingsStore = new PrismaSettingsStore(prisma);
+  const loginHours = async () => loginHoursSetting(await settingsStore.readStored());
   const authenticate = makeAuthenticate({ users, tokens, sessions, clock });
   const login = makeLogin({ users, passwords, tokens, sessions, notifier, isUserDriving: remoteOperation.isUserDriving, loginHours, clock });
 

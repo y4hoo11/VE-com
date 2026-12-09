@@ -76,5 +76,11 @@ export function opsSettings(stored: StoredSettings): OpsSettings {
 /** 全車両が使う地図（保存されていない・空なら既定の地図） */
 export const activeMapId = (stored: StoredSettings): string => stored.map || DEFAULT_MAP_ID;
 
+/** 設定「ログインが有効な時間」[時間]（保存されていない・正の整数でなければ既定値。AUTH-001・007） */
+export function loginHours(stored: StoredSettings): number {
+  const n = Number(stored.loginHours);
+  return Number.isInteger(n) && n > 0 ? n : Number(SETTING_ITEMS.loginHours.def);
+}
+
 /** 設定「自動割り当て」が ON か */
 export const autoDispatchEnabled = (stored: StoredSettings): boolean => (stored.autoDispatch ?? AUTO_DISPATCH_DEFAULT) === 'ON';
