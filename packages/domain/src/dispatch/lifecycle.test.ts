@@ -3,7 +3,7 @@
 import { expect, test } from 'vitest';
 import { TaskStatus } from './task.js';
 import { VehicleStatus, shouldReleaseAfterManualFinish, shouldReturnToIdle } from './vehicle.js';
-import { decideNewTask, decideProgress, decideReissue, decideTaskEdit, isTaskPhase, normalizePriority, statusStamps } from './lifecycle.js';
+import { decideNewTask, decideProgress, decideReissue, decideTaskEdit, isReportableProgressStatus, isTaskPhase, normalizePriority, statusStamps } from './lifecycle.js';
 
 const NOW = new Date('2026-12-02T10:00:00Z');
 const EARLIER = new Date('2026-12-02T09:00:00Z');
@@ -130,4 +130,9 @@ test('地点を指定しないタスクは、今どおり作る（割り当て�
   // 空の文字も、指定していないのと同じ
   expect(newTask({ startLocation: '', targetLocation: '' })).toEqual({ kind: 'accept', title: '部品運搬' });
   expect(newTask({ startLocation: '' })).toEqual({ kind: 'accept', title: '部品運搬' });
+});
+
+test('DISPATCH-078 車両が進捗として知らせてよいのは、実行中・完了・失敗・中止だけ', () => {
+  expect(ALL.filter(isReportableProgressStatus)).toEqual([TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED, TaskStatus.CANCELLED, TaskStatus.FAILED]);
+  for (const v of [undefined, null, '', 'PAUSED', 'in_progress', 1]) expect(isReportableProgressStatus(v)).toBe(false);
 });
