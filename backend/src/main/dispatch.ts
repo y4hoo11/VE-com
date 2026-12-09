@@ -28,6 +28,11 @@ import { makeAutoDispatchHandlers } from '../dispatch/inbound/autoDispatchHandle
 import { presentAutoDispatchNote } from '../dispatch/inbound/presenters';
 import { makeTaskHandlers } from '../dispatch/inbound/taskHandlers';
 import { makeTaskProgressReceiver } from '../dispatch/inbound/taskProgressReceiver';
+import { makeAssignAck } from '../dispatch/application/assignAck';
+import { AssignAckWatcher } from '../dispatch/inbound/assignAckWatcher';
+
+/** 運行管理システムが自分で緊急停止をかけたときの、操作した人の名前（車両の記録に残る） */
+const SYSTEM_ACTOR = '運行管理システム';
 import type { LogLevel } from '@prisma/client';
 import { vehicleLogWriter } from './shared';
 import { safety } from './safety';
@@ -79,7 +84,20 @@ function createDispatch() {
   const createTask = makeCreateTask({ uow, reader, settings, waypoints });
   const reissueTask = makeReissueTask({ uow, reader });
   const updateTask = makeUpdateTask({ uow, reader, clock });
-  const taskProgress = makeTaskProgress({ uow, reader, vehicleLog, clock, logger });
+  const assignAck = makeAssignAck({
+    uow,
+    reader,
+    commands,
+    vehicleLog,
+    safety: {
+      async emergencyStop(vehicleId) {
+        await safety.emergencyStop({ vehicleId, actorName: SYSTEM_ACTOR });
+      },
+    },
+    clock,
+    logger,
+  });
+  const taskProgress = makeTaskProgress({ uow, reader, vehicleLog, clock, logger, assignAck });
 
   // ---- 入口 ----
   // ほかのコンテキストのイベントで、見回りを待たずに自動割り当てをやり直す（見回りを始めるときに購読する）：
@@ -103,6 +121,7 @@ function createDispatch() {
     TaskReissued: 'タスクの再発行',
     TaskUpdated: 'タスクの更新',
     TaskFinishedByVehicle: 'タスクの終了',
+    TaskReturnedToPending: '受け取りが確かめられず割り当て待ちに戻した',
   };
   subscribers.push((e) => {
     const reason = KICK[e.type];
@@ -111,6 +130,8 @@ function createDispatch() {
 
   return {
     scheduler,
+    /** 割り当ての受け取りの見回り（main/server.ts が始める・止める） */
+    assignAckWatcher: new AssignAckWatcher({ assignAck, events, logger }),
     cancelTaskHandler: makeCancelTaskHandler({ cancelTask, events }),
     autoDispatchHandlers: makeAutoDispatchHandlers(scheduler),
     taskHandlers: makeTaskHandlers({

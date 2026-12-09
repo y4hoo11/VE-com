@@ -191,7 +191,8 @@ test.each(
   // Z の記録は、Z を書き込んだあとに残るので、残るまで待つ
   await eventually(async () => {
     const logs = await testDb().vehicleLog.findMany({ where: { vehicleId } });
-    expect(logs.map((l) => l.message)).toEqual(['タスク「タスクZ」: 出発地へ移動中']);
+    // 割り当て済みの Z の最初の知らせなので、受け取ったことも残る（DISPATCH-025）
+    expect(logs.map((l) => l.message)).toEqual([`車両 ${vehicleId} がタスク [タスクZ] を受け取りました`, 'タスク「タスクZ」: 出発地へ移動中']);
   });
 });
 

@@ -14,6 +14,8 @@ export type DispatchEvent =
   | { type: 'TaskCreated'; taskId: string }
   | { type: 'TaskReissued'; taskId: string; sourceTaskId: string }
   | { type: 'TaskUpdated'; taskId: string }
+  /** 車両の受け取りが確かめられず、割り当て待ちに戻した（自動割り当てを、見回りを待たずにやり直す。DISPATCH-027） */
+  | { type: 'TaskReturnedToPending'; taskId: string; vehicleId: string }
   /** 車両からの進捗で、タスクが終わった（車両が空いたかもしれないので、自動割り当てをやり直す） */
   | { type: 'TaskFinishedByVehicle'; taskId: string; vehicleId: string }
   /** 車両から進捗が届いた（画面の進捗バー。DB に書く前に、毎回知らせる） */

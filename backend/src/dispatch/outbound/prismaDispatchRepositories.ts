@@ -68,9 +68,17 @@ export function dispatchRepositories(tx: Prisma.TransactionClient): DispatchRepo
         const r = await tx.task.updateMany({ where: { id: taskId, status: from }, data: change });
         return r.count > 0 ? tx.task.findUnique({ where: { id: taskId } }) : null;
       },
-      async reportProgressIfUnfinished(taskId, change) {
-        // ロックしない。読み込んだあとに取り消されていたら書かない（終わっていないときだけ書く。DISPATCH-045）
-        const r = await tx.task.updateMany({ where: { id: taskId, status: { notIn: FINISHED } }, data: change });
+      async reportProgressIfUnfinished(taskId, vehicleId, change) {
+        // ロックしない。読み込んだあとに取り消されていたら書かない（終わっていないときだけ書く。DISPATCH-045）。
+        // 割り当て待ちに戻していたら（割り当て先が変わっていたら）書かない（DISPATCH-027）
+        const r = await tx.task.updateMany({ where: { id: taskId, assignedVehicleId: vehicleId, status: { notIn: FINISHED } }, data: change });
+        return r.count > 0;
+      },
+      async revertToPendingIf(taskId, vehicleId) {
+        const r = await tx.task.updateMany({
+          where: { id: taskId, status: TaskStatus.ASSIGNED, assignedVehicleId: vehicleId },
+          data: { status: TaskStatus.PENDING, assignedVehicleId: null },
+        });
         return r.count > 0;
       },
     },
@@ -135,6 +143,19 @@ export class PrismaDispatchReader implements DispatchReader {
 
   countActiveForVehicle(vehicleId: string) {
     return countActive(this.prisma, vehicleId);
+  }
+
+  async assignedTasks() {
+    const rows = await this.prisma.task.findMany({
+      where: { status: TaskStatus.ASSIGNED, assignedVehicleId: { not: null } },
+      select: {
+        id: true,
+        title: true,
+        assignedVehicleId: true,
+        histories: { where: { status: TaskStatus.ASSIGNED }, orderBy: { timestamp: 'desc' }, take: 1, select: { timestamp: true } },
+      },
+    });
+    return rows.map((r) => ({ id: r.id, title: r.title, assignedVehicleId: r.assignedVehicleId!, assignedAt: r.histories[0]?.timestamp ?? null }));
   }
 
   async userExists(userId: string) {

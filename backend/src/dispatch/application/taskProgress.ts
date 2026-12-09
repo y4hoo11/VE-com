@@ -6,8 +6,9 @@
 //   1. accept … タスクを読み（ロックしない）、受け付けるかを決める（domain の decideProgress）
 //   2. record … 状態か段階が変わったときだけ、「終わっていないときだけ」の条件で書く（読んだあとに取り消されていたら書かない。DISPATCH-045）
 // 同じ内容を何度も書かないための前回の値は、ここがメモリに持つ（再起動すると消え、次の進捗をもう一度書く。docs/architecture.md の 11.1 の表）
-import { decideProgress, isFinishedTask, statusStamps, type TaskPhase, type TaskStatus } from '@ve-con/domain';
+import { TaskStatus, decideProgress, isFinishedTask, statusStamps, type TaskPhase } from '@ve-con/domain';
 import type { DispatchEvent } from './events';
+import type { AssignAck } from './assignAck';
 import { recordAfterCommit } from './recordVehicleLog';
 import type { Clock, DispatchReader, DispatchUnitOfWork, Logger, TaskRecord, VehicleLog } from './ports';
 
@@ -48,9 +49,11 @@ export interface TaskProgressDeps {
   vehicleLog: VehicleLog;
   clock: Clock;
   logger: Logger;
+  /** 割り当て待ちに戻したタスクの進捗の判断（DISPATCH-028・029） */
+  assignAck: Pick<AssignAck, 'progressFromReturnedVehicle'>;
 }
 
-export function makeTaskProgress({ uow, reader, vehicleLog, clock, logger }: TaskProgressDeps): TaskProgress {
+export function makeTaskProgress({ uow, reader, vehicleLog, clock, logger, assignAck }: TaskProgressDeps): TaskProgress {
   // taskId → "status:phase"（同じ内容を何度も DB に書かないため）
   const lastState = new Map<string, string>();
 
@@ -60,6 +63,14 @@ export function makeTaskProgress({ uow, reader, vehicleLog, clock, logger }: Tas
       if (!task) return { kind: 'ignored' }; // DB に無いタスク（テスト用に送ったものなど）は無視
       const decision = decideProgressFor(task, report.vehicleId);
       if (decision === 'NOT_ASSIGNED_TO_VEHICLE') {
+        // 割り当て待ちに戻したタスクなら、行き違いか異常かをそちらで決める（DISPATCH-028・029）
+        const returned = await assignAck.progressFromReturnedVehicle({
+          taskId: report.taskId,
+          vehicleId: report.vehicleId,
+          title: task.title,
+          finished: isFinishedTask(report.status),
+        });
+        if (returned !== 'not_returned') return { kind: 'ignored' };
         logger.warn({
           event: 'TASK_PROGRESS_IGNORED',
           msg: `${report.taskId} は ${report.vehicleId} に割り当てられていないので、進捗を無視した`,
@@ -79,13 +90,17 @@ export function makeTaskProgress({ uow, reader, vehicleLog, clock, logger }: Tas
       lastState.set(taskId, key);
 
       const written = await uow.run(async ({ tasks, histories }) => {
-        if (!(await tasks.reportProgressIfUnfinished(taskId, { status, ...statusStamps(task, status, clock.now()) }))) return false;
+        if (!(await tasks.reportProgressIfUnfinished(taskId, vehicleId, { status, ...statusStamps(task, status, clock.now()) }))) return false;
         await histories.add(taskId, status, { kind: 'PROGRESS', phase, message });
         return true;
       });
       if (!written) {
         lastState.delete(taskId);
         return [];
+      }
+      // 割り当て済みのタスクに最初の知らせが届いた＝車両が受け取った（DISPATCH-025）
+      if (task.status === TaskStatus.ASSIGNED && status !== TaskStatus.ASSIGNED) {
+        await recordAfterCommit(vehicleLog, logger, vehicleId, { kind: 'TASK_ACKNOWLEDGED', title: task.title });
       }
       await recordAfterCommit(vehicleLog, logger, vehicleId, { kind: 'TASK_PROGRESS', title: task.title, status, phase, message });
 

@@ -410,3 +410,102 @@ test('DISPATCH-026 割り当てに失敗したら、エラーとして記録し�
     await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS scenario_fail_assign()');
   }
 });
+
+// ---- 割り当ての受け取りの確かめ（DISPATCH-025・027〜029）----
+// 「割り当ての命令から 5000 ミリ秒」は、割り当てたときにタスクの履歴に残る時刻で決まる。テストでは履歴の時刻を前にずらして用意する
+const ACK_TIMEOUT_MS = 5000;
+const WATCH_MS = 500; // 受け取りの見回りの間隔（src/dispatch/inbound/assignAckWatcher.ts）
+
+/** タスクXを車両Aに割り当て、割り当ての命令を送ったことにする（assignedAgoMs 前に割り当てた） */
+async function givenAssigned(vehicleId: string, taskId: string, assignedAgoMs: number, vehicle: Parameters<typeof givenVehicle>[0] = { id: vehicleId }) {
+  await givenVehicle({ ...vehicle, id: vehicleId, status: vehicle.status ?? VehicleStatus.RUNNING });
+  await givenTask({ id: taskId, title: `タスク${taskId}`, status: TaskStatus.ASSIGNED, assignedVehicleId: vehicleId, startLocation: DOCK_A, targetLocation: DOCK_B });
+  await testDb().taskHistory.create({
+    data: { taskId, status: TaskStatus.ASSIGNED, note: `割り当て: 車両 [${vehicleId}] にタスクが配車されました`, timestamp: new Date(Date.now() - assignedAgoMs) },
+  });
+}
+
+const historyNotes = async (taskId: string) => (await testDb().taskHistory.findMany({ where: { taskId }, orderBy: { id: 'asc' } })).map((h) => h.note);
+const vehicleLogs = async (vehicleId: string) =>
+  (await testDb().vehicleLog.findMany({ where: { vehicleId }, orderBy: { id: 'asc' } })).map((l) => ({ level: l.logLevel, message: l.message }));
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** 割り当て待ちに戻ったことを、中止の命令が届いたことで確かめる */
+async function waitReturned(vehicleId: string, taskId: string) {
+  await world.vehicles.waitForCommand(vehicleId, (c) => c.action === 'CANCEL_TASK' && c.taskId === taskId, ACK_TIMEOUT_MS);
+  await eventually(async () => expect((await testDb().task.findUniqueOrThrow({ where: { id: taskId } })).status).toBe(TaskStatus.PENDING));
+}
+
+test('DISPATCH-025 割り当ての命令のあと、車両から実行中の知らせが届いたら、受け取れたとして記録する', async () => {
+  // 3000 ミリ秒前に割り当てた（まだ 5000 ミリ秒たっていない）
+  await givenAssigned('A025', 'X025', 3000);
+
+  await world.vehicles.taskProgress('A025', { taskId: 'X025', status: 'IN_PROGRESS', phase: 'TO_START', progress: 0, message: '' });
+
+  await eventually(async () => expect((await testDb().task.findUniqueOrThrow({ where: { id: 'X025' } })).status).toBe(TaskStatus.IN_PROGRESS));
+  await eventually(async () => expect(await vehicleLogs('A025')).toContainEqual({ level: LogLevel.INFO, message: '車両 A025 がタスク [タスクX025] を受け取りました' }));
+  // 割り当てから 5000 ミリ秒を過ぎても、割り当て待ちに戻らない（見回りを2回待つ）
+  await testDb().taskHistory.updateMany({ where: { taskId: 'X025', status: TaskStatus.ASSIGNED }, data: { timestamp: new Date(Date.now() - ACK_TIMEOUT_MS - 1000) } });
+  await pause(WATCH_MS * 2 + 200);
+  expect(await testDb().task.findUniqueOrThrow({ where: { id: 'X025' } })).toMatchObject({ status: TaskStatus.IN_PROGRESS, assignedVehicleId: 'A025' });
+  expect(world.vehicles.commandsFor('A025').filter((c) => c.action === 'CANCEL_TASK')).toEqual([]);
+});
+
+test.each([
+  { reason: '命令だけ届かない', key: 'lost', status: VehicleStatus.RUNNING },
+  { reason: '車両とつながっていない', key: 'offline', status: VehicleStatus.OFFLINE },
+])('DISPATCH-027 割り当ての命令から 5000 ミリ秒、車両の受け取りが確かめられなければ（$reason）、割り当て待ちに戻して中止の命令を送る', async ({ key, status }) => {
+  await background();
+  const a = `A027${key}`;
+  const x = `X027${key}`;
+  // 車両Aは電池が少ないので、戻したあとの自動割り当てでは選ばれない。車両Bが選ばれる
+  await givenAssigned(a, x, ACK_TIMEOUT_MS + 1000, { id: a, status, batteryLevel: BATT_MIN_PCT - 10, currentX: DOCK_A_XY.x, currentY: DOCK_A_XY.y });
+  await givenVehicle({ id: `B027${key}`, currentX: DOCK_A_XY.x + 1, currentY: DOCK_A_XY.y });
+
+  // 念のため、車両Aに中止の命令（タスクXの ID）が送られる
+  await world.vehicles.waitForCommand(a, (c) => c.action === 'CANCEL_TASK' && c.taskId === x, ACK_TIMEOUT_MS);
+  // タスクの履歴と車両Aの記録に残る
+  await eventually(async () => expect(await historyNotes(x)).toContain(`車両 ${a} の受け取りが確かめられないため、割り当て待ちに戻しました`));
+  expect(await vehicleLogs(a)).toContainEqual({ level: LogLevel.WARN, message: `タスク [タスク${x}] の受け取りが確かめられないため、割り当て待ちに戻しました` });
+  // 車両Aの状態は、タスクの側では変えない
+  expect((await testDb().vehicle.findUniqueOrThrow({ where: { id: a } })).status).toBe(status);
+  // 見回りを待たずに自動割り当てが走り、車両Bに割り当てる（定期の見回りはテストの中では1時間）
+  await expectAssigned(x, `B027${key}`);
+  const returned = (await testDb().taskHistory.findMany({ where: { taskId: x }, orderBy: { id: 'asc' } })).find((h) => h.note?.includes('受け取りが確かめられない'));
+  expect(returned?.status).toBe(TaskStatus.PENDING);
+});
+
+test('DISPATCH-029 割り当て待ちに戻してから 5000 ミリ秒のうちに、その車両から届いた進捗は、行き違いとして無視する', async () => {
+  await givenAssigned('A029', 'X029', ACK_TIMEOUT_MS + 1000);
+  await waitReturned('A029', 'X029');
+  const notesBefore = await historyNotes('X029');
+  const logsBefore = await vehicleLogs('A029');
+  const commandsBefore = world.vehicles.commandsFor('A029').length;
+
+  await world.vehicles.taskProgress('A029', { taskId: 'X029', status: 'IN_PROGRESS', phase: 'TO_START', progress: 10, message: '' });
+  await pause(1000); // 無視するので、処理し終わったことを示すものが無い。少し待つ
+
+  expect(await testDb().task.findUniqueOrThrow({ where: { id: 'X029' } })).toMatchObject({ status: TaskStatus.PENDING, assignedVehicleId: null });
+  expect(await historyNotes('X029')).toEqual(notesBefore);
+  expect(await vehicleLogs('A029')).toEqual(logsBefore);
+  expect(world.vehicles.commandsFor('A029')).toHaveLength(commandsBefore);
+  expect(world.devLog.records()).not.toContainEqual(expect.objectContaining({ event: 'TASK_PROGRESS_IGNORED', taskId: 'X029' }));
+});
+
+test('DISPATCH-028 割り当て待ちに戻してから 5000 ミリ秒を過ぎても、その車両がタスクを進めていたら、異常として緊急停止の命令を送る', { timeout: 20000 }, async () => {
+  const operator = await world.api.loginAs('OPERATOR');
+  const screen = await world.openScreen(operator);
+  await givenAssigned('A028', 'X028', ACK_TIMEOUT_MS + 1000);
+  await waitReturned('A028', 'X028');
+  await pause(ACK_TIMEOUT_MS + 500); // 戻してから 5000 ミリ秒を過ぎる
+
+  await world.vehicles.taskProgress('A028', { taskId: 'X028', status: 'IN_PROGRESS', phase: 'TO_START', progress: 10, message: '' });
+
+  const message = '車両 A028 が、割り当て待ちに戻したタスク [タスクX028] を進めています';
+  // 異常として記録し、画面に出る
+  expect(await screen.waitForEvent<Record<string, unknown>>('log:new', (p) => p.vehicleId === 'A028' && p.message === message)).toMatchObject({ level: 'ERROR' });
+  await eventually(async () => expect(await vehicleLogs('A028')).toContainEqual({ level: LogLevel.ERROR, message }));
+  // 車両Aに緊急停止の命令が送られる
+  await world.vehicles.waitForCommand('A028', (c) => c.action === 'EMERGENCY_STOP');
+  expect((await testDb().task.findUniqueOrThrow({ where: { id: 'X028' } })).status).toBe(TaskStatus.PENDING);
+});
