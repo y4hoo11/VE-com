@@ -123,11 +123,18 @@ export class FakeWorld {
           this.tasks.set(id, next);
           return { ...next };
         },
-        reportProgressIfUnfinished: async (id, change) => {
+        reportProgressIfUnfinished: async (id, vehicleId, change) => {
           const t = this.tasks.get(id);
-          if (!t || ['COMPLETED', 'FAILED', 'CANCELLED'].includes(t.status)) return false;
+          if (!t || t.assignedVehicleId !== vehicleId || ['COMPLETED', 'FAILED', 'CANCELLED'].includes(t.status)) return false;
           write();
           this.tasks.set(id, { ...t, ...change });
+          return true;
+        },
+        revertToPendingIf: async (id, vehicleId) => {
+          const t = this.tasks.get(id);
+          if (!t || t.status !== 'ASSIGNED' || t.assignedVehicleId !== vehicleId) return false;
+          write();
+          this.tasks.set(id, { ...t, status: 'PENDING', assignedVehicleId: null });
           return true;
         },
       },
@@ -178,6 +185,10 @@ export class FakeWorld {
     findVehicle: async (id) => (this.vehicles.has(id) ? { ...this.vehicles.get(id)! } : null),
     countActiveForVehicle: async (id) => this.activeCount(id),
     userExists: async (id) => this.users.has(id),
+    assignedTasks: async () =>
+      [...this.tasks.values()]
+        .filter((t) => t.status === 'ASSIGNED' && t.assignedVehicleId)
+        .map((t) => ({ id: t.id, title: t.title, assignedVehicleId: t.assignedVehicleId!, assignedAt: null })),
     isReissued: async (id) => this.findReissue(id) !== null,
     listTasks: async () => [],
     taskDetail: async () => null,
