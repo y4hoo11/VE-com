@@ -121,6 +121,40 @@ test.each([
   expect(world.vehicles.commandsFor(vehicleId).filter((c) => c.type === 'TASK_ASSIGN')).toEqual([]);
 });
 
+const unknownRows: { task: string; taskStatus: TaskStatus; sent: string; status: unknown }[] = [
+  { task: '割り当て済み', taskStatus: TaskStatus.ASSIGNED, sent: '入っていない', status: undefined },
+  { task: '割り当て済み', taskStatus: TaskStatus.ASSIGNED, sent: '知らない値（PAUSED）', status: 'PAUSED' },
+  { task: '割り当て済み', taskStatus: TaskStatus.ASSIGNED, sent: '割り当て待ち', status: 'PENDING' },
+  { task: '実行中', taskStatus: TaskStatus.IN_PROGRESS, sent: '入っていない', status: undefined },
+  { task: '実行中', taskStatus: TaskStatus.IN_PROGRESS, sent: '知らない値（PAUSED）', status: 'PAUSED' },
+  { task: '実行中', taskStatus: TaskStatus.IN_PROGRESS, sent: '割り当て待ち', status: 'PENDING' },
+  { task: '実行中', taskStatus: TaskStatus.IN_PROGRESS, sent: '割り当て済み', status: 'ASSIGNED' },
+];
+
+test.each(unknownRows.map((r, i) => ({ ...r, i })))(
+  'DISPATCH-078 $task のタスクに、状態が $sent の進捗が届いたら、無視して開発者向けの記録に TASK_PROGRESS_UNKNOWN を残す',
+  async ({ taskStatus, status, i }) => {
+    const vehicleId = `A078${i}`;
+    const taskId = `X078${i}`;
+    await givenVehicle({ id: vehicleId, status: taskStatus === TaskStatus.IN_PROGRESS ? VehicleStatus.RUNNING : VehicleStatus.IDLE });
+    await givenTask({ id: taskId, status: taskStatus, assignedVehicleId: vehicleId });
+
+    const message: Record<string, unknown> = { taskId, phase: 'TO_START', progress: 10, message: '' };
+    if (status !== undefined) message.status = status;
+    await world.vehicles.publish(vehicleId, 'task', message);
+
+    // 開発者向けの記録に警告が残ったことで、進捗を処理し終わったと分かる
+    await eventually(() =>
+      expect(world.devLog.records()).toContainEqual(
+        expect.objectContaining({ level: 'warn', event: 'TASK_PROGRESS_UNKNOWN', vehicleId, taskId, detail: { status: typeof status === 'string' ? status : null } }),
+      ),
+    );
+    expect((await testDb().task.findUniqueOrThrow({ where: { id: taskId } })).status).toBe(taskStatus);
+    expect(await testDb().taskHistory.count({ where: { taskId } })).toBe(0);
+    expect(await testDb().vehicleLog.count({ where: { vehicleId } })).toBe(0);
+  },
+);
+
 // @未確認：今の動きを固定する
 test('DISPATCH-076 担当でない車両から届いた進捗は無視し、タスクは変わらない', async () => {
   await givenVehicle({ id: 'A076' });

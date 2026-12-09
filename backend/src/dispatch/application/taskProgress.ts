@@ -36,6 +36,8 @@ export interface TaskProgress {
   accept(report: TaskProgressReport): Promise<AcceptProgressResult>;
   /** accept で受け付けたものを書く。task は accept が読んだタスク */
   record(report: TaskProgressReport, task: TaskRecord): Promise<DispatchEvent[]>;
+  /** 状態が入っていない・知らない値・前に戻る状態の進捗が届いた。無視して、開発者向けの記録に警告を残す（DISPATCH-078） */
+  unknownStatus(report: { vehicleId: string; taskId: string; status: string | null }): void;
   /** タスクでない移動が終わった。DB のタスクとは結び付けず、車両の記録にだけ残す（失敗は画面のお知らせにも出る） */
   moveFinished(report: MoveResultReport): Promise<void>;
 }
@@ -93,6 +95,16 @@ export function makeTaskProgress({ uow, reader, vehicleLog, clock, logger }: Tas
         events.push({ type: 'TaskFinishedByVehicle', taskId, vehicleId }); // 車両が空いたかもしれない
       }
       return events;
+    },
+
+    unknownStatus({ vehicleId, taskId, status }) {
+      logger.warn({
+        event: 'TASK_PROGRESS_UNKNOWN',
+        msg: `${taskId} の進捗の状態（${status ?? '入っていない'}）は受け付けないので、無視した`,
+        taskId,
+        vehicleId,
+        detail: { status },
+      });
     },
 
     async moveFinished({ vehicleId, command, goal, result, message }) {
