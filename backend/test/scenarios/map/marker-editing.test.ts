@@ -6,7 +6,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { expect, test } from 'vitest';
 import { parse } from 'yaml';
-import { markerCenterHeightM } from '@ve-con/domain';
+import { markerBottomHeightM, markerCenterHeightM } from '@ve-con/domain';
 import { FakeVehicles, givenSetting, setupScenario, testDb, type ApiClient } from '../../support';
 
 const world = setupScenario();
@@ -191,17 +191,20 @@ test('MAP-073 マーカーの位置を直したら、その地図の一覧を全
   }
 });
 
-test('MAP-077 この機能を入れたとき、今のマーカーの位置（マーカー 0〜3）は中身を変えずに demo_map のものとして残り、ほかの地図は空である', async () => {
+test('MAP-077 この機能を入れたとき、今のマーカーの位置（マーカー 0〜3）は demo_map のものとして残り、下辺の高さだけ 0.05 m に上がり、ほかの地図は空である', async () => {
   const admin = await world.api.loginAs('ADMIN', 'kanri_a');
   // DB を作るとき（migration）に入る中身を、空にした DB にもう一度入れる
-  const migration = readFileSync(path.join(__dirname, '../../../prisma/migrations/20261209000000_marker_positions/migration.sql'), 'utf-8');
-  for (const sql of migration.split(';').filter((s) => /INSERT INTO/.test(s))) await testDb().$executeRawUnsafe(sql);
+  const migration = (name: string) => readFileSync(path.join(__dirname, `../../../prisma/migrations/${name}/migration.sql`), 'utf-8');
+  for (const sql of migration('20261209000000_marker_positions').split(';').filter((s) => /INSERT INTO/.test(s))) await testDb().$executeRawUnsafe(sql);
+  // 見本の下辺の高さを 0.05 m に上げる（2026-12-10）
+  await testDb().$executeRawUnsafe(migration('20261210000000_demo_markers_bottom_height'));
   // 入れる前の中身：自律走行PC のマーカーの位置のファイル
   const file = parse(readFileSync(path.join(__dirname, '../../../../edge_ai/ros2_ws/src/agv_vision/config/markers.yaml'), 'utf-8')) as {
     markers: { id: number; mount: string; x: number; y: number; z: number; facing_deg: number }[];
   };
   const res = await admin.get<{ markers: unknown[] }>('/maps/demo_map/markers');
   expect(res.body.markers).toEqual(file.markers.map((m) => ({ id: m.id, mount: m.mount, x: m.x, y: m.y, heightM: m.z, yawDeg: m.facing_deg })));
+  expect(res.body.markers.map((m) => markerBottomHeightM((m as { heightM: number }).heightM))).toEqual([0.05, 0.05, 0.05, 0.05]);
   for (const other of [WAREHOUSE, 'classroom', 'classroom_2']) {
     expect((await admin.get(`/maps/${other}/markers`)).body).toEqual({ mapId: other, revision: 0, markers: [] });
   }
