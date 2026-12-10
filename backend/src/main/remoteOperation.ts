@@ -21,7 +21,7 @@ function createRemoteOperation() {
   const vehicles = new PrismaRemoteVehicles(prisma);
   const commands = new MqttRemoteCommands(mqttClient);
   const vehicleLog = new RemoteVehicleLogWriter(vehicleLogWriter);
-  const emergency = { allowsRecovery: (id: string) => safety.latch.allowsRecovery(id) };
+  const emergency = { allowsRecovery: (id: string) => safety.latch.allowsRecovery(id), hasLatched: (id: string) => safety.latch.hasLatched(id) };
 
   // ---- イベント：main/dispatch.ts が、操縦が終わったら自動割り当てをやり直す ----
   const events = makeEventBus<RemoteOperationEvent>();

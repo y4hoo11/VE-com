@@ -63,17 +63,23 @@ export interface CommandVehicleFacts {
   status: string | null;
   /** 異常停止中でも、原因が自動で戻るものだけか（安全に問い合わせる） */
   recoverable: () => Promise<boolean>;
+  /** 解除待ちの緊急停止があるか（Web から緊急停止をかけた直後で、車両の知らせがまだ届いていないときも true） */
+  latched: () => boolean;
   isManualDriving: () => boolean;
   activeTasks: () => Promise<number>;
 }
 
 /**
  * 車両の状態から、その命令を送ってよいか。
- * 異常中は送らない。ただし、自己位置を見失った・障害物で進めないなど自動で戻る異常のときは、立て直すための「現在地の設定」だけは送れる
+ * 異常停止中・解除待ちの緊急停止があるときは送らない（REMOTE-003・058）。ただし次は送る：
+ *   - 一時停止（止める命令は断らない。自然に戻る異常の原因が消えて走り出す前に止めておける：REMOTE-077）
+ *   - 自己位置を見失った・障害物で進めないなど自動で戻る異常だけのときの「現在地の設定」（REMOTE-006）
  */
 export async function decideVehicleCommand(command: VehicleCommand, facts: CommandVehicleFacts): Promise<CommandRefusal | null> {
   if (facts.status === null) return 'VEHICLE_NOT_FOUND';
   if (facts.status === 'OFFLINE') return 'VEHICLE_OFFLINE';
+  if (command.type === 'PAUSE') return null;
+  if (facts.latched()) return 'VEHICLE_IN_EMERGENCY';
   if (facts.status === 'ERROR' && !(command.type === 'SET_POSE' && (await facts.recoverable()))) return 'VEHICLE_IN_EMERGENCY';
   if (MOVE_COMMANDS.includes(command.type)) {
     if (facts.isManualDriving()) return 'MANUAL_DRIVING';

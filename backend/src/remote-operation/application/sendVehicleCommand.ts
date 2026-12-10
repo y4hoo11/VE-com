@@ -23,6 +23,7 @@ export function makeSendVehicleCommand(deps: {
     const refusal = await decideVehicleCommand(command, {
       status: await deps.vehicles.findStatus(vehicleId),
       recoverable: () => deps.emergency.allowsRecovery(vehicleId),
+      latched: () => deps.emergency.hasLatched(vehicleId),
       isManualDriving: () => deps.isManualDriving(vehicleId),
       activeTasks: () => deps.vehicles.countActiveTasks(vehicleId),
     });
