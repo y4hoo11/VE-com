@@ -45,7 +45,7 @@ function setup(maps: string[]) {
 }
 
 const kanri = { userId: 'u1', name: 'kanri_a' };
-const marker0 = { id: 0, mount: 'wall', x: 0.15, y: 0.25, heightM: 0.15, yawDeg: 90 };
+const marker0 = { id: 0, mount: 'wall', x: 0.15, y: 0.25, heightM: 0.175, yawDeg: 90 };
 
 describe('新しい地図', () => {
   test('MAP-078 新しい地図を足したら、その地図のマーカーの位置は空から始まり、管理者がすぐ登録できる', async () => {

@@ -2,7 +2,7 @@
 // シナリオのテスト（backend/test/scenarios/map/marker-editing.test.ts）は本物の warehouse_a で確かめる
 import { describe, expect, test } from 'vitest';
 import { buildOccupancyGrid, distanceToWall, isInsideMap } from './occupancyGrid.js';
-import { checkMarkerPosition } from './markerPositions.js';
+import { checkMarkerPosition, markerBottomHeightM, markerCenterHeightM } from './markerPositions.js';
 
 /** 5x5 マス・1マス 0.1 m・原点 (0, 0)。左の列（x 0〜0.1）だけ壁 */
 function smallMap() {
@@ -15,7 +15,8 @@ function smallMap() {
   return buildOccupancyGrid({ resolution: 0.1, origin: [0, 0, 0], negate: 0 }, bytes);
 }
 
-const wall = { id: 1, mount: 'wall', x: 0.25, y: 0.25, heightM: 0.15, yawDeg: 0 };
+/** 下辺の高さ 0.05 m（中心 0.175 m） */
+const wall = { id: 1, mount: 'wall', x: 0.25, y: 0.25, heightM: 0.175, yawDeg: 0 };
 
 describe('地図のマス', () => {
   test('地図の中か・壁までの距離', () => {
@@ -46,8 +47,8 @@ describe('マーカーの位置の決まり', () => {
     [{ x: 'a' }, 'INVALID_POSITION'],
     [{ x: 0.6 }, 'OUTSIDE_MAP'],
     [{ x: 0.45 }, 'FAR_FROM_WALL'],
-    [{ heightM: -0.1 }, 'INVALID_HEIGHT'],
-    [{ heightM: 2.1 }, 'INVALID_HEIGHT'],
+    [{ heightM: 0.165 }, 'INVALID_HEIGHT'],
+    [{ heightM: 2.01 }, 'INVALID_HEIGHT'],
     [{ heightM: undefined }, 'INVALID_HEIGHT'],
     [{ yawDeg: 181 }, 'INVALID_YAW'],
     [{ yawDeg: -181 }, 'INVALID_YAW'],
@@ -56,10 +57,19 @@ describe('マーカーの位置の決まり', () => {
     expect(checkMarkerPosition({ ...wall, ...change }, smallMap(), [0])).toMatchObject({ ok: false, refusal });
   });
 
-  test('境目：高さ 0・2 m、向き -180・180 度、壁からちょうど 0.3 m は受け付ける', () => {
+  test('境目：下辺の高さ 0.05・1.875 m（中心 0.175・2 m）、向き -180・180 度、壁からちょうど 0.3 m は受け付ける', () => {
     const grid = smallMap();
-    for (const c of [{ heightM: 0 }, { heightM: 2 }, { yawDeg: -180 }, { yawDeg: 180 }, { x: 0.35 }]) {
+    for (const c of [{ heightM: markerCenterHeightM(0.05) }, { heightM: markerCenterHeightM(1.875) }, { yawDeg: -180 }, { yawDeg: 180 }, { x: 0.35 }]) {
       expect(checkMarkerPosition({ ...wall, ...c }, grid, []).ok).toBe(true);
     }
+  });
+});
+
+describe('下辺の高さ', () => {
+  test('中心の高さと、黒い四角の一辺の半分（0.125 m）ずれる。丸めの誤差を残さない', () => {
+    expect(markerCenterHeightM(0.05)).toBe(0.175);
+    expect(markerBottomHeightM(0.175)).toBe(0.05);
+    expect(markerBottomHeightM(0.15)).toBe(0.025);
+    expect(markerBottomHeightM(markerCenterHeightM(0.2))).toBe(0.2);
   });
 });

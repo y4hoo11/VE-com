@@ -1,4 +1,4 @@
-// 地図・地点の画面のマーカーの欄（端末の側。spec/map/marker-editing.feature の MAP-062・065・067・071・072）
+// 地図・地点の画面のマーカーの欄（端末の側。spec/map/marker-editing.feature の MAP-062・064・065・067・071・072）
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { api } from '../../shared/api/api';
@@ -6,7 +6,8 @@ import { S } from '../../shared/store/store';
 import { MarkerPanel } from './MarkerPanel';
 import { markerNotice, type MarkerBook } from './markers';
 
-const BOOK: MarkerBook = { mapId: 'warehouse_a', revision: 1, markers: [{ id: 0, mount: 'wall', x: -13.5, y: 1.0, heightM: 0.15, yawDeg: 90 }] };
+/** マーカー 0 は下辺の高さ 0.05 m（運行管理システムとは中心の高さ 0.175 m でやりとりする） */
+const BOOK: MarkerBook = { mapId: 'warehouse_a', revision: 1, markers: [{ id: 0, mount: 'wall', x: -13.5, y: 1.0, heightM: 0.175, yawDeg: 90 }] };
 
 function renderPanel(role: 'ADMIN' | 'OPERATOR' | 'VIEWER', sel: number | null = 0) {
   S.user = { id: 'u1', name: 'kanri_a', role };
@@ -69,7 +70,7 @@ describe('だれが何をできるか', () => {
     fireEvent.change(screen.getByLabelText('向き'), { target: { value: '180' } });
     fireEvent.click(screen.getByRole('button', { name: '足す' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('壁に貼るマーカーは、地図の壁から 0.3 m 以内に置いてください');
-    expect(post).toHaveBeenCalledWith('/maps/warehouse_a/markers', { revision: 1, marker: { id: 1, mount: 'wall', x: -13, y: 8, heightM: 0.15, yawDeg: 180 } });
+    expect(post).toHaveBeenCalledWith('/maps/warehouse_a/markers', { revision: 1, marker: { id: 1, mount: 'wall', x: -13, y: 8, heightM: 0.175, yawDeg: 180 } });
   });
 });
 
@@ -93,7 +94,7 @@ describe('地図で置く場所を選ぶ（端末の側）', () => {
     fireEvent.change(screen.getByLabelText('向きの調整'), { target: { value: '175' } });
     expect(onDraft).toHaveBeenLastCalledWith({ editingId: undefined, mount: 'wall', x: -13.5, y: 13.5, yawDeg: 175 });
     fireEvent.click(screen.getByRole('button', { name: '足す' }));
-    await vi.waitFor(() => expect(post).toHaveBeenCalledWith('/maps/warehouse_a/markers', { revision: 1, marker: { id: 1, mount: 'wall', x: -13.5, y: 13.5, heightM: 0.15, yawDeg: 175 } }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith('/maps/warehouse_a/markers', { revision: 1, marker: { id: 1, mount: 'wall', x: -13.5, y: 13.5, heightM: 0.175, yawDeg: 175 } }));
   });
 
   test('直している間は、直しているマーカーの番号を地図に渡し、やめたら置く姿を消す', () => {
@@ -102,6 +103,23 @@ describe('地図で置く場所を選ぶ（端末の側）', () => {
     expect(onDraft).toHaveBeenLastCalledWith({ editingId: 0, mount: 'wall', x: -13.5, y: 1, yawDeg: 90 });
     fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
     expect(onDraft).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe('下辺の高さ（端末の側）', () => {
+  test('MAP-072 選んだマーカーの高さを、下辺の高さで見せる', () => {
+    renderPanel('VIEWER');
+    expect(screen.getByText(/マーカー 0/).closest('p')).toHaveTextContent('下辺の高さ 0.05 m');
+  });
+
+  test('MAP-064 管理者が下辺の高さを 0.20 m に直したら、中心の高さ 0.325 m にして運行管理システムに頼む', async () => {
+    const put = vi.spyOn(api, 'put').mockResolvedValue({ data: BOOK });
+    renderPanel('ADMIN');
+    fireEvent.click(screen.getByRole('button', { name: '直す' }));
+    expect(screen.getByLabelText('下辺の高さ')).toHaveValue('0.05');
+    fireEvent.change(screen.getByLabelText('下辺の高さ'), { target: { value: '0.20' } });
+    fireEvent.click(screen.getByRole('button', { name: '直す' }));
+    await vi.waitFor(() => expect(put).toHaveBeenCalledWith('/maps/warehouse_a/markers/0', { revision: 1, marker: { id: 0, mount: 'wall', x: -13.5, y: 1, heightM: 0.325, yawDeg: 90 } }));
   });
 });
 

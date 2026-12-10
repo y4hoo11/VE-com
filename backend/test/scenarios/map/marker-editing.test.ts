@@ -6,6 +6,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { expect, test } from 'vitest';
 import { parse } from 'yaml';
+import { markerBottomHeightM, markerCenterHeightM } from '@ve-con/domain';
 import { FakeVehicles, givenSetting, setupScenario, testDb, type ApiClient } from '../../support';
 
 const world = setupScenario();
@@ -13,10 +14,12 @@ const world = setupScenario();
 const WAREHOUSE = 'warehouse_a';
 const FORBIDDEN = 'この操作を行う権限がありません';
 
-/** Background: warehouse_a のマーカーの位置は、マーカー 0（壁・x -13.5・y 1.0・高さ 0.15 m・向き 90 度）の1つ（版は 1） */
+/** Background: warehouse_a のマーカーの位置は、マーカー 0（壁・x -13.5・y 1.0・下辺の高さ 0.05 m・向き 90 度）の1つ（版は 1）。
+ *  運行管理システムとは中心の高さ（下辺の高さ + 0.125 m）でやりとりし、車両にも中心の高さを送る */
 type Marker = { id: number; mount: string; x: number; y: number; heightM: number | null; yawDeg: number };
-const MARKER_0: Marker = { id: 0, mount: 'wall', x: -13.5, y: 1.0, heightM: 0.15, yawDeg: 90 };
-const MARKER_1: Marker = { id: 1, mount: 'wall', x: -13.5, y: 13.5, heightM: 0.15, yawDeg: 180 };
+const BOTTOM_005 = markerCenterHeightM(0.05);
+const MARKER_0: Marker = { id: 0, mount: 'wall', x: -13.5, y: 1.0, heightM: BOTTOM_005, yawDeg: 90 };
+const MARKER_1: Marker = { id: 1, mount: 'wall', x: -13.5, y: 13.5, heightM: BOTTOM_005, yawDeg: 180 };
 const BACKGROUND_REVISION = 1;
 
 async function givenMarkers(mapId: string, revision: number, markers: Marker[]) {
@@ -57,8 +60,8 @@ test('MAP-062 管理者が壁に貼ったマーカーを足したら、マーカ
   expect(await opeScreen.waitForEvent('markers:changed')).toEqual({ mapId: WAREHOUSE, action: 'ADD', markerId: 1, revision: 2, byUserId: p.kanri_a.user!.id, byName: 'kanri_a' });
   const sent = await world.vehicles.waitForMarkers((l) => l.mapId === WAREHOUSE && l.revision === 2);
   expect(sent.markers).toEqual([
-    { id: 0, mount: 'wall', x: -13.5, y: 1.0, z: 0.15, facing_deg: 90 },
-    { id: 1, mount: 'wall', x: -13.5, y: 13.5, z: 0.15, facing_deg: 180 },
+    { id: 0, mount: 'wall', x: -13.5, y: 1.0, z: 0.175, facing_deg: 90 },
+    { id: 1, mount: 'wall', x: -13.5, y: 13.5, z: 0.175, facing_deg: 180 },
   ]);
 });
 
@@ -74,7 +77,7 @@ test('MAP-063 管理者が床に貼ったマーカーを足したら、高さを
 
 test.each([
   { what: '位置', change: { x: -13.5, y: 15.5 } },
-  { what: '高さ', change: { heightM: 0.3 } },
+  { what: '下辺の高さ', change: { heightM: markerCenterHeightM(0.2) } },
   { what: '向き', change: { yawDeg: 120 } },
   { what: '貼り方', change: { mount: 'floor', heightM: null, yawDeg: 90 } },
 ])('MAP-064 管理者がマーカー 0 の$whatを直したら、マーカーの位置を書き換え、前と後の中身を記録に残し、全車両に送る', async ({ change }) => {
@@ -103,7 +106,7 @@ test('MAP-066 管理者が消すと答えたら、マーカーの位置を消し
 test('MAP-068 管理者は使用していない地図（demo_map）のマーカーの位置も足せて、全車両に送るが、使用する地図は変わらない', async () => {
   const p = await background();
   await givenSetting('map.active', WAREHOUSE);
-  const demo = { id: 0, mount: 'wall', x: -2.25, y: 1.0, heightM: 0.15, yawDeg: -90 };
+  const demo = { id: 0, mount: 'wall', x: -2.25, y: 1.0, heightM: BOTTOM_005, yawDeg: -90 };
   const res = await p.kanri_a.post('/maps/demo_map/markers', { revision: 0, marker: demo });
   expect(res.status).toBe(201);
   expect(await rows('demo_map')).toEqual([toRow('demo_map', demo)]);
@@ -118,8 +121,8 @@ test.each([
   { what: '番号が同じ地図のほかのマーカーと同じ', marker: { ...MARKER_1, id: 0 }, status: 409, error: 'マーカー 0 は、この地図にすでにあります' },
   { what: '位置が地図の外', marker: { ...MARKER_1, x: 500.0 }, status: 400, error: 'マーカーの位置が地図の外です' },
   { what: '壁から 0.3 m より離れている', marker: { ...MARKER_1, x: -13.0, y: 8.0 }, status: 400, error: '壁に貼るマーカーは、地図の壁から 0.3 m 以内に置いてください' },
-  { what: '壁の高さが 0 m より低い', marker: { ...MARKER_1, heightM: -0.1 }, status: 400, error: '高さは 0〜2 m の範囲で入力してください' },
-  { what: '壁の高さが 2 m より高い', marker: { ...MARKER_1, heightM: 2.1 }, status: 400, error: '高さは 0〜2 m の範囲で入力してください' },
+  { what: '下辺の高さが 0.05 m より低い', marker: { ...MARKER_1, heightM: markerCenterHeightM(0.04) }, status: 400, error: '下辺の高さは 0.05〜1.875 m の範囲で入力してください' },
+  { what: '下辺の高さが 1.875 m より高い', marker: { ...MARKER_1, heightM: markerCenterHeightM(1.9) }, status: 400, error: '下辺の高さは 0.05〜1.875 m の範囲で入力してください' },
   { what: '向きを決めていない', marker: { ...MARKER_1, yawDeg: undefined }, status: 400, error: '向きは -180〜180 度の範囲で入力してください' },
   { what: '向きが -180〜180 度の外', marker: { ...MARKER_1, yawDeg: 270 }, status: 400, error: '向きは -180〜180 度の範囲で入力してください' },
 ])('MAP-069 足すマーカーの$whatなら、「$error」と断り、マーカーの位置は何も変わらない', async ({ marker, status, error }) => {
@@ -133,7 +136,7 @@ test.each([
 
 test('MAP-070 ほかの地図にあるマーカーと同じ番号でも、地図が違えば受け付ける', async () => {
   const p = await background();
-  const res = await p.kanri_a.post('/maps/demo_map/markers', { revision: 0, marker: { id: 0, mount: 'wall', x: -2.25, y: 1.0, heightM: 0.15, yawDeg: -90 } });
+  const res = await p.kanri_a.post('/maps/demo_map/markers', { revision: 0, marker: { id: 0, mount: 'wall', x: -2.25, y: 1.0, heightM: BOTTOM_005, yawDeg: -90 } });
   expect(res.status).toBe(201);
   expect(await rows(WAREHOUSE)).toEqual([toRow(WAREHOUSE, MARKER_0)]);
 });
@@ -159,7 +162,7 @@ test.each([
   await expectNoMarkersSent(p.ope_a, WAREHOUSE);
 });
 
-test.each(['ope_a', 'etsuran'] as const)('MAP-072 %s も、地図のマーカーの番号・貼り方・位置・高さ・向きを見られる', async (who) => {
+test.each(['ope_a', 'etsuran'] as const)('MAP-072 %s も、地図のマーカーの番号・貼り方・位置・下辺の高さ・向きを見られる', async (who) => {
   const p = await background();
   expect(await p[who].get(`/maps/${WAREHOUSE}/markers`)).toEqual({ status: 200, body: { mapId: WAREHOUSE, revision: BACKGROUND_REVISION, markers: [MARKER_0] } });
 });
@@ -188,17 +191,20 @@ test('MAP-073 マーカーの位置を直したら、その地図の一覧を全
   }
 });
 
-test('MAP-077 この機能を入れたとき、今のマーカーの位置（マーカー 0〜3）は中身を変えずに demo_map のものとして残り、ほかの地図は空である', async () => {
+test('MAP-077 この機能を入れたとき、今のマーカーの位置（マーカー 0〜3）は demo_map のものとして残り、下辺の高さだけ 0.05 m に上がり、ほかの地図は空である', async () => {
   const admin = await world.api.loginAs('ADMIN', 'kanri_a');
   // DB を作るとき（migration）に入る中身を、空にした DB にもう一度入れる
-  const migration = readFileSync(path.join(__dirname, '../../../prisma/migrations/20261209000000_marker_positions/migration.sql'), 'utf-8');
-  for (const sql of migration.split(';').filter((s) => /INSERT INTO/.test(s))) await testDb().$executeRawUnsafe(sql);
+  const migration = (name: string) => readFileSync(path.join(__dirname, `../../../prisma/migrations/${name}/migration.sql`), 'utf-8');
+  for (const sql of migration('20261209000000_marker_positions').split(';').filter((s) => /INSERT INTO/.test(s))) await testDb().$executeRawUnsafe(sql);
+  // 見本の下辺の高さを 0.05 m に上げる（2026-12-10）
+  await testDb().$executeRawUnsafe(migration('20261210000000_demo_markers_bottom_height'));
   // 入れる前の中身：自律走行PC のマーカーの位置のファイル
   const file = parse(readFileSync(path.join(__dirname, '../../../../edge_ai/ros2_ws/src/agv_vision/config/markers.yaml'), 'utf-8')) as {
     markers: { id: number; mount: string; x: number; y: number; z: number; facing_deg: number }[];
   };
   const res = await admin.get<{ markers: unknown[] }>('/maps/demo_map/markers');
   expect(res.body.markers).toEqual(file.markers.map((m) => ({ id: m.id, mount: m.mount, x: m.x, y: m.y, heightM: m.z, yawDeg: m.facing_deg })));
+  expect(res.body.markers.map((m) => markerBottomHeightM((m as { heightM: number }).heightM))).toEqual([0.05, 0.05, 0.05, 0.05]);
   for (const other of [WAREHOUSE, 'classroom', 'classroom_2']) {
     expect((await admin.get(`/maps/${other}/markers`)).body).toEqual({ mapId: other, revision: 0, markers: [] });
   }

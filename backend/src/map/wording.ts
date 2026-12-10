@@ -18,7 +18,7 @@ export function markerRefusal(reason: MarkerEditRefusal, markerId?: number): { s
     case 'FAR_FROM_WALL':
       return { status: 400, error: '壁に貼るマーカーは、地図の壁から 0.3 m 以内に置いてください' };
     case 'INVALID_HEIGHT':
-      return { status: 400, error: '高さは 0〜2 m の範囲で入力してください' };
+      return { status: 400, error: '下辺の高さは 0.05〜1.875 m の範囲で入力してください' };
     case 'INVALID_YAW':
       return { status: 400, error: '向きは -180〜180 度の範囲で入力してください' };
     case 'MAP_NOT_FOUND':

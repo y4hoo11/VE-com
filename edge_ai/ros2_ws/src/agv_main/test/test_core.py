@@ -162,7 +162,7 @@ class TestSafety(unittest.TestCase):
         self.assertIn("あと 1 秒", r.reason)
         r = self.press(g, 0.2, 0.0, 0.3, pts)
         self.assertEqual(r.state, CREEP)
-        self.assertAlmostEqual(r.throttle, 0.1)         # ゆっくり（creep_throttle）。0.3 は出さない
+        self.assertAlmostEqual(r.throttle, guard_cfg()["creep_throttle"])   # ゆっくり（creep_throttle）。0.3 は出さない
 
     def test_creep_needs_continuous_press_same_direction(self):
         g = SafetyGuard(guard_cfg())
@@ -232,6 +232,35 @@ class TestSafety(unittest.TestCase):
             self.assertEqual(states[int(4.0 / 0.05)], HOLD, keys)
             self.assertEqual(states[-1], CREEP, keys)
             self.assertEqual(math.copysign(1, d.throttle), sign, keys)
+
+    def test_creep_throttle_setting(self):
+        """creep_throttle を書けばその強さ、0 なら creep_speed から計算した強さで、ゆっくり進む"""
+        c = copy.deepcopy(ROBOT_DEFAULTS)
+        c["safety"]["creep_throttle"] = 0.065
+        self.assertAlmostEqual(RobotCore(c).guard.creep_thr, 0.065)
+        c["safety"]["creep_throttle"] = 0.0
+        core = RobotCore(c)
+        self.assertAlmostEqual(core.guard.creep_thr, core.speed_model.speed_to_thr(c["safety"]["creep_speed"]))
+
+    def test_slow_does_not_go_below_min_throttle(self):
+        """一番遅い速さで走っているとき、減速の範囲に入ってもモーターが回らないほど弱めない（2026-12-10）。
+        弱めると「回る→止まる」を繰り返す（特に後退は ESC の後退の手順が毎回入るのでガクガクする）"""
+        core = RobotCore(copy.deepcopy(ROBOT_DEFAULTS))
+        min_thr = core.speed_model.speed_to_thr(core.speed_model.min_speed)
+        thr = core.speed_model.speed_to_thr(0.10)                     # 操作画面のふつうの速さ
+        g = core.guard
+        for sign in (1, -1):
+            for d in (0.30, 0.40, 0.50):                              # 減速の範囲のいろいろな距離
+                x = sign * (0.21 + d)
+                r = g.evaluate(self.now, 0.0, sign * thr, self.now, np.array([[x, 0.0]]), self.now)
+                self.assertEqual(r.state, SLOW, (sign, d))
+                self.assertGreaterEqual(abs(r.throttle), min_thr - 1e-9, (sign, d))
+                self.assertEqual(math.copysign(1, r.throttle), sign)
+                self.assertLessEqual(abs(r.throttle), thr + 1e-9)
+        fast = g.evaluate(self.now, 0.0, 0.5, self.now, np.array([[0.21 + 0.5, 0.0]]), self.now)
+        self.assertEqual(fast.state, SLOW)
+        self.assertLess(fast.throttle, 0.5)                           # 速いときは今まで通り弱める
+        self.assertGreater(fast.throttle, min_thr)
 
     def test_curve_scale_shortens_distance(self):
         # まっすぐ: 停止距離 0.22+0.35*0.3=0.325 → 0.30 先の物で止まる
