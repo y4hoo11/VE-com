@@ -3,8 +3,9 @@
 // データはメモリにあるだけで、再読み込みやデモの切り替えで最初に戻る。
 // 実機で確認できるようになったら、このファイルと【仮】の付いた呼び出しを消す。
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
-import { CHANGE_PLEDGES, needApprovals, pathLen, SETTING_ITEMS, settingItem, valueError, type Level, type Phase, type Pt, type ReqStatus, type TStatus, type VStatus } from '../store/data';
+import { CHANGE_PLEDGES, needApprovals, pathLen, SETTING_ITEMS, settingItem, type Level, type Phase, type Pt, type ReqStatus, type TStatus, type VStatus } from '../store/data';
 import { DEFAULT_MAP_ID, mapApi } from '../store/map';
+import { valueError } from '../store/settingValue';
 
 const TICK_MS = 200;
 const SPEED = 0.8; // m/s（実機より速め。見ていて分かるように）
@@ -789,19 +790,10 @@ function resetRequests() {
   ];
 }
 
-// 値の確かめ。だめならエラーの文
+// 値の確かめ（端末の側と同じ。運行管理システムとも同じ決まり）。だめならエラーの文。sameOk なら今の値と同じでも通す（反映のとき）
 function checkValue(key: string, raw: string, sameOk = false): string | null {
-  const item = settingItem(key);
-  if (!item || item.rank > 3) return 'この項目は申請できません';
-  const err = valueError(item, raw, sameOk ? '\u0000' : allValues()[key]);
-  if (err) return err;
-  if (key === 'battWarn' || key === 'battMin') {
-    const n = Number(raw);
-    const warn = key === 'battWarn' ? n : ops.battWarn;
-    const min = key === 'battMin' ? n : ops.battMin;
-    if (min >= warn) return '「割り当てない残量」は「警告する残量」より小さくしてください';
-  }
-  return null;
+  const values = allValues();
+  return valueError(key, raw, sameOk ? { ...values, [key]: '\u0000' } : values);
 }
 
 function writeValue(key: string, v: string, by: string) {

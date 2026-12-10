@@ -42,7 +42,7 @@ export type ChangeRequestResult = { kind: 'refused'; refusal: SettingsRefusal } 
 export const refused = (code: SettingsRefusalCode): ChangeRequestResult => ({ kind: 'refused', refusal: { code } });
 export const invalidValue = (refusal: SettingValueRefusal): ChangeRequestResult => ({ kind: 'refused', refusal: { code: 'INVALID_VALUE', refusal } });
 
-/** 値が範囲内か確かめる。電池の2つは、今の設定を読んで「割り当てない残量 < 警告する残量」も確かめる。だめなら理由 */
+/** 値が範囲内か確かめる。電池の2つは、今の設定を読んで「割り当てない電池残量 < バッテリー警告」も確かめる。だめなら理由 */
 export async function checkValue(store: SettingsStore, key: SettingKey, raw: string): Promise<SettingValueRefusal | null> {
   const check = checkSettingValue(key, raw);
   if (check.ok === true) return null;
