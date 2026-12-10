@@ -31,7 +31,7 @@ export const MARKER_MARGIN_M = MARKER_SIDE_M / 6;
 export const MARKER_BOTTOM_MIN_M = 0.05;
 /** 下辺の高さの上限 [m]。中心が 2 m まで */
 export const MARKER_BOTTOM_MAX_M = 1.875;
-/** 足すときの下辺の高さの初めの値 [m]。カメラ（今は床から 0.10 m と考える）にいちばん近い、下限にした */
+/** 足すときの下辺の高さの初めの値 [m]。カメラ（床から 0.15 m・下へ 15 度。marker-localization.feature）にいちばん近い、下限にした */
 export const MARKER_BOTTOM_DEFAULT_M = MARKER_BOTTOM_MIN_M;
 export const MARKER_YAW_MIN_DEG = -180;
 export const MARKER_YAW_MAX_DEG = 180;
