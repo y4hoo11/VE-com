@@ -162,7 +162,7 @@ class TestSafety(unittest.TestCase):
         self.assertIn("あと 1 秒", r.reason)
         r = self.press(g, 0.2, 0.0, 0.3, pts)
         self.assertEqual(r.state, CREEP)
-        self.assertAlmostEqual(r.throttle, 0.1)         # ゆっくり（creep_throttle）。0.3 は出さない
+        self.assertAlmostEqual(r.throttle, guard_cfg()["creep_throttle"])   # ゆっくり（creep_throttle）。0.3 は出さない
 
     def test_creep_needs_continuous_press_same_direction(self):
         g = SafetyGuard(guard_cfg())
@@ -232,6 +232,15 @@ class TestSafety(unittest.TestCase):
             self.assertEqual(states[int(4.0 / 0.05)], HOLD, keys)
             self.assertEqual(states[-1], CREEP, keys)
             self.assertEqual(math.copysign(1, d.throttle), sign, keys)
+
+    def test_creep_throttle_setting(self):
+        """creep_throttle を書けばその強さ、0 なら creep_speed から計算した強さで、ゆっくり進む"""
+        c = copy.deepcopy(ROBOT_DEFAULTS)
+        c["safety"]["creep_throttle"] = 0.065
+        self.assertAlmostEqual(RobotCore(c).guard.creep_thr, 0.065)
+        c["safety"]["creep_throttle"] = 0.0
+        core = RobotCore(c)
+        self.assertAlmostEqual(core.guard.creep_thr, core.speed_model.speed_to_thr(c["safety"]["creep_speed"]))
 
     def test_slow_does_not_go_below_min_throttle(self):
         """一番遅い速さで走っているとき、減速の範囲に入ってもモーターが回らないほど弱めない（2026-12-10）。

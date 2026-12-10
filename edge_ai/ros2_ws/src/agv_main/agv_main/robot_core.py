@@ -32,7 +32,7 @@ ROBOT_DEFAULTS = {
     "safety": {
         "side_margin": 0.05, "stop_distance": 0.22, "speed_gain": 0.35, "slow_distance": 0.55, "curve_scale": 1.0,
         "corner_ahead": 0.35, "corner_side": 0.20, "corner_min_steer": 0.1, "corner_full_steer": 0.6,
-        "creep_after_s": 5.0, "creep_speed": 0.08, "creep_min_distance": 0.05,
+        "creep_after_s": 5.0, "creep_speed": 0.08, "creep_throttle": 0.07, "creep_min_distance": 0.05,
         "block_escalate_s": 15.0, "require_lidar": True, "lidar_timeout_s": 0.6,
         "drive_timeout_s": 0.5, "max_throttle": 0.6,
     },
@@ -109,7 +109,10 @@ class RobotCore:
         sm_cfg = cfg["speed_model"]
         self.speed_model = SpeedModel(sm_cfg)
         # 「ゆっくり進む」の速さ [m/s] をスロットルに直して安全ガードに渡す
-        safety_cfg["creep_throttle"] = self.speed_model.speed_to_thr(float(safety_cfg.get("creep_speed", 0.08)))
+        # creep_throttle（アクセルの強さ）を書いてあればそれを使う。0 なら creep_speed [m/s] から計算する
+        #   （speed_model の換算は実測前なので、速さで指定すると実際より速くなることがある。2026-12-10）
+        ct = float(safety_cfg.get("creep_throttle", 0.0))
+        safety_cfg["creep_throttle"] = ct if ct > 0 else self.speed_model.speed_to_thr(float(safety_cfg.get("creep_speed", 0.08)))
         # 減速の下限 = モーターが回る一番弱いスロットル（min_speed 分）
         safety_cfg["min_throttle"] = self.speed_model.speed_to_thr(self.speed_model.min_speed)
         self.guard = SafetyGuard(safety_cfg)
