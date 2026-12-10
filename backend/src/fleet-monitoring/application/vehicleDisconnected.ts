@@ -1,6 +1,6 @@
 // fleet-monitoring/application/vehicleDisconnected.ts
 // 車両（PC1）との接続が切れた（MQTT の agv/{id}/online が false。遺言）。5秒を待たずにすぐ通信断にする（FLEET-020）。
-// すでに通信断・異常停止中の車両は変えない（FLEET-021）
+// すでに通信断の車両は変えない。異常停止中でも通信断にし、異常の原因と解除待ちの緊急停止は安全が覚えたまま（FLEET-125）
 import { DISCONNECT_KEEPS_STATUSES } from '@ve-con/domain';
 import type { FleetEventPublisher } from './events';
 import type { FleetVehicleLog, FleetVehicles } from './ports';

@@ -147,7 +147,7 @@ describe('通信の途切れ（detectOffline）', () => {
 });
 
 describe('接続が切れた（vehicleDisconnected）', () => {
-  test('通信断・異常停止中のときは何もしない。ほかは通信断にして記録する', async () => {
+  test('通信断のときは何もしない。ほかは（異常停止中も：FLEET-125）通信断にして記録する', async () => {
     const w = world();
     const keeps: unknown[] = [];
     let changed = false;
@@ -156,7 +156,7 @@ describe('接続が切れた（vehicleDisconnected）', () => {
     expect(w.trace).toEqual([]);
     changed = true;
     await makeVehicleDisconnected(w.deps)('A');
-    expect(keeps[0]).toEqual(['OFFLINE', 'ERROR']);
+    expect(keeps[0]).toEqual(['OFFLINE']);
     expect(w.trace).toEqual(['event:VehicleCopyChanged', 'log:PC1_DISCONNECTED', 'event:VehicleLogWritten']);
   });
 });

@@ -329,15 +329,15 @@ test('FLEET-021 異常停止中の車両は、定期報告が5秒届かなくて
   expect(await logsOf(id)).toEqual([]);
 });
 
-test('FLEET-021 異常停止中の車両は、接続が切れたという知らせが届いても通信断にしない', async () => {
-  const id = 'A021-online';
-  await givenVehicle({ id, status: VehicleStatus.ERROR, batteryLevel: 80 });
+test('FLEET-125 異常停止中の車両との接続が切れたら、すぐに通信断にする', async () => {
+  // 異常の原因と解除待ちの緊急停止を覚えたままか（つながり直したときに異常停止中へ戻せるか）は、FLEET-126 を作るときに確かめる
+  const id = 'A125-online';
+  await givenVehicle({ id, status: VehicleStatus.ERROR });
   await world.vehicles.publish(id, 'online', { online: false });
-  // 同じ車両の定期報告で、知らせの処理が済んだことを確かめる（届いた順に処理する）
-  await world.vehicles.telemetry(id, { battery: 55 });
-  await eventually(async () => expect((await vehicle(id))?.batteryLevel).toBe(55));
-  expect((await vehicle(id))?.status).toBe(VehicleStatus.ERROR);
-  expect(await logsOf(id)).toEqual([]);
+  await eventually(async () => {
+    expect((await vehicle(id))?.status).toBe(VehicleStatus.OFFLINE);
+    expect(await logsOf(id)).toEqual([{ level: LogLevel.WARN, message: LOG_PC1_LOST }]);
+  });
 });
 
 test('（今の動き）通信断の車両に、接続が切れたという知らせが届いても、記録は残さない', async () => {
