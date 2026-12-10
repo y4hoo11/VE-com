@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import copy
 import math
 import os
 import sys
@@ -22,7 +23,7 @@ from agv_main import protocol  # noqa: E402
 from agv_main.drive_model import CmdVelConverter, SpeedModel, WheelOdometry  # noqa: E402
 from agv_main.robot_core import ROBOT_DEFAULTS, RobotCore, deep_merge, scan8, scan_to_points  # noqa: E402
 from agv_main.rplidar_a1 import bin_scan, decode_node  # noqa: E402
-from agv_main.safety import BLOCKED, CLEAR, ESTOP, HOLD, NO_COMMAND, NO_LIDAR, SLOW, SafetyGuard  # noqa: E402
+from agv_main.safety import BLOCKED, CLEAR, CREEP, ESTOP, HOLD, NO_COMMAND, NO_LIDAR, SLOW, SafetyGuard  # noqa: E402
 from agv_main.sim_world import SimWorld  # noqa: E402
 
 MAP = ROOT.parent / "agv_navigation" / "maps" / "demo_map.yaml"
@@ -104,6 +105,134 @@ class TestSafety(unittest.TestCase):
         left = self.ev(1.0, 0.3, side)
         self.assertIn(left.state, (HOLD, SLOW))
 
+    def test_corner_zone_only_when_steering(self):
+        """斜め前の物: まっすぐなら見ない。切っている側だけ、ハンドルを切ったときに止まる"""
+        front = 0.21                                     # 車の中心から前端まで（全長 0.42 の半分）
+        left_diag = np.array([[front + 0.20, 0.25]])      # 帯（中心から 0.145）の外。左斜め前
+        self.assertEqual(self.ev(0.0, 0.3, left_diag).state, CLEAR)       # まっすぐ: 今まで通り
+        self.assertEqual(self.ev(0.05, 0.3, left_diag).state, CLEAR)      # ほんの少し（10% 未満）: 見ない
+        r = self.ev(0.6, 0.3, left_diag)                                   # 左に 60%: 止まる
+        self.assertEqual((r.state, r.throttle), (HOLD, 0.0))
+        self.assertIn("左斜め前", r.reason)
+        self.assertEqual(r.steer, 0.6)                                     # ハンドルはそのまま（切り直して逃げられる）
+        r = self.ev(-0.6, 0.3, left_diag)                                  # 右に切っているなら左は見ない
+        self.assertNotIn("斜め", r.reason)
+        self.assertEqual(self.ev(-0.6, 0.3, np.array([[front + 0.20, -0.25]])).state, HOLD)   # 右の物なら止まる
+
+    def test_corner_zone_grows_with_steer(self):
+        """範囲はハンドルの量に合わせて大きくなる（30% なら前へ 0.175・横へ 0.10）"""
+        front = 0.21
+        near = np.array([[front + 0.15, 0.18]])
+        far = np.array([[front + 0.30, 0.25]])
+        self.assertIn("左斜め前", self.ev(0.3, 0.3, near).reason)
+        self.assertNotIn("斜め", self.ev(0.3, 0.3, far).reason)            # 30% では届かない
+        self.assertIn("左斜め前", self.ev(0.6, 0.3, far).reason)           # 60% なら入る
+        self.assertNotIn("斜め", self.ev(0.6, 0.3, np.array([[front + 0.40, 0.25]])).reason)  # 0.35 より先は見ない
+
+    def test_corner_zone_reverse(self):
+        """後退でハンドル左: 車のお尻は右へ回るので、右斜め後ろを見る"""
+        back = 0.21
+        r = self.ev(0.6, -0.3, np.array([[-(back + 0.20), -0.25]]))
+        self.assertEqual(r.state, HOLD)
+        self.assertIn("右斜め後ろ", r.reason)
+        self.assertNotIn("斜め", self.ev(0.6, -0.3, np.array([[-(back + 0.20), 0.25]])).reason)
+        self.assertEqual(self.ev(0.6, 0.0, np.array([[0.41, 0.25]])).state, CLEAR)   # 止まっているときは関係ない
+
+    def test_corner_zone_off(self):
+        c = guard_cfg()
+        c["corner_ahead"] = 0.0
+        g = SafetyGuard(c)
+        r = g.evaluate(self.now, 0.6, 0.3, self.now, np.array([[0.41, 0.25]]), self.now)
+        self.assertNotIn("斜め", r.reason)
+
+    def press(self, g, seconds, steer, thr, pts, manual=True, dt=0.05):
+        """同じ指令を seconds 秒押し続けたときの最後の結果（20Hz）"""
+        r = None
+        for _ in range(int(round(seconds / dt))):
+            self.now += dt
+            r = g.evaluate(self.now, steer, thr, self.now, pts, self.now, manual=manual)
+        return r
+
+    def test_creep_after_holding_5s(self):
+        """手で操縦中: 障害物で止まっても、同じ向きに 5 秒押し続けたらゆっくり進む"""
+        g = SafetyGuard(guard_cfg())
+        pts = np.array([[0.21 + 0.30, 0.0]])            # 前 0.30m（止まる距離の内側）
+        r = self.press(g, 4.9, 0.0, 0.3, pts)
+        self.assertEqual((r.state, r.throttle), (HOLD, 0.0))
+        self.assertIn("あと 1 秒", r.reason)
+        r = self.press(g, 0.2, 0.0, 0.3, pts)
+        self.assertEqual(r.state, CREEP)
+        self.assertAlmostEqual(r.throttle, 0.1)         # ゆっくり（creep_throttle）。0.3 は出さない
+
+    def test_creep_needs_continuous_press_same_direction(self):
+        g = SafetyGuard(guard_cfg())
+        pts = np.array([[0.51, 0.0]])
+        self.press(g, 3.0, 0.0, 0.3, pts)
+        self.press(g, 0.1, 0.0, 0.0, pts)               # 一度離した → 数え直し
+        self.assertEqual(self.press(g, 4.0, 0.0, 0.3, pts).state, HOLD)
+        self.press(g, 0.1, 0.0, -0.3, np.empty((0, 2)))   # 逆向き → 数え直し
+        self.assertEqual(self.press(g, 4.0, 0.0, 0.3, pts).state, HOLD)
+        self.assertEqual(self.press(g, 1.1, 0.0, 0.3, pts).state, CREEP)
+
+    def test_no_creep_in_autonomous(self):
+        """Nav2 の自動運転（manual の合図なし）では、いくら押し続けても進まない"""
+        g = SafetyGuard(guard_cfg())
+        r = self.press(g, 20.0, 0.0, 0.3, np.array([[0.51, 0.0]]), manual=False)
+        self.assertIn(r.state, (HOLD, BLOCKED))
+        self.assertEqual(r.throttle, 0.0)
+        self.assertNotIn("ゆっくり", r.reason)
+
+    def test_creep_stops_when_too_close_and_works_for_corner(self):
+        g = SafetyGuard(guard_cfg())
+        r = self.press(g, 6.0, 0.0, 0.3, np.array([[0.21 + 0.03, 0.0]]))   # 前端から 3cm
+        self.assertEqual((r.state, r.throttle), (HOLD, 0.0))
+        self.assertIn("近すぎる", r.reason)
+        g = SafetyGuard(guard_cfg())
+        r = self.press(g, 5.1, 0.6, 0.3, np.array([[0.21 + 0.20, 0.25]]))   # 左斜め前でも同じ
+        self.assertEqual(r.state, CREEP)
+        self.assertIn("左斜め前", r.reason)
+
+    def test_creep_resets_after_clear(self):
+        """抜け出して 1 秒以上なにも無ければ、次の障害物ではまた 5 秒待つ"""
+        g = SafetyGuard(guard_cfg())
+        pts = np.array([[0.51, 0.0]])
+        self.assertEqual(self.press(g, 5.1, 0.0, 0.3, pts).state, CREEP)
+        self.press(g, 1.5, 0.0, 0.3, np.empty((0, 2)))
+        self.assertEqual(self.press(g, 0.1, 0.0, 0.3, pts).state, HOLD)
+
+    def test_creep_off(self):
+        c = guard_cfg()
+        c["creep_after_s"] = 0.0
+        g = SafetyGuard(c)
+        r = self.press(g, 10.0, 0.0, 0.3, np.array([[0.51, 0.0]]))
+        self.assertEqual(r.throttle, 0.0)
+
+    def test_creep_with_key_combos(self):
+        """drive_window のキーの組み合わせ（W / W+A / W+D / S / S+A / S+D）でも、5 秒押し続けたらゆっくり進む。
+        W+S の同時押しは「止まる」なので何もしない（drive_window → 変換 → 安全ガードを本物でつなぐ）"""
+        from agv_main.drive_window import DriveKeys
+        f = 0.21
+        cases = [(["w"], [[f + 0.2, 0.0]], 1), (["w", "a"], [[f + 0.2, 0.25]], 1), (["w", "d"], [[f + 0.2, -0.25]], 1),
+                 (["s"], [[-(f + 0.2), 0.0]], -1), (["s", "a"], [[-(f + 0.2), -0.25]], -1),
+                 (["s", "d"], [[-(f + 0.2), 0.25]], -1)]
+        for keys, pts, sign in cases:
+            core = RobotCore(copy.deepcopy(ROBOT_DEFAULTS))
+            dk = DriveKeys(speed=0.10)
+            t = 1000.0
+            for k in keys:
+                dk.press(k, t)
+            states = []
+            for _ in range(int(6.0 / 0.05)):
+                t += 0.05
+                core.set_cmd_vel(*dk.twist(t), t)
+                core.set_manual(t)
+                core.points, core.scan_time = np.array(pts), t
+                d = core.step(t)
+                states.append(d.result.state)
+            self.assertEqual(states[int(4.0 / 0.05)], HOLD, keys)
+            self.assertEqual(states[-1], CREEP, keys)
+            self.assertEqual(math.copysign(1, d.throttle), sign, keys)
+
     def test_curve_scale_shortens_distance(self):
         # まっすぐ: 停止距離 0.22+0.35*0.3=0.325 → 0.30 先の物で止まる
         pts = np.array([[0.21 + 0.30, 0.0]])
@@ -111,6 +240,7 @@ class TestSafety(unittest.TestCase):
         # ハンドルいっぱい・curve_scale 0.6: 円弧の先 0.30m の物 → 0.325*0.6=0.195 より遠いので止まらない
         c = guard_cfg()
         c["curve_scale"] = 0.6
+        c["corner_ahead"] = 0.0        # 斜め前の範囲は切って、curve_scale だけを見る（その物は斜め前の範囲にも入るため）
         g = SafetyGuard(c)
         R = 0.257 / math.tan(math.radians(25.0))
         ang = (0.21 + 0.30) / R
@@ -119,6 +249,8 @@ class TestSafety(unittest.TestCase):
         self.assertNotEqual(r_full.state, HOLD)
         r_no_scale = self.g.evaluate(self.now, 1.0, 0.3, self.now, p, self.now)
         self.assertEqual(r_no_scale.state, HOLD)
+        c["corner_ahead"] = 0.35       # 斜め前の範囲を入れると、curve_scale があっても止まる（近いので）
+        self.assertEqual(SafetyGuard(c).evaluate(self.now, 1.0, 0.3, self.now, p, self.now).state, HOLD)
 
     def test_blocked_escalation(self):
         pts = np.array([[0.4, 0.0]])

@@ -31,6 +31,8 @@ ROBOT_DEFAULTS = {
     "camera_mount": {"x": 0.215, "y": -0.02, "z": 0.05, "pitch_deg": 0.0, "yaw_deg": 0.0},
     "safety": {
         "side_margin": 0.05, "stop_distance": 0.22, "speed_gain": 0.35, "slow_distance": 0.55, "curve_scale": 1.0,
+        "corner_ahead": 0.35, "corner_side": 0.20, "corner_min_steer": 0.1, "corner_full_steer": 0.6,
+        "creep_after_s": 5.0, "creep_speed": 0.08, "creep_min_distance": 0.05,
         "block_escalate_s": 15.0, "require_lidar": True, "lidar_timeout_s": 0.6,
         "drive_timeout_s": 0.5, "max_throttle": 0.6,
     },
@@ -104,9 +106,11 @@ class RobotCore:
         safety_cfg["robot_width"] = float(veh.get("width", 0.19))
         safety_cfg["wheelbase"] = float(veh.get("wheelbase", 0.257))
         safety_cfg["max_steer_deg"] = float(veh.get("max_steer_deg", 25.0))
-        self.guard = SafetyGuard(safety_cfg)
         sm_cfg = cfg["speed_model"]
         self.speed_model = SpeedModel(sm_cfg)
+        # 「ゆっくり進む」の速さ [m/s] をスロットルに直して安全ガードに渡す
+        safety_cfg["creep_throttle"] = self.speed_model.speed_to_thr(float(safety_cfg.get("creep_speed", 0.08)))
+        self.guard = SafetyGuard(safety_cfg)
         self.converter = CmdVelConverter(veh, self.speed_model)
         self.body_length = float(veh.get("length", 0.42))
         self.body_width = float(veh.get("width", 0.19))
@@ -121,6 +125,7 @@ class RobotCore:
         self.cmd_v = 0.0
         self.cmd_w = 0.0
         self.cmd_time = 0.0
+        self.manual_time = 0.0     # 「人が手で操縦している」合図（manual_drive トピック）が最後に届いた時刻
         self.points: np.ndarray | None = None
         self.scan_time = 0.0
         self.last: DriveDecision | None = None
@@ -129,6 +134,10 @@ class RobotCore:
     def set_cmd_vel(self, v: float, w: float, now: float) -> None:
         with self.lock:
             self.cmd_v, self.cmd_w, self.cmd_time = float(v), float(w), now
+
+    def set_manual(self, now: float) -> None:
+        with self.lock:
+            self.manual_time = now
 
     def set_scan(self, ranges, angle_min: float, angle_increment: float, now: float) -> np.ndarray:
         pts = scan_to_points(ranges, angle_min, angle_increment, self.laser_mount, self.min_range, self.max_range)
@@ -162,8 +171,9 @@ class RobotCore:
         with self.lock:
             v, w, ct = self.cmd_v, self.cmd_w, self.cmd_time
             pts, st = self.points, self.scan_time
+            manual = now - self.manual_time < 1.0
         steer, thr = self.converter.convert(v, w) if ct > 0 else (0.0, 0.0)
-        res = self.guard.evaluate(now, steer, thr, ct, pts, st, last_cmd_moving=abs(v) > 0.01)
+        res = self.guard.evaluate(now, steer, thr, ct, pts, st, last_cmd_moving=abs(v) > 0.01, manual=manual)
         if res.state == ESTOP:
             d = DriveDecision("estop", 0.0, 0.0, res, res.events)
         elif res.state == NO_COMMAND:
