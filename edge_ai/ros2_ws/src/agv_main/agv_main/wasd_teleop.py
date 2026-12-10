@@ -155,10 +155,12 @@ def main(argv=None) -> None:
 
     import rclpy
     from geometry_msgs.msg import Twist
+    from std_msgs.msg import Bool
 
     rclpy.init(args=ros_args)
     node = rclpy.create_node("wasd_teleop")
     pub = node.create_publisher(Twist, args.topic, 10)
+    pub_manual = node.create_publisher(Bool, "manual_drive", 10)   # 人が操縦している合図（狭い所でゆっくり進めるため）
     st = WasdState(speed=max(SPEED_MIN, min(SPEED_MAX, args.speed)), cruise=args.cruise)
 
     print(__doc__.split("\n\n")[2])
@@ -189,6 +191,7 @@ def main(argv=None) -> None:
                 m = Twist()
                 m.linear.x, m.angular.z = v, w
                 pub.publish(m)
+                pub_manual.publish(Bool(data=True))
                 if not moving:
                     zeros_left -= 1
             sys.stdout.write(_status(st, v, w))

@@ -2,8 +2,8 @@
 // 作成・編集・状態の手動の変更・再発行・車両からの進捗のルール
 import { expect, test } from 'vitest';
 import { TaskStatus } from './task.js';
-import { VehicleStatus, shouldReleaseAfterManualFinish, shouldReturnToIdle } from './vehicle.js';
-import { decideNewTask, decideProgress, decideReissue, decideTaskEdit, isTaskPhase, normalizePriority, statusStamps } from './lifecycle.js';
+import { VehicleStatus, shouldReturnToIdle } from './vehicle.js';
+import { decideNewTask, decideProgress, decideReissue, decideTaskEdit, isReportableProgressStatus, isTaskPhase, normalizePriority, statusStamps } from './lifecycle.js';
 
 const NOW = new Date('2026-12-02T10:00:00Z');
 const EARLIER = new Date('2026-12-02T09:00:00Z');
@@ -67,11 +67,11 @@ test('DISPATCH-110 割り当て待ちのタスクは内容を変えられる。�
   });
 });
 
-test('DISPATCH-103・104 手で終わらせたら、ほかに受け持ちが無ければ、車両の状態によらず待機中に戻す', () => {
-  expect(shouldReleaseAfterManualFinish(0)).toBe(true);
-  expect(shouldReleaseAfterManualFinish(1)).toBe(false);
-  // 取り消しとの違い（DISPATCH-033）
+test('DISPATCH-103・104 手で終わらせたら、取り消しと同じく、ほかに受け持ちが無く作業中の車両だけを待機中に戻す', () => {
+  expect(shouldReturnToIdle(VehicleStatus.RUNNING, 0)).toBe(true);
+  expect(shouldReturnToIdle(VehicleStatus.RUNNING, 1)).toBe(false);
   expect(shouldReturnToIdle(VehicleStatus.ERROR, 0)).toBe(false);
+  expect(shouldReturnToIdle(VehicleStatus.OFFLINE, 0)).toBe(false);
 });
 
 test.each([TaskStatus.FAILED, TaskStatus.CANCELLED])('DISPATCH-120 %s のタスクは再発行できる', (status) => {
@@ -130,4 +130,9 @@ test('地点を指定しないタスクは、今どおり作る（割り当て�
   // 空の文字も、指定していないのと同じ
   expect(newTask({ startLocation: '', targetLocation: '' })).toEqual({ kind: 'accept', title: '部品運搬' });
   expect(newTask({ startLocation: '' })).toEqual({ kind: 'accept', title: '部品運搬' });
+});
+
+test('DISPATCH-078 車両が進捗として知らせてよいのは、実行中・完了・失敗・中止だけ', () => {
+  expect(ALL.filter(isReportableProgressStatus)).toEqual([TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED, TaskStatus.CANCELLED, TaskStatus.FAILED]);
+  for (const v of [undefined, null, '', 'PAUSED', 'in_progress', 1]) expect(isReportableProgressStatus(v)).toBe(false);
 });

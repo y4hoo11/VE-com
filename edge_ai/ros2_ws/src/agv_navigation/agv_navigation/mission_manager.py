@@ -117,6 +117,8 @@ class MissionManager(Node):
         self.pub_initial = self.create_publisher(PoseWithCovarianceStamped, "initialpose", 10)
         self.global_loc = self.create_client(Empty, "reinitialize_global_localization")
         self.pub_cmd_vel = self.create_publisher(Twist, "cmd_vel", 10)
+        # 人が操縦している合図（Web の手動操縦のとき。ラズパイが狭い所で「ゆっくり進む」を許す）
+        self.pub_manual = self.create_publisher(Bool, "manual_drive", 10)
         self.pub_map_status = self.create_publisher(String, "agv/map_status", EVENTS)
         self.pub_sim_map = self.create_publisher(String, "sim/set_map", LATCHED)
         self.load_map_cli = self.create_client(LoadMap, "map_server/load_map")
@@ -184,6 +186,8 @@ class MissionManager(Node):
         m.linear.x = float(v)
         m.angular.z = float(w)
         self.pub_cmd_vel.publish(m)
+        if self.logic.manual:              # この指令は手動操縦（MANUAL_DRIVE）のときだけ出す
+            self.pub_manual.publish(Bool(data=True))
 
     def _event(self, d: dict) -> None:
         self.get_logger().warn(f"通知: {d.get('code')} {d.get('reason')}")

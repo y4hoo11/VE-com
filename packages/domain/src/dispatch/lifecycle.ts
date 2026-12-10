@@ -114,6 +114,25 @@ export const TASK_PHASES = ['TO_START', 'LOADING', 'TO_TARGET', 'UNLOADING'] as 
 export type TaskPhase = (typeof TASK_PHASES)[number];
 export const isTaskPhase = (v: unknown): v is TaskPhase => typeof v === 'string' && (TASK_PHASES as readonly string[]).includes(v);
 
+/**
+ * 車両が進捗として知らせてよい状態（実行中・完了・失敗・中止）。
+ * 状態が入っていない・知らない値・割り当て待ち・割り当て済み（前に戻る状態）は、受け付けずに無視する（DISPATCH-078）
+ */
+export const REPORTABLE_PROGRESS_STATUSES: readonly TaskStatus[] = [TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED];
+export const isReportableProgressStatus = (v: unknown): v is TaskStatus => (REPORTABLE_PROGRESS_STATUSES as readonly unknown[]).includes(v);
+
+/**
+ * 割り当ての受け取りを待つ時間 [ミリ秒]。割り当ての命令からこの間に車両の受け取りが確かめられなければ、割り当て待ちに戻す（DISPATCH-027）。
+ * 戻したあとも同じ時間は、その車両から届く進捗を行き違いとして無視し、過ぎたら異常とする（DISPATCH-029・028）
+ */
+export const ASSIGN_ACK_TIMEOUT_MS = 5000;
+
+/**
+ * 中止の命令の受け取りを待つ時間 [ミリ秒]。過ぎても中止の知らせが無ければ警告する（DISPATCH-040）。
+ * この間に届いた実行中の進捗は行き違いとして無視し、過ぎたら異常とする（DISPATCH-041・042）
+ */
+export const CANCEL_ACK_TIMEOUT_MS = 5000;
+
 export type ProgressDecision = { kind: 'accept' } | { kind: 'ignore'; code: 'NOT_ASSIGNED_TO_VEHICLE' | 'TASK_FINISHED' };
 
 /**

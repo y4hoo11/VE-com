@@ -20,7 +20,7 @@ export function fleetLogEntry(event: FleetLogEvent): { level: 'INFO' | 'WARN' | 
   }
 }
 
-/** 断ったときの HTTP の応答（状態コードと文） */
+/** 断ったときの HTTP の応答（状態コードと文）。INVALID_NAME・INVALID_CAMERA_URL の文は、画面（frontend の fleet-monitoring/vehicleInput.ts）にも写してある。変えるときは一緒に変える */
 export const VEHICLE_REFUSALS: Record<VehicleRefusal, { status: number; error: string }> = {
   INVALID_ID: { status: 400, error: '車両IDは「AGV-数字2桁」の形にしてください（例: AGV-05）' },
   INVALID_NAME: { status: 400, error: `表示名は1〜${VEHICLE_NAME_MAX}文字で入力してください` },

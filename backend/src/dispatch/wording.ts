@@ -126,6 +126,10 @@ export function taskHistoryNote(e: TaskHistoryEvent): string | null {
       return `タスク内容を編集しました: ${e.fields.join(', ')} (実行ユーザーID: ${e.actorId})`;
     case 'PROGRESS':
       return progressNote(e.phase, e.message);
+    case 'ACK_TIMEOUT':
+      return `車両 ${e.vehicleId} の受け取りが確かめられないため、割り当て待ちに戻しました`;
+    case 'COMPLETED_AFTER_CANCEL':
+      return `取り消したあとに、車両 ${e.vehicleId} から完了の知らせが届きました`;
   }
 }
 
@@ -147,5 +151,19 @@ export function vehicleLogEntry(vehicleId: string, e: VehicleLogEvent): { level:
       return e.result === 'FAILED'
         ? { level: 'ERROR', message: `${MOVE_LABEL[e.command]}（${e.goal || '行き先不明'}）に失敗しました${e.message ? `：${e.message}` : ''}` }
         : { level: 'INFO', message: `${MOVE_LABEL[e.command]}（${e.goal}）が完了しました` };
+    case 'TASK_ACKNOWLEDGED':
+      return { level: 'INFO', message: `車両 ${vehicleId} がタスク [${e.title}] を受け取りました` };
+    case 'TASK_ACK_TIMEOUT':
+      return { level: 'WARN', message: `タスク [${e.title}] の受け取りが確かめられないため、割り当て待ちに戻しました` };
+    case 'TASK_PROGRESS_AFTER_RETURN':
+      return { level: 'ERROR', message: `車両 ${vehicleId} が、割り当て待ちに戻したタスク [${e.title}] を進めています` };
+    case 'TASK_ABORT_ACKNOWLEDGED':
+      return { level: 'INFO', message: `車両 ${vehicleId} がタスク [${e.title}] の中止を受け取りました` };
+    case 'TASK_ABORT_NOT_ACKNOWLEDGED':
+      return { level: 'WARN', message: `タスク [${e.title}] の中止が、車両 ${vehicleId} に届いていません` };
+    case 'TASK_PROGRESS_AFTER_ABORT':
+      return { level: 'ERROR', message: `車両 ${vehicleId} が、取り消したタスク [${e.title}] を進めています` };
+    case 'TASK_PROGRESS_AFTER_FINISH':
+      return { level: 'ERROR', message: `車両 ${vehicleId} が、終えたタスク [${e.title}] を進めています` };
   }
 }

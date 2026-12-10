@@ -43,7 +43,12 @@ export const LOG_EVENTS = [
   // ---- 運行管理 ----
   'TASK_ASSIGNED', // タスクを車両に割り当てた
   'TASK_PROGRESS_IGNORED', // 担当でない車両からの進捗を無視した
-  'TASK_PROGRESS_UNKNOWN', // 状態が入っていない・知らない値・前に戻る状態の進捗を無視した（DISPATCH-078。@ready で、まだ書く所は無い）
+  'TASK_PROGRESS_UNKNOWN', // 状態が入っていない・知らない値・前に戻る状態の進捗を無視した（DISPATCH-078）
+  'TASK_ACK_TIMEOUT', // 車両の受け取りが確かめられず、タスクを割り当て待ちに戻した（DISPATCH-027）
+  'TASK_PROGRESS_AFTER_RETURN', // 割り当て待ちに戻したタスクを車両が進めていたので、緊急停止をかけた（DISPATCH-028）
+  'TASK_ABORT_NOT_ACKNOWLEDGED', // 中止の命令から 5000 ミリ秒、車両の受け取りが確かめられない（DISPATCH-040）
+  'TASK_PROGRESS_AFTER_ABORT', // 取り消した・手で終えたタスクを車両が進めていたので、緊急停止をかけた（DISPATCH-041・107）
+  'TASK_ACK_CHECK_FAILED', // 命令の受け取りの見回りが失敗した
   'AUTO_ASSIGN_FAILED', // 自動割り当てが失敗した
   'VEHICLE_LOG_WRITE_FAILED', // 車両の記録を書けなかった
 
