@@ -3,6 +3,8 @@
 // 置く場所は地図を押して選び、向きは向きのボタンとつまみで決める。数で入れるのは、細かく決めたいときだけ（「数値で細かく入れる」の中）。
 // 足している・直している間は、置く姿を地図に描く（onDraft で MapPage に渡し、MapView が描く）。
 // 値の決まり（番号・地図の中・壁から 0.3 m・高さ・向き）は運行管理システムが確かめ、断る文をそのまま出す
+// 高さは、人には黒い四角の下辺の高さで入れさせ、見せる。運行管理システムとは中心の高さでやりとりする（2026-12-10 に決めた）
+import { MARKER_BOTTOM_DEFAULT_M, markerBottomHeightM, markerCenterHeightM } from '@ve-con/domain';
 import { useEffect, useState } from 'react';
 import type { Pt } from '../../shared/store/data';
 import { isAdmin, toast } from '../../shared/store/store';
@@ -10,13 +12,19 @@ import { Btn, Card, Field, inputCls } from '../../shared/ui/ui';
 import { cx } from '../../shared/ui/uiUtils';
 import { addMarker, markerError, MOUNT_TEXT, nextMarkerId, removeMarker, updateMarker, type MarkerBook, type MarkerDraft, type MarkerItem, type MarkerMount } from './markers';
 
-type Form = { id: string; mount: MarkerMount; x: string; y: string; heightM: string; yawDeg: string };
+/** bottomM は下辺の高さ [m] */
+type Form = { id: string; mount: MarkerMount; x: string; y: string; bottomM: string; yawDeg: string };
 
-const toForm = (m: MarkerItem): Form => ({ id: String(m.id), mount: m.mount, x: String(m.x), y: String(m.y), heightM: m.heightM == null ? '' : String(m.heightM), yawDeg: String(m.yawDeg) });
-const emptyForm = (book: MarkerBook | null): Form => ({ id: String(nextMarkerId(book?.markers ?? []) ?? ''), mount: 'wall', x: '', y: '', heightM: '0.15', yawDeg: '' });
+const toForm = (m: MarkerItem): Form => ({ id: String(m.id), mount: m.mount, x: String(m.x), y: String(m.y), bottomM: m.heightM == null ? '' : String(markerBottomHeightM(m.heightM)), yawDeg: String(m.yawDeg) });
+const emptyForm = (book: MarkerBook | null): Form => ({ id: String(nextMarkerId(book?.markers ?? []) ?? ''), mount: 'wall', x: '', y: '', bottomM: String(MARKER_BOTTOM_DEFAULT_M), yawDeg: '' });
 // 空の欄は「決めていない」として送る（運行管理システムが断る）
 const num = (v: string): number | undefined => (v.trim() === '' ? undefined : Number(v));
-const fromForm = (f: Form) => ({ id: num(f.id), mount: f.mount, x: num(f.x), y: num(f.y), heightM: f.mount === 'wall' ? num(f.heightM) : null, yawDeg: num(f.yawDeg) }) as MarkerItem;
+// 数でないものは、そのまま運行管理システムに送って断らせる
+const centerOf = (v: string) => {
+  const n = num(v);
+  return n === undefined || !Number.isFinite(n) ? n : markerCenterHeightM(n);
+};
+const fromForm = (f: Form) => ({ id: num(f.id), mount: f.mount, x: num(f.x), y: num(f.y), heightM: f.mount === 'wall' ? centerOf(f.bottomM) : null, yawDeg: num(f.yawDeg) }) as MarkerItem;
 const finite = (v: string) => {
   const n = num(v);
   return n !== undefined && Number.isFinite(n) ? n : undefined;
@@ -199,8 +207,8 @@ export function MarkerPanel(props: {
                 </Field>
               </div>
               {form.mount === 'wall' && (
-                <Field label="高さ（床からマーカーの中心まで）[m]">
-                  <input aria-label="高さ" className={inputCls} value={form.heightM} onChange={set('heightM')} />
+                <Field label="下辺の高さ（床から黒い四角の下辺まで）[m]">
+                  <input aria-label="下辺の高さ" className={inputCls} value={form.bottomM} onChange={set('bottomM')} />
                 </Field>
               )}
               <Field label={`向き（${yawWord}）[度]`} hint="右が 0、上が 90、左が 180（-180〜180）">
@@ -229,7 +237,7 @@ export function MarkerPanel(props: {
             <div className="border-b border-slate-200 p-4 dark:border-slate-700">
               <p className="text-sm">
                 <b>マーカー {selected.id}</b>（{MOUNT_TEXT[selected.mount]}）({selected.x}, {selected.y})
-                {selected.heightM != null && `・高さ ${selected.heightM} m`}・向き {selected.yawDeg} 度
+                {selected.heightM != null && `・下辺の高さ ${markerBottomHeightM(selected.heightM)} m`}・向き {selected.yawDeg} 度
               </p>
               {admin &&
                 (confirming ? (
