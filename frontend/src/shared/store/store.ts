@@ -685,6 +685,11 @@ function listen() {
     reloadTasks();
   });
 
+  // マーカーの位置が直された（spec/map/marker-editing.feature）。知らせを出すのと地図の読み直しは features/map/markers.ts
+  on('markers:changed', (e: unknown) => {
+    window.dispatchEvent(new CustomEvent('vecom:markers-changed', { detail: e }));
+  });
+
   // 車両の登録・削除
   on('vehicles:changed', () => {
     loadVehicles()
