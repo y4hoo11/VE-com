@@ -44,6 +44,9 @@ export const DRIVE_START_FAILED = '手動操縦を始められませんでした
 export const DRIVE_FAILED = '手動操縦の命令を送れませんでした';
 export const COMMAND_FAILED = '命令を送れませんでした';
 
+/** 地点へ移動の行き先が、使用する地図に無い（REMOTE-079。タスクを作るときの DISPATCH-135 と同じ形の文） */
+export const unknownWaypointText = (target: string, mapId: string) => `行き先「${target}」が地図 ${mapId} にありません`;
+
 /** 命令の説明（記録に残す） */
 export function commandDescription(c: VehicleCommand): string {
   switch (c.type) {

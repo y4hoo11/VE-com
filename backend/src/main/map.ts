@@ -23,9 +23,16 @@ function createMap() {
     if (e.type === 'ActiveMapChanged') distribute.publish(e.mapId);
   });
 
+  const waypoints = makeWaypointQueries(waypointFiles);
+
   return {
     /** 地点名 → 座標（運行管理の自動割り当てが使う） */
-    waypoints: makeWaypointQueries(waypointFiles),
+    waypoints,
+    /** 使用する地図と、その地図に地点があるか（遠隔操作が、地点へ移動を送る前に確かめる。REMOTE-079） */
+    activeMap: {
+      activeMapId: () => settings.queries.activeMapId(),
+      hasWaypoint: (mapId: string, name: string) => waypoints.find(mapId, name) !== null,
+    },
     /** MQTT につながるたびに、使う地図を配る（main/server.ts が、MQTT の購読のあとに呼ぶ） */
     startPublishing: () => startActiveMapPublishing(mqttClient, distribute),
     /** 今の設定（無ければ既定の地図）をもう一度配る（シナリオのテストの起動待ちが、地図が届かないときに使う） */
