@@ -24,6 +24,7 @@ export * from './map/mapId.js';
 export * from './map/waypoints.js';
 export * from './map/occupancyGrid.js';
 export * from './map/markerPositions.js';
+export * from './map/markerPatterns.js';
 
 // 設定と承認（settings）
 export * from './settings/settingItems.js';
