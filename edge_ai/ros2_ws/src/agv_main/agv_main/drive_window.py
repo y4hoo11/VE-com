@@ -112,11 +112,12 @@ def main(argv=None) -> None:
 
     import rclpy
     from geometry_msgs.msg import Twist
-    from std_msgs.msg import String
+    from std_msgs.msg import Bool, String
 
     rclpy.init(args=ros_args)
     node = rclpy.create_node("drive_window")
     pub = node.create_publisher(Twist, args.topic, 10)
+    pub_manual = node.create_publisher(Bool, "manual_drive", 10)   # 人が操縦している合図（狭い所でゆっくり進めるため）
     info = {"safety": None, "robot": None, "safety_t": 0.0, "robot_t": 0.0}
 
     def on_safety(m):
@@ -205,6 +206,7 @@ def main(argv=None) -> None:
             m = Twist()
             m.linear.x, m.angular.z = v, w
             pub.publish(m)
+            pub_manual.publish(Bool(data=True))
             if not moving:
                 state["zeros_left"] -= 1
         # 表示

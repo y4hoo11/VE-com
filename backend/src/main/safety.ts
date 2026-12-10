@@ -41,6 +41,8 @@ function createSafety() {
     events,
     /** 画面から受ける命令（main/server.ts が Socket.IO につなぐ） */
     socketHandlers: makeSafetySocketHandlers({ emergencyStop, release }),
+    /** ほかのコンテキストが緊急停止をかける口（画面から押すのと同じ。運行管理が、割り当て待ちに戻したタスクを進める車両を止める：DISPATCH-028） */
+    emergencyStop,
     /** 車両からの緊急停止（main/server.ts が MQTT の agv/{id}/emergency につなぐ） */
     emergencyReceiver: makeEmergencyReceiver(reportEmergency),
   };
