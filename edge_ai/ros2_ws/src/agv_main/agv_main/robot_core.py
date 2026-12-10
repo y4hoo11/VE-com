@@ -110,6 +110,8 @@ class RobotCore:
         self.speed_model = SpeedModel(sm_cfg)
         # 「ゆっくり進む」の速さ [m/s] をスロットルに直して安全ガードに渡す
         safety_cfg["creep_throttle"] = self.speed_model.speed_to_thr(float(safety_cfg.get("creep_speed", 0.08)))
+        # 減速の下限 = モーターが回る一番弱いスロットル（min_speed 分）
+        safety_cfg["min_throttle"] = self.speed_model.speed_to_thr(self.speed_model.min_speed)
         self.guard = SafetyGuard(safety_cfg)
         self.converter = CmdVelConverter(veh, self.speed_model)
         self.body_length = float(veh.get("length", 0.42))
