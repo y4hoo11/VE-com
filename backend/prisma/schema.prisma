@@ -240,3 +240,50 @@ model SettingNotice {
   @@index([userId, readAt])
   @@map("setting_notices")
 }
+
+// ---------------------------------------------------------------
+// マーカーの位置（地図ごと。spec/map/marker-editing.feature）
+// ---------------------------------------------------------------
+
+/// 地図ごとの、マーカーの位置の版の番号。直すたびに 1 増やす。読んだときの版と違えば、後から来た直しを断る（MAP-074）
+model MarkerMap {
+  mapId     String   @id @map("map_id")
+  revision  Int      @default(0)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  markers MarkerPosition[]
+
+  @@map("marker_maps")
+}
+
+/// 貼ったマーカー1つ。番号は地図の中で重ならない（地図が違えば同じ番号でよい）
+model MarkerPosition {
+  mapId    String @map("map_id")
+  markerId Int    @map("marker_id") // 0〜49
+  mount    String // wall（壁）/ floor（床）
+  x        Float
+  y        Float
+  heightM  Float? @map("height_m") // 壁に貼ったマーカーの中心の床からの高さ [m]。床なら null
+  yawDeg   Float  @map("yaw_deg") // 壁なら表が向いている向き、床なら上辺が向いている向き [度]
+
+  map MarkerMap @relation(fields: [mapId], references: [mapId], onDelete: Cascade)
+
+  @@id([mapId, markerId])
+  @@map("marker_positions")
+}
+
+/// マーカーの位置の変更の記録（だれが・いつ・どの地図の・どのマーカーを、前と後の中身とともに）。直した人を消しても名前は残す
+model MarkerChange {
+  id              String   @id @default(uuid())
+  mapId           String   @map("map_id")
+  markerId        Int      @map("marker_id")
+  action          String // ADD / UPDATE / DELETE
+  before          Json?
+  after           Json?
+  changedByUserId String?  @map("changed_by_user_id")
+  changedByName   String   @map("changed_by_name")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([mapId, createdAt])
+  @@map("marker_changes")
+}
