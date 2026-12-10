@@ -12,7 +12,7 @@ export interface MarkerItem {
   mount: MarkerMount;
   x: number;
   y: number;
-  /** 壁に貼ったマーカーの中心の、床からの高さ [m]。床なら null */
+  /** 壁に貼ったマーカーの黒い四角の中心の、床からの高さ [m]。床なら null。人に見せるのは下辺の高さ（markerBottomHeightM） */
   heightM: number | null;
   /** 壁なら表が向いている向き、床なら上辺が向いている向き [度] */
   yawDeg: number;
