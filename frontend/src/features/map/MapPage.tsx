@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { Pt } from '../../shared/store/data';
 import { MarkerPanel } from './MarkerPanel';
-import { useMarkers } from './markers';
+import { useMarkers, type MarkerDraft } from './markers';
 import { WAYPOINTS } from '../../shared/store/data';
 import { activeOwnWaypoints, MAP, MAP_IDS } from '../../shared/store/map';
 import { pickMap, useStore } from '../../shared/store/store';
@@ -15,7 +15,8 @@ export function MapPage() {
   const s = useStore();
   const [sel, setSel] = useState<string | null>(null);
   const [markerSel, setMarkerSel] = useState<number | null>(null);
-  const [picking, setPicking] = useState(false);
+  // 足している・直している途中のマーカー（MarkerPanel が知らせる）。ある間は、地図を押すと置く場所を選ぶ
+  const [draft, setDraft] = useState<MarkerDraft | null>(null);
   const [picked, setPicked] = useState<Pt | null>(null);
   const markers = useMarkers(MAP.id);
   return (
@@ -31,7 +32,6 @@ export function MapPage() {
               onChange={(e) => {
                 setSel(null);
                 setMarkerSel(null);
-                setPicking(false);
                 pickMap(e.target.value);
               }}
             >
@@ -56,14 +56,8 @@ export function MapPage() {
           markers={markers.book?.markers}
           markerSel={markerSel}
           onMarkerClick={(id) => setMarkerSel(markerSel === id ? null : id)}
-          onPickPoint={
-            picking
-              ? (p) => {
-                  setPicked(p);
-                  setPicking(false);
-                }
-              : undefined
-          }
+          onPickPoint={draft ? setPicked : undefined}
+          markerDraft={draft}
         />
       </Card>
       <div className="flex min-h-0 flex-col gap-3">
@@ -125,8 +119,7 @@ export function MapPage() {
           sel={markerSel}
           setSel={setMarkerSel}
           picked={picked}
-          picking={picking}
-          setPicking={setPicking}
+          onDraft={setDraft}
         />
       </div>
     </div>

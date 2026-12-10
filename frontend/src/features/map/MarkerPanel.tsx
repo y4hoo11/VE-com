@@ -1,20 +1,34 @@
 // 地図・地点の画面の「マーカー」の欄（spec/map/marker-editing.feature）。
 // だれでも一覧を見られる（MAP-072）。管理者だけが、足す・直す・消す（MAP-062〜066・071）。消す前に確かめを求める（MAP-065・067）。
-// 位置は、地図を押して選ぶか、数で入れる。値の決まり（番号・地図の中・壁から 0.3 m・高さ・向き）は運行管理システムが確かめ、断る文をそのまま出す
-import { useState } from 'react';
+// 置く場所は地図を押して選び、向きは向きのボタンとつまみで決める。数で入れるのは、細かく決めたいときだけ（「数値で細かく入れる」の中）。
+// 足している・直している間は、置く姿を地図に描く（onDraft で MapPage に渡し、MapView が描く）。
+// 値の決まり（番号・地図の中・壁から 0.3 m・高さ・向き）は運行管理システムが確かめ、断る文をそのまま出す
+import { useEffect, useState } from 'react';
 import type { Pt } from '../../shared/store/data';
 import { isAdmin, toast } from '../../shared/store/store';
 import { Btn, Card, Field, inputCls } from '../../shared/ui/ui';
 import { cx } from '../../shared/ui/uiUtils';
-import { addMarker, markerError, MOUNT_TEXT, removeMarker, updateMarker, type MarkerBook, type MarkerItem, type MarkerMount } from './markers';
+import { addMarker, markerError, MOUNT_TEXT, nextMarkerId, removeMarker, updateMarker, type MarkerBook, type MarkerDraft, type MarkerItem, type MarkerMount } from './markers';
 
 type Form = { id: string; mount: MarkerMount; x: string; y: string; heightM: string; yawDeg: string };
 
 const toForm = (m: MarkerItem): Form => ({ id: String(m.id), mount: m.mount, x: String(m.x), y: String(m.y), heightM: m.heightM == null ? '' : String(m.heightM), yawDeg: String(m.yawDeg) });
-const EMPTY: Form = { id: '', mount: 'wall', x: '', y: '', heightM: '0.15', yawDeg: '' };
+const emptyForm = (book: MarkerBook | null): Form => ({ id: String(nextMarkerId(book?.markers ?? []) ?? ''), mount: 'wall', x: '', y: '', heightM: '0.15', yawDeg: '' });
 // 空の欄は「決めていない」として送る（運行管理システムが断る）
 const num = (v: string): number | undefined => (v.trim() === '' ? undefined : Number(v));
 const fromForm = (f: Form) => ({ id: num(f.id), mount: f.mount, x: num(f.x), y: num(f.y), heightM: f.mount === 'wall' ? num(f.heightM) : null, yawDeg: num(f.yawDeg) }) as MarkerItem;
+const finite = (v: string) => {
+  const n = num(v);
+  return n !== undefined && Number.isFinite(n) ? n : undefined;
+};
+
+/** 向きのボタン（右が 0、上が 90、左が 180、下が -90） */
+const DIRECTIONS = [
+  { deg: 0, label: '右', arrow: '→' },
+  { deg: 90, label: '上', arrow: '↑' },
+  { deg: 180, label: '左', arrow: '←' },
+  { deg: -90, label: '下', arrow: '↓' },
+] as const;
 
 export function MarkerPanel(props: {
   mapId: string;
@@ -23,15 +37,15 @@ export function MarkerPanel(props: {
   onSaved: (book: MarkerBook) => void;
   sel: number | null;
   setSel: (id: number | null) => void;
-  /** 地図を押して選んだ位置（選んでいる間だけ地図が位置を返す） */
+  /** 地図を押して選んだ位置（足している・直している間だけ、地図が位置を返す） */
   picked: Pt | null;
-  picking: boolean;
-  setPicking: (on: boolean) => void;
+  /** 足している・直している途中のマーカーを知らせる（地図に置く姿を描くため）。やめたら null */
+  onDraft: (draft: MarkerDraft | null) => void;
 }) {
-  const { mapId, book, sel, setSel, picked, picking, setPicking } = props;
+  const { mapId, book, sel, setSel, picked, onDraft } = props;
   const admin = isAdmin();
   const [mode, setMode] = useState<'view' | 'add' | 'edit'>('view');
-  const [form, setForm] = useState<Form>(EMPTY);
+  const [form, setForm] = useState<Form>(() => emptyForm(book));
   const [confirming, setConfirming] = useState(false);
   const [err, setErr] = useState('');
   const selected = book?.markers.find((m) => m.id === sel) ?? null;
@@ -41,7 +55,7 @@ export function MarkerPanel(props: {
   const [seen, setSeen] = useState({ picked, mapId });
   if (seen.picked !== picked || seen.mapId !== mapId) {
     setSeen({ picked, mapId });
-    if (picked && seen.picked !== picked) setForm((f) => ({ ...f, x: String(picked.x), y: String(picked.y) }));
+    if (picked && seen.picked !== picked && mode !== 'view') setForm((f) => ({ ...f, x: String(picked.x), y: String(picked.y) }));
     if (seen.mapId !== mapId) {
       setMode('view');
       setConfirming(false);
@@ -49,9 +63,18 @@ export function MarkerPanel(props: {
     }
   }
 
+  // 置く姿を地図に描くため、途中のマーカーを MapPage に知らせる（親の状態を合わせるだけなので effect にする）
+  const editingId = mode === 'edit' ? Number(form.id) : undefined;
+  const draftX = finite(form.x);
+  const draftY = finite(form.y);
+  const draftYaw = finite(form.yawDeg);
+  useEffect(() => {
+    onDraft(mode === 'view' ? null : { editingId, mount: form.mount, x: draftX, y: draftY, yawDeg: draftYaw });
+  }, [mode, editingId, form.mount, draftX, draftY, draftYaw, onDraft]);
+  useEffect(() => () => onDraft(null), [onDraft]);
+
   const close = () => {
     setMode('view');
-    setPicking(false);
     setErr('');
   };
   const save = async () => {
@@ -79,6 +102,8 @@ export function MarkerPanel(props: {
   };
 
   const set = (k: keyof Form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const setYaw = (deg: number) => setForm((f) => ({ ...f, yawDeg: String(deg) }));
+  const yawWord = form.mount === 'wall' ? '表が向いている向き' : '上辺が向いている向き';
 
   return (
     <Card
@@ -94,9 +119,10 @@ export function MarkerPanel(props: {
             size="sm"
             admin
             onClick={() => {
-              setForm(EMPTY);
+              setForm(emptyForm(book));
               setMode('add');
               setConfirming(false);
+              setSel(null);
             }}
           >
             ＋ 追加
@@ -109,41 +135,80 @@ export function MarkerPanel(props: {
 
       {mode !== 'view' ? (
         <form
-          className="space-y-2 p-4"
+          className="space-y-3 p-4"
           aria-label={mode === 'add' ? 'マーカーを足す' : 'マーカーを直す'}
           onSubmit={(e) => {
             e.preventDefault();
             void save();
           }}
         >
-          <Field label="番号（0〜49）">
-            <input aria-label="番号" className={inputCls} value={form.id} onChange={set('id')} disabled={mode === 'edit'} inputMode="numeric" />
-          </Field>
-          <Field label="貼り方">
-            <select aria-label="貼り方" className={inputCls} value={form.mount} onChange={set('mount')}>
-              <option value="wall">壁</option>
-              <option value="floor">床</option>
-            </select>
-          </Field>
           <div className="grid grid-cols-2 gap-2">
-            <Field label="x [m]">
-              <input aria-label="x" className={inputCls} value={form.x} onChange={set('x')} />
+            <Field label="番号（0〜49）">
+              <input aria-label="番号" className={inputCls} value={form.id} onChange={set('id')} disabled={mode === 'edit'} inputMode="numeric" />
             </Field>
-            <Field label="y [m]">
-              <input aria-label="y" className={inputCls} value={form.y} onChange={set('y')} />
+            <Field label="貼り方">
+              <select aria-label="貼り方" className={inputCls} value={form.mount} onChange={set('mount')}>
+                <option value="wall">壁</option>
+                <option value="floor">床</option>
+              </select>
             </Field>
           </div>
-          <Btn type="button" size="sm" onClick={() => setPicking(!picking)} className={cx(picking && 'ring-2 ring-violet-500')}>
-            {picking ? '地図を押して位置を選んでください' : '地図で位置を選ぶ'}
-          </Btn>
-          {form.mount === 'wall' && (
-            <Field label="高さ（床からマーカーの中心まで）[m]">
-              <input aria-label="高さ" className={inputCls} value={form.heightM} onChange={set('heightM')} />
-            </Field>
-          )}
-          <Field label={form.mount === 'wall' ? '向き（表が向いている向き）[度]' : '向き（上辺が向いている向き）[度]'} hint="右が 0、上が 90、左が 180（-180〜180）">
-            <input aria-label="向き" className={inputCls} value={form.yawDeg} onChange={set('yawDeg')} />
-          </Field>
+
+          {/* 置く場所：地図を押して選ぶ（選んでいる間は、地図に置く姿が出る） */}
+          <div role="status" aria-label="置く場所" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm dark:border-amber-700 dark:bg-amber-950">
+            {draftX === undefined || draftY === undefined ? (
+              <b className="text-amber-800 dark:text-amber-200">地図を押して、置く場所を選んでください</b>
+            ) : (
+              <>
+                <b>
+                  置く場所 ({draftX}, {draftY})
+                </b>
+                <span className="block text-xs text-slate-500">地図を押すと、置き直せます</span>
+              </>
+            )}
+          </div>
+
+          {/* 向き：ボタンで大まかに選び、つまみで合わせる */}
+          <div>
+            <p className="mb-1 flex items-baseline gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
+              向き（{yawWord}）
+              <span aria-label="今の向き" className="text-sm text-amber-700 dark:text-amber-300">
+                {draftYaw === undefined ? 'まだ選んでいません' : `${draftYaw} 度`}
+              </span>
+            </p>
+            <div className="mb-2 flex gap-1">
+              {DIRECTIONS.map((d) => (
+                <Btn key={d.deg} type="button" size="sm" aria-label={`向きを${d.label}にする`} onClick={() => setYaw(d.deg)} className={cx('flex-1', draftYaw === d.deg && 'ring-2 ring-amber-500')}>
+                  {d.arrow} {d.label}
+                </Btn>
+              ))}
+            </div>
+            <input type="range" aria-label="向きの調整" min={-180} max={180} step={5} value={draftYaw ?? 0} onChange={(e) => setYaw(Number(e.target.value))} className="w-full accent-amber-500" />
+          </div>
+
+          {/* 細かく決めたいときだけ、数で入れる */}
+          <details className="rounded-md border border-slate-200 dark:border-slate-700">
+            <summary className="cursor-pointer px-3 py-2 text-xs font-bold text-slate-600 dark:text-slate-300">数値で細かく入れる</summary>
+            <div className="space-y-2 px-3 pb-3">
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="x [m]">
+                  <input aria-label="x" className={inputCls} value={form.x} onChange={set('x')} />
+                </Field>
+                <Field label="y [m]">
+                  <input aria-label="y" className={inputCls} value={form.y} onChange={set('y')} />
+                </Field>
+              </div>
+              {form.mount === 'wall' && (
+                <Field label="高さ（床からマーカーの中心まで）[m]">
+                  <input aria-label="高さ" className={inputCls} value={form.heightM} onChange={set('heightM')} />
+                </Field>
+              )}
+              <Field label={`向き（${yawWord}）[度]`} hint="右が 0、上が 90、左が 180（-180〜180）">
+                <input aria-label="向き" className={inputCls} value={form.yawDeg} onChange={set('yawDeg')} />
+              </Field>
+            </div>
+          </details>
+
           {err && (
             <p role="alert" className="text-sm text-red-600">
               {err}

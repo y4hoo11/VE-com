@@ -11,8 +11,12 @@ const BOOK: MarkerBook = { mapId: 'warehouse_a', revision: 1, markers: [{ id: 0,
 function renderPanel(role: 'ADMIN' | 'OPERATOR' | 'VIEWER', sel: number | null = 0) {
   S.user = { id: 'u1', name: 'kanri_a', role };
   const onSaved = vi.fn();
-  render(<MarkerPanel mapId="warehouse_a" book={BOOK} error="" onSaved={onSaved} sel={sel} setSel={() => undefined} picked={null} picking={false} setPicking={() => undefined} />);
-  return { onSaved };
+  const onDraft = vi.fn();
+  const panel = (picked: { x: number; y: number } | null) => <MarkerPanel mapId="warehouse_a" book={BOOK} error="" onSaved={onSaved} sel={sel} setSel={() => undefined} picked={picked} onDraft={onDraft} />;
+  const { rerender } = render(panel(null));
+  /** 地図を押して置く場所を選んだことにする */
+  const pick = (x: number, y: number) => rerender(panel({ x, y }));
+  return { onSaved, onDraft, pick };
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -66,6 +70,38 @@ describe('だれが何をできるか', () => {
     fireEvent.click(screen.getByRole('button', { name: '足す' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('壁に貼るマーカーは、地図の壁から 0.3 m 以内に置いてください');
     expect(post).toHaveBeenCalledWith('/maps/warehouse_a/markers', { revision: 1, marker: { id: 1, mount: 'wall', x: -13, y: 8, heightM: 0.15, yawDeg: 180 } });
+  });
+});
+
+describe('地図で置く場所を選ぶ（端末の側）', () => {
+  test('足し始めたら、まだ使っていない番号を入れ、地図を押すよう促し、置く姿を地図に渡す', () => {
+    const { onDraft } = renderPanel('ADMIN', null);
+    fireEvent.click(screen.getByRole('button', { name: '＋ 追加' }));
+    expect(screen.getByLabelText('番号')).toHaveValue('1');
+    expect(screen.getByRole('status', { name: '置く場所' })).toHaveTextContent('地図を押して、置く場所を選んでください');
+    expect(onDraft).toHaveBeenLastCalledWith({ editingId: undefined, mount: 'wall', x: undefined, y: undefined, yawDeg: undefined });
+  });
+
+  test('地図で選んだ場所と、向きのボタン・つまみで決めた向きで足す', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: BOOK });
+    const { onDraft, pick } = renderPanel('ADMIN', null);
+    fireEvent.click(screen.getByRole('button', { name: '＋ 追加' }));
+    pick(-13.5, 13.5);
+    expect(screen.getByRole('status', { name: '置く場所' })).toHaveTextContent('置く場所 (-13.5, 13.5)');
+    fireEvent.click(screen.getByRole('button', { name: '向きを左にする' }));
+    expect(screen.getByLabelText('今の向き')).toHaveTextContent('180 度');
+    fireEvent.change(screen.getByLabelText('向きの調整'), { target: { value: '175' } });
+    expect(onDraft).toHaveBeenLastCalledWith({ editingId: undefined, mount: 'wall', x: -13.5, y: 13.5, yawDeg: 175 });
+    fireEvent.click(screen.getByRole('button', { name: '足す' }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith('/maps/warehouse_a/markers', { revision: 1, marker: { id: 1, mount: 'wall', x: -13.5, y: 13.5, heightM: 0.15, yawDeg: 175 } }));
+  });
+
+  test('直している間は、直しているマーカーの番号を地図に渡し、やめたら置く姿を消す', () => {
+    const { onDraft } = renderPanel('ADMIN');
+    fireEvent.click(screen.getByRole('button', { name: '直す' }));
+    expect(onDraft).toHaveBeenLastCalledWith({ editingId: 0, mount: 'wall', x: -13.5, y: 1, yawDeg: 90 });
+    fireEvent.click(screen.getByRole('button', { name: 'やめる' }));
+    expect(onDraft).toHaveBeenLastCalledWith(null);
   });
 });
 

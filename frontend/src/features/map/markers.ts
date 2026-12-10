@@ -25,6 +25,23 @@ export interface MarkerBook {
   markers: MarkerItem[];
 }
 
+/** 足している・直している途中のマーカー（地図に置く姿を描く）。まだ決めていない値は無い */
+export interface MarkerDraft {
+  /** 直しているマーカーの番号（地図では、元の位置を薄く描く）。足しているときは無い */
+  editingId?: number;
+  mount: MarkerMount;
+  x?: number;
+  y?: number;
+  yawDeg?: number;
+}
+
+/** 足すときに初めから入れる番号：この地図でまだ使っていない、いちばん小さい番号（0〜49。空きが無ければ空） */
+export function nextMarkerId(markers: MarkerItem[]): number | undefined {
+  const used = new Set(markers.map((m) => m.id));
+  for (let id = 0; id <= 49; id++) if (!used.has(id)) return id;
+  return undefined;
+}
+
 /** 運行管理システムが画面に送る知らせ（markers:changed） */
 export interface MarkersChanged {
   mapId: string;

@@ -5,6 +5,7 @@ import { COL, PAUSED_COL, WAYPOINTS, wpByName, type Pt } from '../../shared/stor
 import { MAP, MAP_IMAGE, type MapInfo } from '../../shared/store/map';
 import { askGoto, cancelMapMode, closePop, mapModeClick, nearestWp, setMapCursor, togglePop, useStore, veh } from '../../shared/store/store';
 import { cx } from '../../shared/ui/uiUtils';
+import type { MarkerDraft } from './markers';
 
 // 車両の見た目（ログイン画面の AGV と同じ形。原点が中心で、前方が +x）
 // 前方のセンサーと中央の点だけ、車両の状態の色にする
@@ -22,6 +23,36 @@ function AgvIcon({ color }: { color: string }) {
       {/* 前方のセンサーと点（状態の色） */}
       <rect x={30} y={-12} width={5} height={24} rx={2} fill={color} />
       <circle cx={22} cy={0} r={2.5} fill={color} />
+    </g>
+  );
+}
+
+// マーカーの見た目（四角と、向きの線。壁なら表が向いている向き、床なら上辺の向き）。
+// tone: set = 登録してあるもの（紫）、draft = 置こうとしているもの（琥珀色）、ghost = 置く場所を選んでいる間のカーソルの位置（薄い琥珀色）
+const MARKER_TONE = {
+  set: { line: '#7c3aed', edge: '#6d28d9', fill: '#8b5cf6' },
+  draft: { line: '#d97706', edge: '#b45309', fill: '#f59e0b' },
+  ghost: { line: '#d97706', edge: '#b45309', fill: '#f59e0b' },
+} as const;
+function MarkerGlyph({ x, y, mount, yawDeg, k, tone, label, showYaw }: { x: number; y: number; mount: 'wall' | 'floor'; yawDeg?: number; k: number; tone: keyof typeof MARKER_TONE; label: string; showYaw?: boolean }) {
+  const c = MARKER_TONE[tone];
+  const r = 14 * k;
+  const len = 40 * k;
+  const rad = ((yawDeg ?? 0) * Math.PI) / 180;
+  const tip = { x: x + Math.cos(rad) * len, y: y - Math.sin(rad) * len };
+  return (
+    <g opacity={tone === 'ghost' ? 0.5 : 1}>
+      {yawDeg !== undefined && <line x1={x} y1={y} x2={tip.x} y2={tip.y} stroke={c.line} strokeWidth={5 * k} />}
+      {yawDeg !== undefined && tone !== 'set' && <circle cx={tip.x} cy={tip.y} r={6 * k} fill={c.line} />}
+      <rect x={x - r} y={y - r} width={r * 2} height={r * 2} stroke={c.edge} fill={mount === 'wall' ? c.fill : 'white'} strokeWidth={4 * k} strokeDasharray={tone === 'ghost' ? `${6 * k} ${4 * k}` : undefined} />
+      <text x={x} y={y - 26 * k} textAnchor="middle" fontSize={22 * k} fontWeight={700} fill={c.edge} stroke="white" strokeWidth={5 * k} paintOrder="stroke">
+        {label}
+      </text>
+      {showYaw && (
+        <text x={x} y={y + 44 * k} textAnchor="middle" fontSize={20 * k} fontWeight={700} fill={c.edge} stroke="white" strokeWidth={5 * k} paintOrder="stroke">
+          {yawDeg === undefined ? '向き：まだ' : `向き ${yawDeg}°`}
+        </text>
+      )}
     </g>
   );
 }
@@ -73,9 +104,13 @@ type Props = {
   onMarkerClick?: (id: number) => void;
   /** 渡したときは、地図を押すと、その位置を返す（マーカーを置く位置を選ぶ） */
   onPickPoint?: (p: Pt) => void;
+  /** 足している・直している途中のマーカー。置く姿を琥珀色で描き、置く場所を選んでいる間はカーソルの位置にも薄く描く */
+  markerDraft?: MarkerDraft | null;
 };
 
-export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel, onMarkerClick, onPickPoint }: Props) {
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel, onMarkerClick, onPickPoint, markerDraft }: Props) {
   const s = useStore();
   const ref = useRef<SVGSVGElement>(null);
   const mm = mapKey === 'wp' ? null : s.mapMode;
@@ -92,6 +127,8 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel,
     setView(START);
   }
   const pan = useRef<{ px: number; py: number; v: View; scale: number } | null>(null);
+  // 置く場所を選んでいる間の、カーソルの地図上の位置（置く姿を薄く描く）
+  const [hover, setHover] = useState<Pt | null>(null);
   const zoomed = view.w < FULL.w - 0.5;
 
   // ズーム：右下のボタン、またはスクロール（カーソルの位置を中心に拡大・縮小）k
@@ -131,7 +168,7 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel,
     if (e.button !== 0) return;
     const w = toWorld(e);
     if (mm) return mapModeClick(w);
-    if (onPickPoint) return onPickPoint({ x: Math.round(w.x * 100) / 100, y: Math.round(w.y * 100) / 100 });
+    if (onPickPoint) return onPickPoint({ x: round2(w.x), y: round2(w.y) });
     const t = e.target as Element;
     const mk = t.closest('[data-marker]')?.getAttribute('data-marker');
     if (mk && onMarkerClick) return onMarkerClick(Number(mk));
@@ -155,10 +192,15 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel,
       return;
     }
     if (mm) setMapCursor(toWorld(e));
+    else if (onPickPoint) {
+      const w = toWorld(e);
+      setHover({ x: round2(w.x), y: round2(w.y) });
+    }
   };
   const onUp = () => {
     pan.current = null;
   };
+  const ghost = onPickPoint && markerDraft && hover ? hover : null;
 
   // 別の地図にいる車両は描かない（座標の意味が違うため）。地図が分からない車両は描く
   const onMap = s.vehicles.filter((v) => !v.mapId || v.mapId === map.id);
@@ -172,11 +214,12 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel,
         data-pop-trigger
         viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
         preserveAspectRatio="xMidYMid meet"
-        className={cx('h-full w-full touch-none select-none', mm ? 'cursor-crosshair' : zoomed && 'cursor-grab')}
+        className={cx('h-full w-full touch-none select-none', mm || onPickPoint ? 'cursor-crosshair' : zoomed && 'cursor-grab')}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
+        onPointerLeave={() => setHover(null)}
       >
         <defs>
           <marker id={`arr-${mapKey}`} viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto">
@@ -216,23 +259,29 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel,
           );
         })}
 
-        {/* マーカー（四角と、向きの線。壁なら表が向いている向き、床なら上辺の向き） */}
+        {/* マーカー（登録してあるもの。直している途中のものは、元の位置を薄く描く） */}
         {markers?.map((m) => {
-          const sel = markerSel === m.id;
-          const r = 14 * K;
-          const len = 40 * K;
-          const rad = (m.yawDeg * Math.PI) / 180;
+          const sel = markerSel === m.id && !markerDraft;
           return (
-            <g key={`mk-${m.id}`} data-marker={m.id} className={cx(onMarkerClick && 'cursor-pointer')} aria-label={`マーカー ${m.id}`}>
+            <g key={`mk-${m.id}`} data-marker={m.id} className={cx(onMarkerClick && !onPickPoint && 'cursor-pointer')} aria-label={`マーカー ${m.id}`} opacity={markerDraft?.editingId === m.id ? 0.3 : 1}>
               {sel && <circle cx={X(m.x)} cy={Y(m.y)} r={34 * K} className="fill-violet-500/15 stroke-violet-500" strokeWidth={4 * K} />}
-              <line x1={X(m.x)} y1={Y(m.y)} x2={X(m.x) + Math.cos(rad) * len} y2={Y(m.y) - Math.sin(rad) * len} className="stroke-violet-600" strokeWidth={5 * K} />
-              <rect x={X(m.x) - r} y={Y(m.y) - r} width={r * 2} height={r * 2} className={cx('stroke-violet-700', m.mount === 'wall' ? 'fill-violet-500' : 'fill-white')} strokeWidth={4 * K} />
-              <text x={X(m.x)} y={Y(m.y) - 26 * K} textAnchor="middle" fontSize={22 * K} fontWeight={700} className="fill-violet-700 dark:fill-violet-300">
-                M{m.id}
-              </text>
+              <MarkerGlyph x={X(m.x)} y={Y(m.y)} mount={m.mount} yawDeg={m.yawDeg} k={K} tone="set" label={`M${m.id}`} showYaw={sel} />
             </g>
           );
         })}
+
+        {/* 置こうとしているマーカー（琥珀色）。置く場所を選んでいる間は、カーソルの位置にも薄く描く */}
+        {markerDraft && (
+          <g pointerEvents="none" aria-label="置こうとしているマーカー">
+            {ghost && <MarkerGlyph x={X(ghost.x)} y={Y(ghost.y)} mount={markerDraft.mount} yawDeg={markerDraft.yawDeg} k={K} tone="ghost" label="ここに置く" />}
+            {markerDraft.x !== undefined && markerDraft.y !== undefined && (
+              <>
+                <circle cx={X(markerDraft.x)} cy={Y(markerDraft.y)} r={34 * K} fill="#f59e0b26" stroke="#f59e0b" strokeWidth={4 * K} strokeDasharray={`${10 * K} ${6 * K}`} />
+                <MarkerGlyph x={X(markerDraft.x)} y={Y(markerDraft.y)} mount={markerDraft.mount} yawDeg={markerDraft.yawDeg} k={K} tone="draft" label={markerDraft.editingId === undefined ? '新しいマーカー' : `M${markerDraft.editingId}`} showYaw />
+              </>
+            )}
+          </g>
+        )}
 
         {/* 予定の経路 */}
         {s.view.path &&
