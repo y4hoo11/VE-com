@@ -25,7 +25,7 @@ ROBOT_DEFAULTS = {
     "frames": {"odom": "odom", "base": "base_link", "laser": "laser", "camera": "camera_link",
                "camera_optical": "camera_optical_frame"},
     "esp32": {"port": "auto", "baud": 115200},
-    "vehicle": {"wheelbase": 0.257, "max_steer_deg": 25.0, "length": 0.42, "width": 0.19},
+    "vehicle": {"wheelbase": 0.257, "max_steer_deg": 25.0, "length": 0.42, "width": 0.19, "max_steer_rate": 1.5},
     "speed_model": {"deadband": 0.06, "gain_mps": 2.4, "min_speed": 0.12, "tau_s": 0.25, "ticks_per_meter": 0.0},
     "laser": {"x": 0.05, "y": 0.0, "z": 0.12, "yaw_deg": 0.0, "min_range": 0.12, "max_range": 8.0},
     "camera_mount": {"x": 0.215, "y": -0.02, "z": 0.05, "pitch_deg": 0.0, "yaw_deg": 0.0},
@@ -118,6 +118,11 @@ class RobotCore:
         safety_cfg["min_throttle"] = self.speed_model.speed_to_thr(self.speed_model.min_speed)
         self.guard = SafetyGuard(safety_cfg)
         self.converter = CmdVelConverter(veh, self.speed_model)
+        # ハンドルが 1 秒あたりに動ける量（1.0 = 真ん中からいっぱいまで）。0 なら上限なし。2026-12-11 から
+        #   Nav2 の自動運転は、位置が少しとぶだけでハンドルをいっぱいまで急に切ることがあるため
+        self.max_steer_rate = float(veh.get("max_steer_rate", 0.0))
+        self._steer_out = 0.0
+        self._steer_t: float | None = None
         self.body_length = float(veh.get("length", 0.42))
         self.body_width = float(veh.get("width", 0.19))
         self.odom = WheelOdometry(veh, self.speed_model, float(sm_cfg.get("tau_s", 0.25)),
@@ -172,6 +177,17 @@ class RobotCore:
     def clear_estop(self) -> None:
         self.guard.clear_estop()
 
+    def _limit_steer(self, steer: float, now: float) -> float:
+        """ハンドルを max_steer_rate [1/s] より速く動かさない"""
+        if self.max_steer_rate <= 0.0:
+            return steer
+        dt = 0.0 if self._steer_t is None else max(0.0, min(0.2, now - self._steer_t))
+        self._steer_t = now
+        step = self.max_steer_rate * dt
+        d = steer - self._steer_out
+        self._steer_out = steer if abs(d) <= step else self._steer_out + math.copysign(step, d)
+        return self._steer_out
+
     # ---- 判断（制御周期ごと）----
     def step(self, now: float) -> DriveDecision:
         with self.lock:
@@ -179,6 +195,7 @@ class RobotCore:
             pts, st = self.points, self.scan_time
             manual = now - self.manual_time < 1.0
         steer, thr = self.converter.convert(v, w) if ct > 0 else (0.0, 0.0)
+        steer = self._limit_steer(steer, now)
         res = self.guard.evaluate(now, steer, thr, ct, pts, st, last_cmd_moving=abs(v) > 0.01, manual=manual)
         if res.state == ESTOP:
             d = DriveDecision("estop", 0.0, 0.0, res, res.events)
