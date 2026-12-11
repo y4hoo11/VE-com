@@ -194,9 +194,6 @@ export const ERR: Record<string, string> = {
   UNKNOWN: '異常',
 };
 
-// 解除の操作が必要な異常（docs/agv_protocol.md 2-3 の「ラッチする」もの）。
-// 種類が分からない異常も、安全のため「解除が必要」として扱う
-export const LATCHED = new Set(['WEB_ESTOP', 'ESTOP_BUTTON', 'UNKNOWN']);
 export const COL: Record<VStatus, string> = {
   RUNNING: '#2563eb',
   IDLE: '#16a34a',

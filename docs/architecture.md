@@ -417,7 +417,7 @@ frontend/src/
 
 - **済み（SETTINGS-065）**：設定項目の一覧（ラベル・ランク・既定値・範囲）と値のチェックは、domain の `SETTING_ITEMS`・`checkSettingValue`・`checkBatteryOrder` を backend・画面・デモが使う。画面の `frontend/src/shared/store/data.ts` は、domain の表に画面だけが使うこと（単位・刻み・入力のしかた）を足して作る。断る文は、backend の `settings/wording.ts` と画面の `shared/store/settingValue.ts` に同じ文を置く（文は共有しない。下の方針）
 - 承認の数のルールが `approvalsNeeded`（domain。backend が使う）と `needApprovals`（frontend）の両方にある
-- 緊急停止の原因の分類が3か所にある。backend（`packages/domain/src/safety/emergency.ts` の `RECOVERABLE_EMERGENCY_CODES`。frontend はまだ使っていない）と frontend の `VehicleDetail.tsx` の `RECOVERABLE` は「自動で戻る原因」の一覧で、frontend の `data.ts` の `LATCHED` は反対の「ラッチする原因」の一覧
+- **済み（SAFETY-020・FLEET-009）**：緊急停止の原因の分類は、domain の `RECOVERABLE_EMERGENCY_CODES`・`isRecoverableEmergencyCode`（自動で戻る原因 8 つ）を backend と画面（`VehicleDetail.tsx`・`store.ts`）が使う。一覧に無い原因は、解除の操作が要る側に倒す
 
 方針：
 
