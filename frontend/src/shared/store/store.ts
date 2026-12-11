@@ -4,6 +4,7 @@
 // 運行の設定（バッテリーのしきい値）はサーバーに保存し、全端末で共有する。
 // 設定の変更は、申請・承認・サイン付きの変更を通す（下の「設定変更の申請」）。
 import { useSyncExternalStore } from 'react';
+import { isRecoverableEmergencyCode } from '@ve-con/domain';
 import { isAxiosError } from 'axios';
 import { api } from '../api/api';
 import { emitWithAck, socket } from '../api/socket';
@@ -22,7 +23,6 @@ import {
   type Rank,
   type ReqStatus,
   isFree,
-  LATCHED,
   pathLen,
   wpByName,
   WAYPOINTS,
@@ -396,7 +396,7 @@ function makeErr(v: Vehicle, reason?: string | null, code?: string | null, sourc
   v.err = {
     code: c,
     reason: reason || (typeof d.reason === 'string' ? d.reason : '') || log?.message || '異常が発生しました',
-    latched: LATCHED.has(c) || !(c in ERR),
+    latched: !isRecoverableEmergencyCode(c), // 解除の操作が要るのは、Web からの緊急停止と原因が分からない異常（一覧に無い原因も。SAFETY-020）
     source: source || (typeof d.source === 'string' ? d.source : '') || '—',
     at: log?.at ?? now(),
   };

@@ -2,10 +2,11 @@
 // 車両から定期報告（MQTT の agv/{id}/telemetry）が届いた（FLEET-001〜008）。車両の状態の写しを更新する。2つに分ける：
 //   arrived … 届いたその場で（列に入れる前に、届いた順に）呼ぶ。メモリだけを触る
 //     1. PC1 の報告なら、やりかけの移動があるかを覚える
-//     2. 異常以外の状態が届いたら、安全が覚えている異常の原因を忘れる
+//     2. 異常以外の状態が届いたら、安全が覚えている自動で戻る異常の原因を忘れる（解除の操作が要る原因は残す。FLEET-003・009）
 //        （列で待たせると、あとから届いた緊急停止で立てたラッチを、前に届いた報告が消してしまうため。docs/architecture.md の 11.1）
 //   write   … 車両ごとの列の中で呼ぶ（まだ始まっていない古い報告は捨てられ、最新の1件だけが走る）
 //     3. 今の状態を読み、domain で決めて写す（無ければ登録する）。前の shared/mqttService.ts と同じく、トランザクションにしない
+//        解除の操作が要る異常を覚えている異常停止中の車両が異常以外を知らせたら、異常停止中のままにし、続けて届く間は1回だけ記録に残す（FLEET-009）
 //     4. 画面に写しを知らせる → 通信断から戻したら記録に残す → 状態が変わったら知らせる（自動割り当てのやり直し）
 import { pendingMoveFromTelemetry, statusForNewVehicle, telemetryClearsEmergency, telemetryStatusUpdate } from '@ve-con/domain';
 import type { FleetEventPublisher } from './events';
@@ -35,17 +36,19 @@ export function makeReceiveTelemetry(deps: {
   events: FleetEventPublisher;
   clock: Clock;
 }): ReceiveTelemetry {
+  // 異常停止中のままにしたと記録した車両（続けて届く待機中の報告のたびに記録しないため。メモリだけなので、再起動したら1回また残す）
+  const keptLogged = new Set<string>();
   return {
     arrived(vehicleId, m) {
       const pending = pendingMoveFromTelemetry(m);
       if (pending !== undefined) deps.pendingMoves.set(vehicleId, pending);
-      if (telemetryClearsEmergency(m.status)) deps.emergency.forgetAll(vehicleId);
+      if (telemetryClearsEmergency(m.status)) deps.emergency.forgetRecovered(vehicleId);
     },
 
     async write({ vehicleId, message: m, telemetry }) {
       const now = deps.clock.now();
       const prev = await deps.vehicles.findStatus(vehicleId);
-      const update = telemetryStatusUpdate(prev, m.status);
+      const update = telemetryStatusUpdate(prev, m.status, deps.emergency.hasLatched(vehicleId));
       const vehicle = await deps.vehicles.upsertFromTelemetry(
         vehicleId,
         {
@@ -84,6 +87,12 @@ export function makeReceiveTelemetry(deps: {
           },
         },
       ]);
+      if (!update.keptInEmergency) keptLogged.delete(vehicleId);
+      else if (!keptLogged.has(vehicleId)) {
+        keptLogged.add(vehicleId);
+        const log = await deps.vehicleLog.write(vehicleId, { kind: 'KEPT_IN_EMERGENCY', vehicleName: vehicle.name });
+        deps.events.publish([{ type: 'VehicleLogWritten', log }]);
+      }
       if (update.backOnline) {
         const log = await deps.vehicleLog.write(vehicleId, { kind: 'BACK_ONLINE' });
         deps.events.publish([{ type: 'VehicleLogWritten', log }]);

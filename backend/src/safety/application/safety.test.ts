@@ -58,16 +58,21 @@ function world(opts: { status?: VehicleStatus | null; pendingMove?: boolean | nu
 }
 
 describe('ラッチ（emergencyLatch）', () => {
-  test('届いた原因を覚え、Web からの緊急停止はすぐラッチ。異常以外が届いたら全部忘れる', async () => {
-    const { latch } = world();
+  test('届いた原因を覚え、Web からの緊急停止はすぐラッチ。異常以外が届いても、ラッチする原因は残す（FLEET-009）', async () => {
+    const { latch, causes } = world();
     latch.record('A', 'LOCALIZATION_LOST');
     expect(latch.hasLatched('A')).toBe(false);
     expect(await latch.allowsRecovery('A')).toBe(true);
     latch.recordWebEstop('A');
     expect(latch.hasLatched('A')).toBe(true);
     expect(await latch.allowsRecovery('A')).toBe(false);
-    latch.forgetAll('A');
-    expect(latch.hasLatched('A')).toBe(false);
+    latch.forgetRecovered('A');
+    expect(latch.hasLatched('A')).toBe(true);
+    expect([...causes.get('A')!]).toEqual(['WEB_ESTOP']);
+    latch.release('A');
+    latch.record('A', 'LIDAR_FAIL');
+    latch.forgetRecovered('A');
+    expect(causes.get('A')).toBeUndefined();
   });
 
   test('解除で忘れるのはラッチする原因だけ。全部消えたら車両ごと忘れる', async () => {
