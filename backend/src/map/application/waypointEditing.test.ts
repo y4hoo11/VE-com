@@ -41,7 +41,7 @@ function setup() {
   const sent: WaypointBook[] = [];
   const editing = makeWaypointEditing({
     store,
-    files: { list: (m) => (m === 'own' || m === 'shared' ? [fileHome] : []), listOwn: (m) => (m === 'own' ? [fileHome] : []) },
+    files: { list: (m) => (m === 'own' ? [fileHome] : []) },
     grids: { grid: (m) => (m === 'nomap' ? null : openGrid()) },
     publisher: { publish: (b) => sent.push(b) },
     notifier: { changed: () => {} },
@@ -52,7 +52,7 @@ function setup() {
 }
 
 describe('まだ一度も直していない地図', () => {
-  test('その地図専用の地点のファイルの中身を版 0 で見せ、初めて直すときに写す（名前と大文字・小文字だけ違う別名は外す。MAP-061）', async () => {
+  test('その地図のための地点のファイルの中身を版 0 で見せ、初めて直すときに写す（名前と大文字・小文字だけ違う別名は外す。MAP-061）', async () => {
     const { editing, writes, sent } = setup();
     const cleaned = { ...fileHome, aliases: ['充電'] };
     expect(editing.list('own')).toEqual({ mapId: 'own', revision: 0, waypoints: [cleaned] });
@@ -66,9 +66,9 @@ describe('まだ一度も直していない地図', () => {
     expect(editing.source.list('own')[0].aliases).toEqual(['充電']);
   });
 
-  test('その地図専用のファイルが無ければ、共通のファイルは写さず、地点は無いものとする（MAP-021）', async () => {
+  test('その地図のための地点のファイルが無ければ、地点は無いものとする（MAP-021。共通のファイルを使わないことは yamlWaypointFiles.test.ts）', async () => {
     const { editing } = setup();
-    expect(editing.list('shared')?.waypoints).toEqual([]);
+    expect(editing.list('nofile')?.waypoints).toEqual([]);
   });
 });
 
@@ -82,7 +82,7 @@ test('使用していない地図では、タスクが使っているかを見�
   const { store } = memoryStore();
   const editing = makeWaypointEditing({
     store,
-    files: { list: () => [fileHome], listOwn: () => [fileHome] },
+    files: { list: () => [fileHome] },
     grids: { grid: () => openGrid() },
     publisher: { publish: () => {} },
     notifier: { changed: () => {} },

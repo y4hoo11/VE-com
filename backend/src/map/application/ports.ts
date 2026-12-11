@@ -4,15 +4,13 @@ import type { MarkerPosition, OccupancyGrid, Waypoint } from '@ve-con/domain';
 
 export type { Logger } from '../../shared/application/logger';
 
-/** 地図ごとの地点の一覧を読む口（ファイル。書き換わっていたら読み直す） */
+/** 地図ごとの地点の一覧を読む口（ファイル。書き換わっていたら読み直す。その地図のためのファイルが無ければ空） */
 export interface WaypointSource {
   list(mapId: string): Waypoint[];
 }
 
-/** 地点のファイルを読む口。その地図専用のファイルだけを読むこともできる（運行管理システムに写すとき。共通のファイルは写さない。MAP-021） */
-export interface WaypointFiles extends WaypointSource {
-  listOwn(mapId: string): Waypoint[];
-}
+/** 地点のファイルを読む口（その地図のためのファイルだけを読む。共通のファイルは使わない。MAP-021） */
+export type WaypointFiles = WaypointSource;
 
 /** 使う地図を全車両に配る口（MQTT。あとから起動した車両にも届く形で送る） */
 export interface ActiveMapPublisher {
