@@ -17,6 +17,8 @@ export function makeLogin(deps: {
   notifier: AuthNotifier;
   /** 手動操縦中か（遠隔操作のコンテキストが持つ。main/auth.ts から渡す） */
   isUserDriving: (userId: string) => boolean;
+  /** 設定「ログインが有効な時間」[時間]（設定のコンテキストが持つ。main/auth.ts から渡す）。ログインのたびに読むので、変えた値は次のログインから効く（SETTINGS-104） */
+  loginHours: () => Promise<number>;
 }) {
   const { users, passwords, tokens, sessions, notifier } = deps;
   return async (input: { username: unknown; password: unknown }): Promise<LoginResult> => {
@@ -31,7 +33,7 @@ export function makeLogin(deps: {
     const sid = sessions.start(user.id); // これまでのログイン（前の端末のトークン）を無効にする
     notifier.replaceSession(user.id); // 前の端末に知らせて、ログイン画面に戻す
 
-    const token = tokens.issue({ userId: user.id, username: user.username, role: user.role, sid });
+    const token = tokens.issue({ userId: user.id, username: user.username, role: user.role, sid }, { expiresInSeconds: (await deps.loginHours()) * 60 * 60 });
     return { kind: 'done', token, user: { id: user.id, username: user.username, role: user.role } };
   };
 }

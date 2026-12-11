@@ -224,10 +224,11 @@ type ScreenPart = { scope: string } & (
 
 const SCREEN_PARTS: Record<SettingKey, ScreenPart> = {
   logRetention: { scope: '全社', type: 'number', unit: '日', step: 1 },
+  // 変えた値は次にログインしたときから効く（SETTINGS-104）
+  loginHours: { scope: '全社', type: 'number', unit: '時間', step: 1 },
   battWarn: { scope: '全車両', type: 'number', unit: '%', deltaUnit: 'ポイント', step: 1 },
   battMin: { scope: '全車両', type: 'number', unit: '%', deltaUnit: 'ポイント', step: 1 },
   hours: { scope: '全車両', type: 'text', placeholder: '例：08:00〜18:00' },
-  waypoints: { scope: '全車両', type: 'text', placeholder: '追加・移動する地点と、その位置' },
   // m/s。車両の自律走行の速さにそろえた（spec/settings/setting-values.feature の冒頭。前は km/h）
   maxSpeed: { scope: '全車両', type: 'number', unit: 'm/s', step: 0.01, hardLimit: true },
   obstacle: { scope: '全車両', type: 'number', unit: 'm', step: 0.05 },

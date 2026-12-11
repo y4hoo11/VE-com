@@ -4,6 +4,7 @@ import {
   activeMapId,
   autoDispatchEnabled,
   isSettingKey,
+  loginHours,
   opsSettings,
   settingValues,
   SETTING_ITEMS,
@@ -44,6 +45,19 @@ describe('設定項目と今の値', () => {
     expect(activeMapId({ map: 'warehouse_a' })).toBe('warehouse_a');
     expect(autoDispatchEnabled({})).toBe(false);
     expect(autoDispatchEnabled({ autoDispatch: 'ON' })).toBe(true);
+  });
+  test('ログインが有効な時間は整数の時間で読み、保存されていない・範囲に合わない値は既定の 12 時間', () => {
+    expect(loginHours({})).toBe(12);
+    expect(loginHours({ loginHours: '1' })).toBe(1);
+    expect(loginHours({ loginHours: '72' })).toBe(72);
+    expect(loginHours({ loginHours: '0' })).toBe(12);
+    expect(loginHours({ loginHours: '73' })).toBe(12);
+    expect(loginHours({ loginHours: '1.5' })).toBe(12);
+    expect(loginHours({ loginHours: 'abc' })).toBe(12);
+  });
+  test('項目の並びは画面に示す順で、登録地点は項目に無い（SETTINGS-062）', () => {
+    expect(Object.keys(SETTING_ITEMS)).toEqual(['logRetention', 'loginHours', 'battWarn', 'battMin', 'hours', 'maxSpeed', 'obstacle', 'keepout', 'map', 'autoDispatch']);
+    expect(isSettingKey('waypoints')).toBe(false);
   });
   test('項目の一覧にないキー（Object の組み込みの名前も）は受け付けない', () => {
     expect(isSettingKey('battWarn')).toBe(true);

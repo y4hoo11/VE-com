@@ -2,9 +2,9 @@
 //
 // Background の管理者 kanri_a は、テストごとに作ってログインする。設定はどれも既定値なので入れない。
 // 端末の側で断ること（SETTINGS-065）は、frontend のテスト（shared/store/settingValue.test.ts）が確かめる。
-// 書いていないもの（@ready のまま）：SETTINGS-062・064・103〜106・108・109・119（作り直してから）
+// 書いていないもの（@ready のまま）：SETTINGS-064・103・105・106・108・109・119（作り直してから）
 import { expect, test } from 'vitest';
-import { setupScenario, testDb, type ApiClient, type ApiResponse } from '../../support';
+import { setupScenario, testDb, TEST_PASSWORD, type ApiClient, type ApiResponse } from '../../support';
 
 const world = setupScenario();
 
@@ -58,4 +58,101 @@ test.each([
   expect(await testDb().settingChangeRequest.count()).toBe(0);
   expect(await valueOf(kanri, 'battWarn')).toBe('30');
   expect(await valueOf(kanri, 'battMin')).toBe('20');
+});
+
+// =====================================================================
+// Rule: 設定は、ログインしている人ならだれでも見られる
+// =====================================================================
+
+test('SETTINGS-062 閲覧者が今の設定を見たら、変えられていない項目は既定値で、10項目すべてを示す', async () => {
+  await world.api.loginAs('ADMIN', 'kanri_a');
+  const etsuran = await world.api.loginAs('VIEWER', 'etsuran');
+
+  const res = await etsuran.get<{ values: Record<string, string> }>('/settings');
+
+  expect(res.status).toBe(200);
+  // 並びも、画面に示す順
+  expect(Object.entries(res.body.values)).toEqual([
+    ['logRetention', '90'],
+    ['loginHours', '12'],
+    ['battWarn', '30'],
+    ['battMin', '20'],
+    ['hours', '終日'],
+    ['maxSpeed', '0.40'],
+    ['obstacle', '0.45'],
+    ['keepout', '未設定'],
+    ['map', 'demo_map'],
+    ['autoDispatch', 'OFF'],
+  ]);
+});
+
+// =====================================================================
+// Rule: 項目から外したら、その項目の処理中の申請は、承認と反映だけを断る
+// =====================================================================
+
+/** 項目から外す前に tanaka が出した「登録地点」の申請（承認待ち）を、DB に直接作る */
+async function givenRemovedItemRequest(tanaka: ApiClient) {
+  const r = await testDb().settingChangeRequest.create({
+    data: {
+      settingKey: 'waypoints',
+      settingLabel: '登録地点（経由地・目的地）の追加・位置変更',
+      rank: 2,
+      currentValue: '現在の登録地点',
+      requestedValue: '地点Cを足す',
+      reason: '前提の申請',
+      effect: '前提の効果',
+      status: 'PENDING',
+      requestedByUserId: tanaka.user!.id,
+      requestedByName: tanaka.user!.username,
+    },
+  });
+  return r.id;
+}
+const statusOf = async (id: string) => (await testDb().settingChangeRequest.findUniqueOrThrow({ where: { id } })).status;
+
+test.each([
+  { op: '「kanri_a」が承認する', send: (p: People, id: string) => p.kanri_a.post(`/change-requests/${id}/review`, { decision: 'APPROVE', comment: '' }), error: 'この項目は変更できません', status: 'PENDING' },
+  { op: '「kanri_a」がコメントを付けて不承認にする', send: (p: People, id: string) => p.kanri_a.post(`/change-requests/${id}/review`, { decision: 'REJECT', comment: '項目から外したため' }), status: 'REJECTED' },
+  { op: '「tanaka」が取り下げる', send: (p: People, id: string) => p.tanaka.post(`/change-requests/${id}/withdraw`), status: 'WITHDRAWN' },
+])('SETTINGS-120 項目から外した「登録地点」の承認待ちの申請は、承認を断り、不承認と取り下げは受け付ける（$op）', async ({ send, error, status }) => {
+  const p: People = { kanri_a: await world.api.loginAs('ADMIN', 'kanri_a'), tanaka: await world.api.loginAs('OPERATOR', 'tanaka') };
+  const id = await givenRemovedItemRequest(p.tanaka);
+
+  const res = await send(p, id);
+
+  if (error) expectError(res, 400, error);
+  else expect(res.status).toBe(200);
+  expect(await statusOf(id)).toBe(status);
+});
+
+interface People {
+  kanri_a: ApiClient;
+  tanaka: ApiClient;
+}
+
+// =====================================================================
+// Rule: 設定が変わったら、関係する動きに知らせる
+// =====================================================================
+
+/** トークンが有効な長さ（秒）。JWT の中身の exp − iat */
+function tokenSeconds(as: ApiClient): number {
+  const payload = JSON.parse(Buffer.from(as.token!.split('.')[1], 'base64url').toString()) as { iat: number; exp: number };
+  return payload.exp - payload.iat;
+}
+
+test('SETTINGS-104 「ログインが有効な時間」は L1 で、変えた値は次にログインしたときから効き、ログインしている端末はそのまま', async () => {
+  const kanri = await world.api.loginAs('ADMIN', 'kanri_a');
+  const tanaka = await world.api.loginAs('OPERATOR', 'tanaka');
+  expect(tokenSeconds(tanaka)).toBe(12 * 60 * 60);
+
+  // L1 なので、管理者が申請なしで直接変えられる
+  const res = await kanri.post('/settings/direct', { key: 'loginHours', value: '1', signature: TEST_PASSWORD });
+
+  expect(res.status).toBe(201);
+  expect(await valueOf(kanri, 'loginHours')).toBe('1');
+  // ログインしている tanaka の端末はそのまま（ログインしてから 12 時間有効なトークンのまま、使える）
+  expect((await tanaka.get('/settings')).status).toBe(200);
+  // このあとログインした人は、1 時間で有効でなくなる
+  const etsuran = await world.api.loginAs('VIEWER', 'etsuran');
+  expect(tokenSeconds(etsuran)).toBe(60 * 60);
 });

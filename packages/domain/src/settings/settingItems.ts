@@ -15,16 +15,21 @@ export interface SettingItem {
   num?: { min: number; max: number; int?: boolean; digits?: number };
 }
 
+/** 設定「ログインが有効な時間」[時間]。一度も保存していなければ 12 時間（auth の AUTH-001・007、SETTINGS-104） */
+export const LOGIN_HOURS_DEFAULT = 12;
+
 /** 設定「自動割り当て」の値は ON / OFF。一度も保存していなければ OFF */
 export const AUTO_DISPATCH_DEFAULT = 'OFF';
 
-// 申請できる項目（L4 は企業から申請できないので入れない）
+// 申請できる項目（L4 は企業から申請できないので入れない）。並びは画面に示す順（SETTINGS-062）
+// 「登録地点（経由地・目的地）の追加・位置変更」（waypoints）は 2026-12-07 に外した。地点は管理者が地図の画面で直す（map の waypoint-editing.feature）
 export const SETTING_ITEMS = {
   logRetention: { label: 'ログの保存期間', rank: 1, def: '90', num: { min: 30, max: 365, int: true } },
+  // 変えた値は、次にログインしたときから効く。ログインしている端末はそのまま（SETTINGS-104）
+  loginHours: { label: 'ログインが有効な時間', rank: 1, def: String(LOGIN_HOURS_DEFAULT), num: { min: 1, max: 72, int: true } },
   battWarn: { label: 'バッテリー警告のしきい値', rank: 2, def: '30', num: { min: 10, max: 50, int: true } },
   battMin: { label: '割り当てない残量（充電に戻る基準）', rank: 2, def: '20', num: { min: 10, max: 50, int: true } },
   hours: { label: '稼働時間帯（走行を許可する時間）', rank: 2, def: '終日' },
-  waypoints: { label: '登録地点（経由地・目的地）の追加・位置変更', rank: 2, def: '現在の登録地点' },
   // m/s。車両の自律走行の速さ（VCTRL-060）にそろえた（spec/settings/setting-values.feature の冒頭。前は km/h で既定 5・範囲 1〜6）
   maxSpeed: { label: '最高速度', rank: 3, def: '0.40', num: { min: 0.12, max: 0.5, digits: 2 } },
   obstacle: { label: '障害物検知で減速・停止を始める距離', rank: 3, def: '0.45', num: { min: 0.2, max: 2 } },
@@ -70,6 +75,13 @@ export function opsSettings(stored: StoredSettings): OpsSettings {
     return Number.isFinite(n) ? n : OPS_DEFAULTS[k];
   };
   return { battWarn: read('battWarn'), battMin: read('battMin') };
+}
+
+/** 設定「ログインが有効な時間」[時間]（保存されていない・範囲に合わない値は既定の 12 時間） */
+export function loginHours(stored: StoredSettings): number {
+  const n = Number(stored.loginHours);
+  const { min, max } = SETTING_ITEMS.loginHours.num;
+  return Number.isInteger(n) && n >= min && n <= max ? n : LOGIN_HOURS_DEFAULT;
 }
 
 /** 全車両が使う地図（保存されていない・空なら既定の地図） */

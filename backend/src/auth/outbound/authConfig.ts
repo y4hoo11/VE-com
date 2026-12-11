@@ -15,8 +15,5 @@ if (!secret) {
 
 export const JWT_SECRET: string = secret;
 
-// トークンの有効期限（秒）。切れたら再ログインが必要
-export const JWT_EXPIRES_IN_SECONDS = 8 * 60 * 60; // 8時間
-
 // パスワードハッシュの強さ（大きいほど安全だが遅い。10〜12が一般的）
 export const BCRYPT_ROUNDS = 10;

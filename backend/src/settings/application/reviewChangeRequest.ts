@@ -1,8 +1,9 @@
 // settings/application/reviewChangeRequest.ts
 // 申請を承認・不承認する（管理者。役割は入口の HTTP のルートで確かめる）。不承認はコメント必須。1人でも不承認なら不承認。
 // 申請の行をロックしてから読み直して決める（承認・不承認・取り下げ・反映がほぼ同時に来ても、どちらかを先に処理したのと同じ結果にする。SETTINGS-087〜089）。
+// 外した項目の申請は、承認だけを断る（SETTINGS-120）。
 // 不承認になったら申請者にお知らせを作り（SETTINGS-091・092）、変更待ちになったら承認した管理者に知らせる（SETTINGS-086）
-import { ChangeRequestStatus, decideReview, readReviewDecision, ReviewDecision } from '@ve-con/domain';
+import { ChangeRequestStatus, decideReview, isSettingKey, readReviewDecision, ReviewDecision } from '@ve-con/domain';
 import type { SettingsEvent, SettingsEventPublisher } from './events';
 import { noticeCutoff, noticeView } from './notices';
 import type { Actor, ChangeRequests, Clock, SettingsUnitOfWork } from './ports';
@@ -19,6 +20,8 @@ export function makeReviewChangeRequest(deps: { uow: SettingsUnitOfWork; request
       if (!r) return refused('NOT_FOUND');
       const decided = decideReview(r, actor.id, read.decision);
       if ('refusal' in decided) return refused(decided.refusal);
+      // 今の一覧から外した項目（登録地点など）の申請は、承認しない。不承認と取り下げはできるので、処理中のまま残らない（SETTINGS-120）
+      if (read.decision === ReviewDecision.APPROVE && !isSettingKey(r.settingKey)) return refused('UNKNOWN_ITEM');
       await repos.addReview(id, { userId: actor.id, reviewerName: actor.username, decision: read.decision, comment: input.comment || null }, decided.next);
 
       const after: SettingsEvent[] = [];
