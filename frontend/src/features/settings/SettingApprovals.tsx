@@ -4,7 +4,8 @@
 //   /settings/approvals/direct-<項目> … 申請なしの変更（管理者・L1/L2 のみ）
 import { useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
-import { approvalsOf, fmtSetting, isOpenReq, needApprovals, RANKS, SETTING_ITEMS, settingItem, TEXT_LIMIT_HINT, valueError, type ChangeRequest, type SettingItem } from '../../shared/store/data';
+import { approvalsOf, fmtSetting, isOpenReq, needApprovals, RANKS, SETTING_ITEMS, settingItem, TEXT_LIMIT_HINT, type ChangeRequest, type SettingItem } from '../../shared/store/data';
+import { valueError } from '../../shared/store/settingValue';
 import { applyRequest, demoApproveAs, directChange, nav, reviewRequest, useStore } from '../../shared/store/store';
 import { Btn, Card, FormRow, inputCls, PersonIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput } from '../../shared/ui/ui';
 import { cx, fmtDT } from '../../shared/ui/uiUtils';
@@ -318,7 +319,7 @@ function ChangeView({ item, req }: { item: SettingItem; req?: ChangeRequest }) {
   const [busy, setBusy] = useState(false);
   const open = !req ? openFor(s.requests, item.key) : undefined;
   const newValue = req ? req.value : value;
-  const err = req ? null : valueError(item, value, cur);
+  const err = req ? null : valueError(item.key, value, s.values);
   // パスワードは前後の空白も含めてそのまま送る（合うかは運行管理システムが確かめる）
   const signedOk = sign !== '';
   const now = new Date();

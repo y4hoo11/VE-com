@@ -7,6 +7,10 @@ import type { SettingsRefusal, SettingsRefusalCode } from './application/setting
 /** HTTP の操作（同じ理由でも、操作によって文が違うものがある） */
 export type SettingsOperation = 'submit' | 'review' | 'withdraw' | 'apply' | 'direct';
 
+/** 範囲の数を文にする（digits があればその桁数で。最高速度は 0.12〜0.50） */
+const fmtNumber = (n: number, digits?: number) => (digits === undefined ? String(n) : n.toFixed(digits));
+
+// 画面の側（frontend の shared/store/settingValue.ts）に同じ文を写してある。文を変えるときは、そちらも一緒に変える（SETTINGS-065）
 export function settingValueMessage(r: SettingValueRefusal): string {
   switch (r.code) {
     case 'VALUE_EMPTY':
@@ -20,9 +24,10 @@ export function settingValueMessage(r: SettingValueRefusal): string {
     case 'NOT_A_NUMBER':
       return `${r.label}は${r.int ? '整数' : '数値'}で入力してください`;
     case 'OUT_OF_RANGE':
-      return `${r.label}は ${r.min}〜${r.max} の範囲で入力してください`;
+      return `${r.label}は ${fmtNumber(r.min, r.digits)}〜${fmtNumber(r.max, r.digits)} の範囲で入力してください`;
     case 'BATTERY_ORDER':
-      return '「割り当てない残量」は「警告する残量」より小さくしてください';
+      // 用語集の言葉で言う（SETTINGS-061・070）
+      return '「割り当てない電池残量」は「バッテリー警告」より小さくしてください';
   }
 }
 
@@ -66,12 +71,8 @@ export function settingsRefusalResponse(op: SettingsOperation, refusal: Settings
     return { status: 409, error: `承認できる管理者が足りないため、申請できません（この項目は、申請した人以外の管理者 ${refusal.needed} 人の承認が要ります）` };
   }
   if (refusal.code === 'INVALID_VALUE') {
-    // 反映のときは、申請のあとに条件が変わったことを添えて 409。電池の2つの項目の順は、用語集の言葉で言う（SETTINGS-070）。
-    // 直接の変更などのふつうの文は、spec/settings/setting-values.feature が決めるまで今のまま
-    if (op === 'apply') {
-      const message = refusal.refusal.code === 'BATTERY_ORDER' ? '「割り当てない電池残量」は「バッテリー警告」より小さくしてください' : settingValueMessage(refusal.refusal);
-      return { status: 409, error: `${message}（申請のあとに条件が変わりました）` };
-    }
+    // 反映のときは、申請のあとに条件が変わったことを添えて 409（SETTINGS-070）
+    if (op === 'apply') return { status: 409, error: `${settingValueMessage(refusal.refusal)}（申請のあとに条件が変わりました）` };
     return { status: 400, error: settingValueMessage(refusal.refusal) };
   }
   const base = REFUSALS[refusal.code];

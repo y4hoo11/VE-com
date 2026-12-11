@@ -3,6 +3,7 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { COL,PAUSED_COL, RANKS, REQ_STATUS, ST, TS, type Level, type Rank, type ReqStatus, type SettingItem, type TStatus, type Vehicle } from '../store/data';
 import { S, useStore } from '../store/store';
 import { cx } from './uiUtils';
+import { fmtNumber } from '../store/settingValue';
 
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'default' | 'pri' | 'danger' | 'dangerO' | 'ghost';
@@ -271,8 +272,8 @@ export function ValueInput({ item, cur, value, onChange, readOnly }: { item: Set
       </div>
       {!readOnly && (
         <div className="mt-1.5 text-xs text-slate-500">
-          申請できる範囲：{item.min} 〜 {item.max} {item.unit}
-          {item.hardLimit && `（${item.max} は SHRAGD が定めた安全上限）`}
+          申請できる範囲：{fmtNumber(item.min, item.digits)} 〜 {fmtNumber(item.max, item.digits)} {item.unit}
+          {item.hardLimit && `（${fmtNumber(item.max, item.digits)} は SHRAGD が定めた安全上限）`}
         </div>
       )}
     </>
