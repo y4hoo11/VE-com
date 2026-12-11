@@ -1,7 +1,8 @@
 // 設定：左にメニュー。一覧はページ内、追加・編集はモーダル。項目の分類は setting_classification.xlsx に合わせる
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useParams } from 'react-router-dom';
-import { CHANGE_PLEDGES, CHANGE_TEXT_MAX, fmtSetting, isMyReq, isOpenReq, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, TEXT_LIMIT_HINT, valueError, type OpenReqSummary, type Rank, type SettingItem } from '../../shared/store/data';
+import { CHANGE_PLEDGES, CHANGE_TEXT_MAX, fmtSetting, isMyReq, isOpenReq, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, TEXT_LIMIT_HINT, type OpenReqSummary, type Rank, type SettingItem } from '../../shared/store/data';
+import { valueError } from '../../shared/store/settingValue';
 import { askDeleteUser, askDeleteVehicle, askWithdrawRequest, emit, MAP_ZOOMS, nav, openModal, playAlarm, restartDemo, savePrefs, setDemoMode, setTestOnline, submitChangeRequest, toast, useStore, type MapZoom } from '../../shared/store/store';
 import { Btn, Card, FormRow, inputCls, Kv, LockIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput, VChip } from '../../shared/ui/ui';
 import { cx, fmtDT, fmtT } from '../../shared/ui/uiUtils';
@@ -499,7 +500,7 @@ const L4_ITEMS: { key: string; label: string; reason: string }[] = [
 
 function ChangeRequest() {
   const s = useStore();
-  const [key, setKey] = useState(SETTING_ITEMS[0].key);
+  const [key, setKey] = useState<string>(SETTING_ITEMS[0].key);
   const [resetCount, setResetCount] = useState(0); // キャンセル・送信のあと、入力欄を空に戻す
   const item = settingItem(key);
   // ほかの人の申請も含めた、処理中の申請（オペレーターにも示す。SETTINGS-082）
@@ -561,7 +562,7 @@ function ChangeRequest() {
             </FormRow>
           </div>
           {item ? (
-            <RequestFields key={`${key}-${resetCount}`} item={item} cur={s.values[key]} open={open} userName={s.user.name} role={s.user.role} onReset={() => setResetCount((n) => n + 1)} />
+            <RequestFields key={`${key}-${resetCount}`} item={item} values={s.values} open={open} userName={s.user.name} role={s.user.role} onReset={() => setResetCount((n) => n + 1)} />
           ) : (
             <L4Notice onCancel={() => setKey(SETTING_ITEMS[0].key)} />
           )}
@@ -577,9 +578,9 @@ function ChangeRequest() {
 }
 
 // 入力が足りないときの文（足りていれば null）
-function missingOf(item: SettingItem, cur: string, f: { value: string; reason: string; effect: string; rule: string; pledged: boolean[] }) {
+function missingOf(item: SettingItem, values: Record<string, string>, f: { value: string; reason: string; effect: string; rule: string; pledged: boolean[] }) {
   return (
-    valueError(item, f.value, cur) ??
+    valueError(item.key, f.value, values) ??
     (!f.reason.trim()
       ? '理由を入力してください'
       : item.rank >= 2 && !f.effect.trim()
@@ -594,7 +595,8 @@ function missingOf(item: SettingItem, cur: string, f: { value: string; reason: s
   );
 }
 
-function RequestFields({ item, cur, open, userName, role, onReset }: { item: SettingItem; cur: string; open?: OpenReqSummary; userName: string; role: string; onReset: () => void }) {
+function RequestFields({ item, values, open, userName, role, onReset }: { item: SettingItem; values: Record<string, string>; open?: OpenReqSummary; userName: string; role: string; onReset: () => void }) {
+  const cur = values[item.key];
   const [value, setValue] = useState('');
   const [reason, setReason] = useState('');
   const [effect, setEffect] = useState('');
@@ -606,7 +608,7 @@ function RequestFields({ item, cur, open, userName, role, onReset }: { item: Set
   const today = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
 
   const submit = async () => {
-    const missing = missingOf(item, cur, { value, reason, effect, rule, pledged });
+    const missing = missingOf(item, values, { value, reason, effect, rule, pledged });
     if (missing) return toast(missing, 'error');
     setSending(true);
     const r = await submitChangeRequest({ key: item.key, value: value.trim(), reason: reason.trim(), effect: effect.trim(), safetyRule: rule.trim(), pledges: CHANGE_PLEDGES.filter((_, i) => pledged[i]) });

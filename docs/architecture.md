@@ -382,7 +382,7 @@ frontend/src/
 | domain（遠隔操作） | `packages/domain/src/remote-operation/` | `manualDrive.ts`（速さの上限、占有 `occupiedBy`、操縦してよいか `decideDrive`、タイムアウト `decideDriveTimeout`）、`vehicleCommand.ts`（命令を読む `readVehicleCommand`、送ってよいか `decideVehicleCommand`） |
 | application・出口・入口（遠隔操作） | `backend/src/remote-operation/` | application：`manualDrive.ts`（手動操縦。時計のポートでタイムアウトを決める）、`sendVehicleCommand.ts`、`ports.ts`・`events.ts`。出口：`mqttRemoteCommands.ts`（QoS 0 のまま）、`prismaRemoteVehicles.ts`、`inMemoryDriveSessions.ts`、`remoteVehicleLog.ts`。入口：`socketHandlers.ts`（vehicle_command・manual_drive_start・manual_drive・manual_drive_end・切断）、`manualDriveWatcher.ts`（0.2 秒ごとの見回り）、`presenters.ts` |
 | 起動（安全・車両の状態監視・遠隔操作） | `backend/src/main/` | `safety.ts`・`fleetMonitoring.ts`・`remoteOperation.ts`（組み立て）、`shared.ts`（分け合う出口：車両の記録の書き手・やりかけの移動）、`eventBus.ts`。`server.ts` が Socket.IO の命令と MQTT の受信を各コンテキストの入口につなぐ |
-| domain（設定と承認） | `packages/domain/src/settings/` | `settingItems.ts`（設定項目の一覧 `SETTING_ITEMS`・今の値 `settingValues`・電池のしきい値 `opsSettings`・使う地図・自動割り当ての ON/OFF）、`validation.ts`（値のチェック。電池の順番は今の値を引数で受ける）、`approvals.ts`（承認の数 `approvalsNeeded`、申請・承認・取り下げ・反映・直接の変更の判断、申請の状態の名前）。backend の今の中身のまま（frontend との食い違いは 12.1） |
+| domain（設定と承認） | `packages/domain/src/settings/` | `settingItems.ts`（設定項目の一覧 `SETTING_ITEMS`・今の値 `settingValues`・電池のしきい値 `opsSettings`・使う地図・自動割り当ての ON/OFF）、`validation.ts`（値のチェック。電池の順番は今の値を引数で受ける。画面とデモも使う）、`approvals.ts`（承認の数 `approvalsNeeded`、申請・承認・取り下げ・反映・直接の変更の判断、申請の状態の名前）。承認の数は frontend との食い違いが残る（12.1） |
 | application・出口・入口（設定と承認） | `backend/src/settings/` | application：`settingsQueries.ts`（今の値・申請の一覧。ほかのコンテキストの問い合わせ口）、`submitChangeRequest.ts`・`reviewChangeRequest.ts`・`withdrawChangeRequest.ts`・`applyChangeRequest.ts`・`changeSettingDirectly.ts`、`settingChanges.ts`（値のチェックと書いたあとのイベント）、`ports.ts`・`events.ts`。出口：`prismaSettings.ts`（DB のキーの表もここ）、`socketSettingsNotifier.ts`。入口：`httpHandlers.ts`（/api/settings・/api/change-requests）、`presenters.ts`。文は `wording.ts` |
 | domain・application・出口・入口（地図） | `packages/domain/src/map/`・`backend/src/map/` | domain：`mapId.ts`・`waypoints.ts`。application：`waypointQueries.ts`（地点名 → 座標。運行管理が使う）、`distributeActiveMap.ts`（使う地図を配る）。出口：`yamlWaypointFiles.ts`（地点のファイルの読み込みと読み直し）、`mqttMapPublisher.ts`（QoS 1・retain）。入口：`activeMapPublishing.ts`（MQTT につながるたびに配る） |
 | application・出口・入口（認証） | `backend/src/auth/` | 汎用なので domain は作らない（10章）。application：`login.ts`（ログイン・トークンの確認 `makeAuthenticate`）、`manageUsers.ts`、`userInput.ts`（利用者の値のルール）、`ports.ts`。出口：`prismaUsers.ts`、`bcryptPasswords.ts`、`jwtTokens.ts`、`inMemoryLoginSessions.ts`、`authConfig.ts`。入口：`httpHandlers.ts`、`middleware.ts`（`requireAuth`・`requireRole`）。文は `wording.ts` |
@@ -415,8 +415,7 @@ frontend/src/
 
 今は同じルールが複数の場所にあり、しかも中身が食い違っている。
 
-- 設定項目の一覧（ラベル・ランク・範囲）が `packages/domain/src/settings/settingItems.ts`（backend が使う）と `frontend/src/shared/store/data.ts` の両方にある
-- 値のチェックが3か所にある（backend の `checkSettingValue`（domain）、frontend の `valueError`、デモの `checkValue`）。画面の入力チェック（`valueError`）には「割り当てない残量はバッテリー警告のしきい値より小さい」の確認がない
+- **済み（SETTINGS-065）**：設定項目の一覧（ラベル・ランク・既定値・範囲）と値のチェックは、domain の `SETTING_ITEMS`・`checkSettingValue`・`checkBatteryOrder` を backend・画面・デモが使う。画面の `frontend/src/shared/store/data.ts` は、domain の表に画面だけが使うこと（単位・刻み・入力のしかた）を足して作る。断る文は、backend の `settings/wording.ts` と画面の `shared/store/settingValue.ts` に同じ文を置く（文は共有しない。下の方針）
 - 承認の数のルールが `approvalsNeeded`（domain。backend が使う）と `needApprovals`（frontend）の両方にある
 - 緊急停止の原因の分類が3か所にある。backend（`packages/domain/src/safety/emergency.ts` の `RECOVERABLE_EMERGENCY_CODES`。frontend はまだ使っていない）と frontend の `VehicleDetail.tsx` の `RECOVERABLE` は「自動で戻る原因」の一覧で、frontend の `data.ts` の `LATCHED` は反対の「ラッチする原因」の一覧
 
