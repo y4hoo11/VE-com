@@ -287,3 +287,51 @@ model MarkerChange {
   @@index([mapId, createdAt])
   @@map("marker_changes")
 }
+
+// ---------------------------------------------------------------
+// 地点（地図ごと。spec/map/waypoint-editing.feature）。まだ一度も直していない地図は、地点のファイル（edge_ai の中）の中身を使い、初めて直すときにここへ写す
+// ---------------------------------------------------------------
+
+/// 地図ごとの、地点の版の番号。直すたびに 1 増やす。読んだときの版と違えば、後から来た直しを断る（MAP-057）
+model WaypointMap {
+  mapId     String   @id @map("map_id")
+  revision  Int      @default(0)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  waypoints Waypoint[]
+
+  @@map("waypoint_maps")
+}
+
+/// 地点1つ。名前は地図の中で重ならない（大文字・小文字を区別しない重なりは、運行管理システムが確かめる。MAP-048）
+model Waypoint {
+  mapId    String   @map("map_id")
+  name     String
+  seq      Int // 地図の中の並び順（足した順。画面と車両に送る順）
+  x        Float
+  y        Float
+  thetaDeg Float    @map("theta_deg") // 向き [度]（-180〜180）
+  aliases  String[]
+  charger  Boolean  @default(false)
+
+  map WaypointMap @relation(fields: [mapId], references: [mapId], onDelete: Cascade)
+
+  @@id([mapId, name])
+  @@map("waypoints")
+}
+
+/// 地点の変更の記録（だれが・いつ・どの地図の・どの地点を、前と後の中身とともに）。直した人を消しても名前は残す
+model WaypointChange {
+  id              String   @id @default(uuid())
+  mapId           String   @map("map_id")
+  waypointName    String   @map("waypoint_name") // 直す前の名前（足したときは足した名前）
+  action          String // ADD / UPDATE / DELETE
+  before          Json?
+  after           Json?
+  changedByUserId String?  @map("changed_by_user_id")
+  changedByName   String   @map("changed_by_name")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([mapId, createdAt])
+  @@map("waypoint_changes")
+}

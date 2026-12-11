@@ -6,7 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import { parse } from 'yaml';
 import { readWaypoints, type Waypoint } from '@ve-con/domain';
-import type { WaypointSource } from '../application/ports';
+import type { WaypointFiles } from '../application/ports';
 import { log } from '../log';
 
 // 既定は monorepo の中の agv_navigation/config（src/map/outbound でも dist/map/outbound でも 4 つ上がリポジトリのルート）。
@@ -15,7 +15,7 @@ export const DEFAULT_WAYPOINTS_DIR = path.resolve(__dirname, '../../../../edge_a
 
 type Cache = { file: string; mtimeMs: number; items: Waypoint[] };
 
-export class YamlWaypointFiles implements WaypointSource {
+export class YamlWaypointFiles implements WaypointFiles {
   private cache = new Map<string, Cache>();
 
   constructor(private readonly configDir: string) {}
@@ -26,6 +26,11 @@ export class YamlWaypointFiles implements WaypointSource {
     if (fs.existsSync(perMap)) return perMap;
     const common = path.join(this.configDir, 'waypoints.yaml');
     return fs.existsSync(common) ? common : null;
+  }
+
+  /** その地図専用のファイルの地点（無ければ空。共通のファイルは読まない） */
+  listOwn(mapId: string): Waypoint[] {
+    return fs.existsSync(path.join(this.configDir, 'waypoints', `${mapId}.yaml`)) ? this.list(mapId) : [];
   }
 
   list(mapId: string): Waypoint[] {

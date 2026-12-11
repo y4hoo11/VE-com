@@ -29,6 +29,14 @@ export interface CapturedMarkers {
   retained: boolean;
 }
 
+/** backend が送った地点の一覧（agv/config/waypoints/<地図名>。MAP-052） */
+export interface CapturedWaypoints {
+  mapId: string;
+  revision: number;
+  waypoints: Record<string, unknown>[];
+  retained: boolean;
+}
+
 export class FakeVehicles {
   /** backend が車両へ送った命令（届いた順） */
   readonly commands: CapturedCommand[] = [];
@@ -36,6 +44,7 @@ export class FakeVehicles {
   readonly maps: CapturedMap[] = [];
   /** backend が送ったマーカーの位置の一覧（届いた順） */
   readonly markerLists: CapturedMarkers[] = [];
+  readonly waypointLists: CapturedWaypoints[] = [];
 
   private constructor(private readonly client: MqttClient) {
     client.on('message', (topic, payload, packet) => {
@@ -49,6 +58,8 @@ export class FakeVehicles {
       if (topic === 'agv/config/map') this.maps.push({ mapId: String(body.mapId), retained: packet.retain });
       else if (topic.startsWith('agv/config/markers/'))
         this.markerLists.push({ mapId: String(body.mapId), revision: Number(body.revision), markers: body.markers as Record<string, unknown>[], retained: packet.retain });
+      else if (topic.startsWith('agv/config/waypoints/'))
+        this.waypointLists.push({ mapId: String(body.mapId), revision: Number(body.revision), waypoints: body.waypoints as Record<string, unknown>[], retained: packet.retain });
       else if (parts.length === 3 && parts[2] === 'command') this.commands.push({ vehicleId: parts[1], payload: body });
     });
   }
@@ -60,7 +71,7 @@ export class FakeVehicles {
       reconnectPeriod: 0,
     });
     const vehicles = new FakeVehicles(client);
-    await client.subscribeAsync(['agv/+/command', 'agv/config/map', 'agv/config/markers/+'], { qos: 1 });
+    await client.subscribeAsync(['agv/+/command', 'agv/config/map', 'agv/config/markers/+', 'agv/config/waypoints/+'], { qos: 1 });
     return vehicles;
   }
 
@@ -130,11 +141,23 @@ export class FakeVehicles {
     );
   }
 
+  async waitForWaypoints(match: (list: CapturedWaypoints) => boolean, timeout = 5000) {
+    return vi.waitFor(
+      () => {
+        const found = this.waypointLists.find(match);
+        if (!found) throw new Error(`条件に合う地点の一覧が届いていません。届いたもの: ${JSON.stringify(this.waypointLists)}`);
+        return found;
+      },
+      { timeout, interval: 20 },
+    );
+  }
+
   /** 捕まえた命令と地図を忘れる（テストごと） */
   clear() {
     this.commands.length = 0;
     this.maps.length = 0;
     this.markerLists.length = 0;
+    this.waypointLists.length = 0;
   }
 
   async close() {

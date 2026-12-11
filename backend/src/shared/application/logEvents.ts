@@ -24,6 +24,7 @@ export const LOG_EVENTS = [
   'COMMAND_SENT', // 車両へ命令を送った
   'MAP_PUBLISHED', // 使う地図を全車両へ配った
   'MARKERS_PUBLISHED', // 地図のマーカーの位置の一覧を全車両へ送った（MAP-073）
+  'WAYPOINTS_PUBLISHED', // 地図の地点の一覧を全車両へ送った（MAP-052）
 
   // ---- 画面とのやりとり（Socket.IO・HTTP） ----
   'SOCKET_CONNECTED', // 画面がつながった

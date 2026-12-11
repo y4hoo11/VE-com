@@ -22,6 +22,8 @@ export interface Waypoint {
   label: string;
   x: number;
   y: number;
+  /** 向き [度]。地点のファイルに無ければ 0 */
+  thetaDeg?: number;
   aliases: string[];
   charger?: boolean;
 }

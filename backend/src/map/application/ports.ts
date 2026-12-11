@@ -9,6 +9,11 @@ export interface WaypointSource {
   list(mapId: string): Waypoint[];
 }
 
+/** 地点のファイルを読む口。その地図専用のファイルだけを読むこともできる（運行管理システムに写すとき。共通のファイルは写さない。MAP-021） */
+export interface WaypointFiles extends WaypointSource {
+  listOwn(mapId: string): Waypoint[];
+}
+
 /** 使う地図を全車両に配る口（MQTT。あとから起動した車両にも届く形で送る） */
 export interface ActiveMapPublisher {
   publish(mapId: string): void;
@@ -65,4 +70,53 @@ export interface MarkerPublisher {
 /** マーカーの位置が変わったことを、画面に知らせる口（Socket.IO） */
 export interface MarkerNotifier {
   changed(e: { mapId: string; action: MarkerChangeAction; markerId: number; revision: number; byUserId: string; byName: string }): void;
+}
+
+// ---- 地点（spec/map/waypoint-editing.feature） ----
+
+/** 地図ごとの地点と、その版の番号 */
+export interface WaypointBook {
+  mapId: string;
+  /** 直すたびに 1 増える。まだ一度も直していない地図（地点のファイルの中身を使っている）は 0 */
+  revision: number;
+  waypoints: Waypoint[];
+}
+
+export type WaypointChangeAction = 'ADD' | 'UPDATE' | 'DELETE';
+
+/** 地点の変更（1つの地点） */
+export interface WaypointChangeInput {
+  action: WaypointChangeAction;
+  /** 直す前の名前（足すときは足す名前） */
+  name: string;
+  before: Waypoint | null;
+  after: Waypoint | null;
+  by: { userId: string; name: string };
+}
+
+/** 地点を読み書きする口（DB） */
+export interface WaypointStore {
+  /** DB に地点を持っている地図すべて（一度でも直した地図） */
+  readAll(): Promise<WaypointBook[]>;
+  /**
+   * 版が expectedRevision のままなら、変更を書いて版を 1 増やし、変更の記録を残す（ひとつのトランザクション）。
+   * その地図の地点をまだ DB に持っていなければ、先に imported（地点のファイルから写した地点）を書く。
+   * 版が変わっていたら何も書かずに 'stale'
+   */
+  write(mapId: string, expectedRevision: number, change: WaypointChangeInput, imported: Waypoint[]): Promise<{ kind: 'done'; book: WaypointBook } | { kind: 'stale' }>;
+}
+
+/** 地点の一覧を全車両に送る口（MQTT。あとからつながった車両にも届く形で送る） */
+export interface WaypointPublisher {
+  publish(book: WaypointBook): void;
+}
+
+/** 地点が変わったことを、画面に知らせる口（Socket.IO） */
+export interface WaypointNotifier {
+  changed(e: { mapId: string; action: WaypointChangeAction; name: string; newName: string | null; revision: number; byUserId: string; byName: string }): void;
+}
+
+/** 未完了のタスク（割り当て待ち・割り当て済み・実行中）の出発地・目的地（運行管理が持つ。main から関数で渡す） */
+export interface OpenTaskLocations {
+  list(): Promise<{ id: string; title: string; startLocation: string | null; targetLocation: string | null }[]>;
 }
