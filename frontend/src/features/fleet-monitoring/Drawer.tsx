@@ -1,6 +1,7 @@
 // 横から出てくるパネル（車両・タスク・ログ）。車両の中身は車両詳細ページでも使う
 import type { ReactNode } from 'react';
 import { ERR, PHASE, rosModeText, wpByName, type Vehicle } from '../../shared/store/data'; // rosModeText を追加 K
+import { commandBlock } from './commandBlock';
 import {
   askCancel,
   reissueTask,
@@ -85,13 +86,14 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
   const off = !v.online;
   const rm = rosModeText(v); // PC1 がいま何をしているか
   // 運行操作を送れないとき（理由をボタンの説明に出す）
-  const ng = off ? '通信断の車両には送れません' : v.status === 'ERROR' ? '異常停止中は送れません（先に緊急状態を解除してください）' : null;
+  const ng = commandBlock(v, 'OTHER');
+  const pauseNg = commandBlock(v, 'PAUSE'); // 一時停止は異常停止中でも送れる（REMOTE-077）
   const pauseBtn = v.paused ? (
     <Btn size="sm" variant="pri" op disabled={!!ng} title={ng ?? undefined} onClick={() => resume(v.id)}>
       再開
     </Btn>
   ) : (
-    <Btn size="sm" op disabled={!!ng} title={ng ?? undefined} onClick={() => pause(v.id)}>
+    <Btn size="sm" op disabled={!!pauseNg} title={pauseNg ?? undefined} onClick={() => pause(v.id)}>
       一時停止
     </Btn>
   );

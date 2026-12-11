@@ -122,6 +122,12 @@ export interface VehicleLogView {
   timestamp: string;
 }
 
+/** 古い車両の記録を消す口（SETTINGS-103） */
+export interface VehicleLogCleaner {
+  /** その時刻より前の車両の記録を消し、消した件数を返す（削除した車両の記録も消す） */
+  deleteBefore(time: Date): Promise<number>;
+}
+
 export interface VehicleLogReader {
   /** 新しい順。条件に合う全件数も返す */
   list(query: VehicleLogQuery): Promise<{ logs: VehicleLogView[]; total: number }>;

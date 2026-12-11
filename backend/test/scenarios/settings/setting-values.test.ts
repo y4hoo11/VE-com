@@ -2,9 +2,10 @@
 //
 // Background の管理者 kanri_a は、テストごとに作ってログインする。設定はどれも既定値なので入れない。
 // 端末の側で断ること（SETTINGS-065）は、frontend のテスト（shared/store/settingValue.test.ts）が確かめる。
-// 書いていないもの（@ready のまま）：SETTINGS-064・103・105・106・108・109・119（作り直してから）
+// 書いていないもの（@ready のまま）：SETTINGS-064・105・106・108・109・119（作り直してから）
 import { expect, test } from 'vitest';
-import { setupScenario, testDb, TEST_PASSWORD, type ApiClient, type ApiResponse } from '../../support';
+import { LogLevel, TaskStatus } from '@prisma/client';
+import { givenTask, givenVehicle, setupScenario, testDb, TEST_PASSWORD, type ApiClient, type ApiResponse } from '../../support';
 
 const world = setupScenario();
 
@@ -155,4 +156,36 @@ test('SETTINGS-104 「ログインが有効な時間」は L1 で、変えた値
   // このあとログインした人は、1 時間で有効でなくなる
   const etsuran = await world.api.loginAs('VIEWER', 'etsuran');
   expect(tokenSeconds(etsuran)).toBe(60 * 60);
+});
+
+// =====================================================================
+// SETTINGS-103 古い車両の記録を消す
+// =====================================================================
+
+test('SETTINGS-103 1日に1回、「ログの保存期間」を過ぎた車両の記録を消し、タスクと設定の申請の履歴は消さない', async () => {
+  // 「今は 2026-12-04」の代わりに、今の時刻から数える（ログの保存期間は既定の 90 日）
+  const daysAgo = (n: number) => new Date(Date.now() - n * 24 * 60 * 60 * 1000);
+  const kanri = await world.api.loginAs('ADMIN', 'kanri_a');
+  await givenVehicle({ id: 'AGV-01' });
+  await givenVehicle({ id: 'AGV-02' });
+  const log = (vehicleId: string, days: number) => ({ vehicleId, logLevel: LogLevel.INFO, message: `${days}日前`, timestamp: daysAgo(days) });
+  // 91 日前に 3 件（そのうち 1 件は削除した車両 AGV-09 の分。記録は車両を削除しても残る：FLEET-066）、89 日前に 2 件
+  await testDb().vehicleLog.createMany({ data: [log('AGV-01', 91), log('AGV-02', 91), log('AGV-09', 91), log('AGV-01', 89), log('AGV-02', 89)] });
+  // 91 日前に終わったタスクと、91 日前の設定の申請
+  await givenTask({ id: 'T-old', title: '部品運搬', assignedVehicleId: 'AGV-01', status: TaskStatus.COMPLETED });
+  await testDb().task.update({ where: { id: 'T-old' }, data: { createdAt: daysAgo(92), completedAt: daysAgo(91) } });
+  await testDb().taskHistory.create({ data: { taskId: 'T-old', status: TaskStatus.COMPLETED, timestamp: daysAgo(91) } });
+  await testDb().settingChangeRequest.create({
+    data: { settingKey: 'battWarn', settingLabel: 'バッテリー警告のしきい値', rank: 2, currentValue: '30', requestedValue: '35', reason: '前提の申請', status: 'REJECTED', requestedByUserId: kanri.user!.id, requestedByName: 'kanri_a', createdAt: daysAgo(91) },
+  });
+
+  // 1日に1回の、古い記録を消す見回り（中身）を走らせる
+  const { fleetMonitoring } = await import('../../../src/main/fleetMonitoring');
+  await fleetMonitoring.deleteOldLogs();
+
+  const left = await testDb().vehicleLog.findMany({ orderBy: { id: 'asc' } });
+  expect(left.map((l) => `${l.vehicleId} ${l.message}`)).toEqual(['AGV-01 89日前', 'AGV-02 89日前']);
+  expect(await testDb().task.count({ where: { id: 'T-old' } })).toBe(1);
+  expect(await testDb().taskHistory.count({ where: { taskId: 'T-old' } })).toBe(1);
+  expect(await testDb().settingChangeRequest.count()).toBe(1);
 });

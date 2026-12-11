@@ -10,6 +10,8 @@ export const LOG_EVENTS = [
   'WATCHER_STARTED', // 見回り（通信断の検知・自動割り当てなど）を始めた
   'LOG_FILES_DELETED', // 保存期間を過ぎた記録のファイルを消した
   'LOG_FILES_DELETE_FAILED', // 記録のファイルを消せなかった
+  'VEHICLE_LOGS_DELETED', // 保存期間を過ぎた車両の記録を消した（SETTINGS-103）
+  'VEHICLE_LOGS_DELETE_FAILED', // 保存期間を過ぎた車両の記録を消せなかった
 
   // ---- DB ----
   'DB_UNREACHABLE', // DB につながらない（状態の確認で分かった）

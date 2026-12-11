@@ -42,6 +42,9 @@ class Drive {
   uint32_t lastFwdMs_ = 0;   // 最後に前進の出力を出した時刻（止まるときのブレーキ用）
   bool stopBraking_ = false; // 止まるときのブレーキ中
   uint32_t stopSince_ = 0;
+  int lastFwdThr_ = 0;       // 止まる直前の前進のスロットル（‰）。速いほどブレーキを強く・長くする
+  int brakePm_ = 0;          // 今回のブレーキの強さ（‰）
+  uint32_t brakeMs_ = 0;     // 今回のブレーキの長さ [ms]
   int chSteer_ = -1;         // 最後に出力したチャンネル（変わったら前のチャンネルを止める）
   int chEsc_ = -1;
   uint8_t prescale_ = 131;   // PCA9685 に設定した分周比（50Hz）。毎回 I2C で読み直さない

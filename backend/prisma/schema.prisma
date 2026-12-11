@@ -80,8 +80,7 @@ model Vehicle {
   createdAt     DateTime      @default(now()) @map("created_at")
   updatedAt     DateTime      @updatedAt @map("updated_at")
 
-  tasks Task[]
-  logs  VehicleLog[]
+  // タスクと車両の記録は、車両を削除しても残すので、DB の外部キーでつながない（spec/fleet-monitoring/vehicle-management.feature の FLEET-066）
 
   @@map("vehicles")
 }
@@ -92,7 +91,7 @@ model Task {
   title              String
   status             TaskStatus @default(PENDING)
   priority           Int        @default(3) // 1: Low ~ 5: High
-  assignedVehicleId  String?    @map("assigned_vehicle_id")
+  assignedVehicleId  String?    @map("assigned_vehicle_id") // 担当の車両の ID。車両を削除しても消さない（FLEET-066）
   startLocation      String?    @map("start_location")
   targetLocation     String?    @map("target_location")
   createdByUserId    String?    @map("created_by_user_id")
@@ -106,7 +105,6 @@ model Task {
   // 再発行で作ったタスクなら、元のタスク。一意なので、同じタスクからの再発行は1回だけ（spec/dispatch/reissue-task.feature の DISPATCH-124・125）
   reissuedFromTaskId String?    @unique @map("reissued_from_task_id")
 
-  assignedVehicle Vehicle?      @relation(fields: [assignedVehicleId], references: [id], onDelete: SetNull)
   createdByUser   User?         @relation("UserCreatedTasks", fields: [createdByUserId], references: [id], onDelete: SetNull)
   histories       TaskHistory[]
   reissuedFrom    Task?         @relation("TaskReissue", fields: [reissuedFromTaskId], references: [id], onDelete: SetNull)
@@ -117,14 +115,13 @@ model Task {
 
 model VehicleLog {
   id        BigInt   @id @default(autoincrement())
-  vehicleId String   @map("vehicle_id")
+  vehicleId String   @map("vehicle_id") // 車両を削除しても記録は残す（FLEET-066）。消すのは「ログの保存期間」を過ぎたとき（SETTINGS-103）
   logLevel  LogLevel @map("log_level")
   message   String
   details   Json?
   timestamp DateTime @default(now())
 
-  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
-
+  @@index([timestamp])
   @@map("vehicle_logs")
 }
 

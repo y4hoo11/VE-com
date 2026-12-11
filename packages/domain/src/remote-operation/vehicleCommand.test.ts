@@ -30,9 +30,9 @@ describe('命令を読む', () => {
 });
 
 describe('送ってよいか', () => {
-  const facts = (over: Partial<{ status: string | null; recoverable: boolean; driving: boolean; tasks: number }> = {}) => {
-    const f = { status: 'IDLE' as string | null, recoverable: false, driving: false, tasks: 0, ...over };
-    return { status: f.status, recoverable: async () => f.recoverable, isManualDriving: () => f.driving, activeTasks: async () => f.tasks };
+  const facts = (over: Partial<{ status: string | null; recoverable: boolean; latched: boolean; driving: boolean; tasks: number }> = {}) => {
+    const f = { status: 'IDLE' as string | null, recoverable: false, latched: false, driving: false, tasks: 0, ...over };
+    return { status: f.status, recoverable: async () => f.recoverable, latched: () => f.latched, isManualDriving: () => f.driving, activeTasks: async () => f.tasks };
   };
   const pause: VehicleCommand = { type: 'PAUSE' };
   const setPose: VehicleCommand = { type: 'SET_POSE', x: 0, y: 0, theta: 0 };
@@ -41,11 +41,23 @@ describe('送ってよいか', () => {
     expect(MOVE_COMMANDS).toEqual(['GOTO', 'RETURN_HOME', 'SET_POSE']);
   });
 
-  test('未登録・通信断・異常停止中には送らない', async () => {
+  test('REMOTE-003 未登録・通信断には一時停止も送らない。異常停止中には一時停止でない命令を送らない', async () => {
     expect(await decideVehicleCommand(pause, facts({ status: null }))).toBe('VEHICLE_NOT_FOUND');
     expect(await decideVehicleCommand(pause, facts({ status: 'OFFLINE' }))).toBe('VEHICLE_OFFLINE');
-    expect(await decideVehicleCommand(pause, facts({ status: 'ERROR', recoverable: true }))).toBe('VEHICLE_IN_EMERGENCY');
+    expect(await decideVehicleCommand({ type: 'RESUME' }, facts({ status: 'ERROR', latched: true }))).toBe('VEHICLE_IN_EMERGENCY');
+    expect(await decideVehicleCommand({ type: 'RESUME' }, facts({ status: 'ERROR', recoverable: true }))).toBe('VEHICLE_IN_EMERGENCY');
     expect(await decideVehicleCommand(setPose, facts({ status: 'ERROR' }))).toBe('VEHICLE_IN_EMERGENCY');
+  });
+
+  test('REMOTE-077 異常停止中・解除待ちの緊急停止があっても、一時停止は送る', async () => {
+    expect(await decideVehicleCommand(pause, facts({ status: 'ERROR', latched: true }))).toBeNull();
+    expect(await decideVehicleCommand(pause, facts({ status: 'ERROR', recoverable: true }))).toBeNull();
+    expect(await decideVehicleCommand(pause, facts({ latched: true }))).toBeNull();
+  });
+
+  test('REMOTE-058 車両の知らせの前でも、解除待ちの緊急停止があれば一時停止でない命令を断る', async () => {
+    expect(await decideVehicleCommand({ type: 'GOTO', target: 'Dock-B' }, facts({ latched: true }))).toBe('VEHICLE_IN_EMERGENCY');
+    expect(await decideVehicleCommand(setPose, facts({ latched: true }))).toBe('VEHICLE_IN_EMERGENCY');
   });
 
   test('自動で戻る異常なら、現在地の設定だけは送れる', async () => {

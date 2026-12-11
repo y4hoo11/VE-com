@@ -3,6 +3,7 @@
 import { LogLevel, Prisma, TaskStatus, VehicleStatus, type PrismaClient } from '@prisma/client';
 import { HEARTBEAT_WATCHED_STATUSES } from '@ve-con/domain';
 import type {
+  VehicleLogCleaner,
   FleetRepositories,
   FleetVehicles,
   TelemetryChange,
@@ -88,11 +89,11 @@ export class PrismaFleetVehicles implements FleetVehicles, TelemetryWriter {
   }
 
   async detail(vehicleId: string) {
-    const vehicle = await this.prisma.vehicle.findUnique({
-      where: { id: vehicleId },
-      include: { tasks: { take: 10, orderBy: { createdAt: 'desc' } } },
-    });
-    if (!vehicle) return null;
+    const found = await this.prisma.vehicle.findUnique({ where: { id: vehicleId } });
+    if (!found) return null;
+    // 担当したタスク（新しい順に10件）。タスクは車両と DB でつないでいないので、ID で引く（FLEET-066）
+    const tasks = await this.prisma.task.findMany({ where: { assignedVehicleId: vehicleId }, take: 10, orderBy: { createdAt: 'desc' } });
+    const vehicle = { ...found, tasks };
     // BigInt を文字列にして JSON にできる形にする（前の agvController.ts と同じ）
     return JSON.parse(JSON.stringify(vehicle, (_, value) => (typeof value === 'bigint' ? value.toString() : value)));
   }
@@ -124,6 +125,15 @@ export class PrismaFleetVehicles implements FleetVehicles, TelemetryWriter {
     const r = await this.prisma.vehicle.updateMany({ where: { id: vehicleId, status: from }, data: change });
     if (r.count === 0) return null;
     return this.prisma.vehicle.findUnique({ where: { id: vehicleId } });
+  }
+}
+
+/** 古い車両の記録を消す（SETTINGS-103）。記録は車両と DB でつないでいないので、削除した車両の記録も同じ条件で消える */
+export class PrismaVehicleLogCleaner implements VehicleLogCleaner {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async deleteBefore(time: Date) {
+    return (await this.prisma.vehicleLog.deleteMany({ where: { timestamp: { lt: time } } })).count;
   }
 }
 

@@ -122,8 +122,8 @@ test.each([['LOCALIZATION_LOST'], ['BLOCKED'], ['US_STOP'], ['COMM_LOST']])(
     expect(await setPose(screen, id)).toEqual({ ok: true });
     expect(await world.vehicles.waitForCommand(id, (c) => c.action === 'SET_POSE')).toEqual({ action: 'SET_POSE', x: 1, y: 2, theta: 0 });
     expect(await screen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: true });
-    // 現在地の設定のほかの命令は送れない
-    expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'PAUSE' })).toEqual(REFUSED_COMMAND);
+    // 現在地の設定と一時停止（REMOTE-077）のほかの命令は送れない
+    expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'RESUME' })).toEqual(REFUSED_COMMAND);
   },
 );
 
