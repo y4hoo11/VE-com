@@ -29,4 +29,5 @@ export * from './map/markerPatterns.js';
 // 設定と承認（settings）
 export * from './settings/settingItems.js';
 export * from './settings/validation.js';
+export * from './settings/operatingHours.js';
 export * from './settings/approvals.js';

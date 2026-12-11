@@ -2,7 +2,7 @@
 // application の単体テスト（*.test.ts）で使う、ポートの偽物。メモリの上でタスクと車両を持つ。
 // UnitOfWork はロックの順番を記録するだけ（本物のロックとトランザクションは、シナリオのテストで確かめる）。
 // 本番のビルドには入れない（tsconfig.json の exclude）
-import type { TaskStatus, VehicleStatus } from '@ve-con/domain';
+import type { OperatingHours, TaskStatus, VehicleStatus } from '@ve-con/domain';
 import type { LogEntry } from '../../shared/application/logger';
 import type { DispatchEvent } from './events';
 import { AlreadyReissuedError } from './ports';
@@ -198,7 +198,10 @@ export class FakeWorld {
     autoDispatchEnabled: async () => this.autoEnabled,
     batteryThresholds: async () => ({ battMin: 20, battWarn: 30 }),
     activeMapId: async () => 'demo_map',
+    operatingHours: async () => this.operatingHours,
   };
+  /** 設定「稼働時間帯」（既定は終日） */
+  operatingHours: OperatingHours = { allDay: true };
 
   conditions: VehicleConditions = { isManualDriving: () => false, hasLatchedEmergency: () => false, isMoving: () => false };
 
