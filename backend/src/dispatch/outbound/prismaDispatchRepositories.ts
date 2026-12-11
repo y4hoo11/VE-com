@@ -21,9 +21,8 @@ import { taskHistoryNote } from '../wording';
 const ACTIVE = [...ACTIVE_TASK_STATUSES];
 const FINISHED = [...FINISHED_TASK_STATUSES];
 
-// 一覧・1件で、タスクに付けるもの（担当の車両と作成者）
+// 一覧・1件で、タスクに付けるもの（作成者）。担当の車両は ID だけ（車両を削除しても ID は残る。FLEET-066）
 const TASK_VIEW_INCLUDE = {
-  assignedVehicle: true,
   createdByUser: { select: { id: true, username: true, email: true } },
 } as const;
 

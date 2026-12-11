@@ -66,6 +66,29 @@ test.each([
   expect(await testDb().vehicleLog.count({ where: { vehicleId: id } })).toBe(1);
 });
 
+test('FLEET-066 タスクを担当していない車両を削除すると、登録されている車両から消し、その車両の記録と、担当したタスクの担当車両は残す', async () => {
+  const id = 'AGV-66';
+  await givenVehicle({ id });
+  await givenTask({ id: `T-${id}`, title: '部品運搬', assignedVehicleId: id, status: TaskStatus.COMPLETED });
+  await testDb().vehicleLog.createMany({ data: Array.from({ length: 10 }, (_, i) => ({ vehicleId: id, logLevel: LogLevel.INFO, message: `記録${i + 1}` })) });
+  const admin = await world.api.loginAs('ADMIN', 'admin');
+  const operator = await world.api.loginAs('OPERATOR');
+  const screens = [await world.openScreen(admin), await world.openScreen(operator)];
+
+  const res = await admin.delete(`/vehicles/${id}`);
+
+  expect(res.status).toBe(200);
+  expect(await testDb().vehicle.findUnique({ where: { id } })).toBeNull();
+  // 記録 10 件は残り、車両の記録を調べると示される
+  const logs = await admin.get<unknown[]>(`/logs?vehicleId=${id}&limit=100`);
+  expect(logs.status).toBe(200);
+  expect(logs.body).toHaveLength(10);
+  // 担当したタスクの担当車両は AGV-66 のまま
+  const task = await admin.get<{ assignedVehicleId: string | null }>(`/tasks/T-${id}`);
+  expect(task.body.assignedVehicleId).toBe(id);
+  for (const screen of screens) await screen.waitForEvent('vehicles:changed');
+});
+
 test('FLEET-107 作業中の車両を手でつながっている扱いにしても、状態は作業中のままにする', async () => {
   const id = 'AGV-68';
   await givenVehicle({ id, status: VehicleStatus.RUNNING });
