@@ -96,8 +96,8 @@ describe('通信の途切れ', () => {
     expect(isHeartbeatStale('OFFLINE', null, now)).toBe(false);
   });
 
-  test('FLEET-020・021 接続が切れた知らせで変えないのは、通信断と異常停止中', () => {
-    expect(DISCONNECT_KEEPS_STATUSES).toEqual(['OFFLINE', 'ERROR']);
+  test('FLEET-020・125 接続が切れた知らせで変えないのは、通信断だけ（異常停止中も通信断にする）', () => {
+    expect(DISCONNECT_KEEPS_STATUSES).toEqual(['OFFLINE']);
   });
 });
 
