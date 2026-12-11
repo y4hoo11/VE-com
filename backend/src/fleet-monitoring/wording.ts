@@ -8,11 +8,11 @@ import { VEHICLE_NAME_MAX } from '@ve-con/domain';
 export function fleetLogEntry(event: FleetLogEvent): { level: 'INFO' | 'WARN' | 'ERROR'; message: string; details?: Record<string, unknown> } {
   switch (event.kind) {
     case 'BACK_ONLINE':
-      return { level: 'INFO', message: '通信が戻ったため、通信断から戻しました' };
+      return { level: 'INFO', message: '通信が戻ったため、オンラインに戻しました' };
     case 'PC1_DISCONNECTED':
-      return { level: 'WARN', message: '自律走行PC との接続が切れたため、通信断にしました' };
+      return { level: 'WARN', message: '自律走行PC との接続が切れたため、オフラインにしました' };
     case 'HEARTBEAT_LOST':
-      return { level: 'WARN', message: `定期報告が${event.afterMs / 1000}秒以上届かないため、通信断にしました` };
+      return { level: 'WARN', message: `定期報告が${event.afterMs / 1000}秒以上届かないため、オフラインにしました` };
     case 'MAP_SWITCH':
       return { level: event.level, message: `地図: ${event.reason ?? `地図 ${event.mapId ?? ''}: ${event.state}`}`, details: event.details };
     case 'TEST_ONLINE':

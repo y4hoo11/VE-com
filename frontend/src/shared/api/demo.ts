@@ -170,7 +170,7 @@ export function resetDemo() {
   tasks = [pending2, pending1, running, done];
 
   addLog('AGV-93', 'INFO', `${done.id} が完了しました`, null, t - 3300_000, true);
-  addLog('AGV-94', 'WARN', '通信が5秒以上届かないため、通信断にしました', null, t - 600_000, true);
+  addLog('AGV-94', 'WARN', '定期報告が5秒以上届かないため、オフラインにしました', null, t - 600_000, true);
   addLog('AGV-93', 'WARN', 'バッテリーの残量が少なくなっています', null, t - 120_000, true);
   addLog(null, 'INFO', 'デモモードを開始しました', null, t, true);
 

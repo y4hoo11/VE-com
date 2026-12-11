@@ -12,9 +12,9 @@ import { eventually, givenSetting, givenTask, givenVehicle, setupScenario, testD
 const world = setupScenario();
 
 const OFFLINE_AFTER_MS = 5000;
-const LOG_BACK_ONLINE = '通信が戻ったため、通信断から戻しました';
-const LOG_PC1_LOST = '自律走行PC との接続が切れたため、通信断にしました';
-const LOG_HEARTBEAT_LOST = `定期報告が${OFFLINE_AFTER_MS / 1000}秒以上届かないため、通信断にしました`;
+const LOG_BACK_ONLINE = '通信が戻ったため、オンラインに戻しました';
+const LOG_PC1_LOST = '自律走行PC との接続が切れたため、オフラインにしました';
+const LOG_HEARTBEAT_LOST = `定期報告が${OFFLINE_AFTER_MS / 1000}秒以上届かないため、オフラインにしました`;
 
 const vehicle = (id: string) => testDb().vehicle.findUnique({ where: { id } });
 const logsOf = async (id: string) =>
