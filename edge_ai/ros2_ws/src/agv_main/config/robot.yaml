@@ -29,6 +29,8 @@
       max_steer_deg: 25.0          # steer=1.0 のときの実舵角 [deg]（実測して合わせる）
       length: 0.45                 # 全長 [m]（実車の実測 45cm）
       width: 0.20                  # 全幅 [m]（実車の実測 20cm）
+      max_steer_rate: 1.5          # ハンドルが 1 秒あたりに動ける量（1.0 = 真ん中からいっぱい。1.5 なら 0.67 秒）。0 = 上限なし
+                                   # 自動運転で、少し曲がるだけなのに急にいっぱいまで切るのを防ぐ（2026-12-11 から）
 
     # ---- 速度モデル（エンコーダが無いので「スロットル→速度」を実測で決める）----
     #  v[m/s] = gain_mps * (|throttle| - deadband)
@@ -91,6 +93,25 @@
       lidar_timeout_s: 0.6
       drive_timeout_s: 0.5         # /cmd_vel がこの秒数来なければ停止
       max_throttle: 0.6            # スロットルの絶対上限
+
+    # ---- 走りながらの自動補正（2026-12-11 から。autocal.py・laser_odom.py）----
+    #  LiDAR の重ね合わせで本当の動きを測り、速さの換算（gain_mps）とハンドルの効き（max_steer_deg）のずれを学習して使う。
+    #  学習した値は drive_window の窓・ラズパイのログ・robot_info に出る。起動し直すと学習し直す
+    #  （おすすめの値を speed_model.gain_mps・vehicle.max_steer_deg に書いておくと、最初から合った状態で走れる）
+    autocal:
+      enabled: true                # 学習する（LiDAR の重ね合わせの計算をする）
+      apply_speed: true            # 学習した速さの補正を使う（オドメトリと、指令の速さ → スロットル）
+      apply_steer: true            # 学習したハンドルの効きを使う
+      update_dist: 0.3             # これだけ進むごとに 1 回学習する [m]
+      alpha: 0.3                   # 1 回の学習でどれだけ寄せるか
+      min_updates: 2               # これだけ学習するまでは使わない（最初は今の換算で走る）
+      scale_min: 0.3               # 速さの補正の範囲（これより外にはしない）
+      scale_max: 4.0
+      straight_steer: 0.25         # 速さは、ハンドルがこれより小さい（ほぼまっすぐ）ときだけ学ぶ
+      turn_steer: 0.3              # ハンドルの効きは、これより大きく切っているときだけ学ぶ
+      steer_deg_min: 10.0          # 舵角の範囲
+      steer_deg_max: 45.0
+      steady_s: 0.3                # ハンドル・アクセルが変わってからこの秒数は学ばない
 
     battery:                       # 走行用 7.2V ニッケル水素（6セル）
       empty_v: 6.6
