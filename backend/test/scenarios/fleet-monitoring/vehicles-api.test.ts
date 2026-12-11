@@ -98,21 +98,7 @@ test('（今の動き）車両の編集：形の違う値は 400（無い車両�
 
 // ---- 削除 ----
 
-// FLEET-066（@ready）では記録を残すことになった。作り直すまで、今の動き（記録も消す）を固定しておく
-test('（今の動き）車両の削除：記録も消し、画面に知らせる', async () => {
-  await givenVehicle({ id: 'AGV-20' });
-  await testDb().vehicleLog.create({ data: { vehicleId: 'AGV-20', logLevel: LogLevel.INFO, message: '記録' } });
-  await givenTask({ id: 'T20', assignedVehicleId: 'AGV-20', status: TaskStatus.COMPLETED });
-  const admin = await world.api.loginAs('ADMIN');
-  const screen = await world.openScreen(admin);
-  expect(await admin.delete('/vehicles/AGV-20')).toEqual({ status: 200, body: { ok: true } });
-  expect(await vehicle('AGV-20')).toBeNull();
-  expect(await testDb().vehicleLog.count({ where: { vehicleId: 'AGV-20' } })).toBe(0);
-  // 終わったタスクは残る（担当の車両は外れる）
-  expect((await testDb().task.findUniqueOrThrow({ where: { id: 'T20' } })).assignedVehicleId).toBeNull();
-  await screen.waitForEvent('vehicles:changed');
-});
-
+// 車両を削除したら記録を残し、画面に知らせることは FLEET-066（vehicle-management.test.ts）
 test('（今の動き）車両の削除：無い車両は 404', async () => {
   const admin = await world.api.loginAs('ADMIN');
   expect(await admin.delete('/vehicles/AGV-97')).toEqual({ status: 404, body: { error: '車両が見つかりません' } });

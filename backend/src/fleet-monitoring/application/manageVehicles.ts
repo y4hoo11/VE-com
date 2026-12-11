@@ -55,7 +55,7 @@ export function makeManageVehicles(deps: {
     },
 
     /**
-     * 削除する。割り当て済み・実行中のタスクがある車両は消せない。消すとその車両の記録も消える（vehicle_logs は Cascade）。
+     * 削除する。割り当て済み・実行中のタスクがある車両は消せない。消しても、その車両の記録と、担当したタスクの担当車両は残す（FLEET-066）。
      * 車両の行をロックしてから数える（その間に割り当てられないように。ロックの順番は 車両 → タスク）
      */
     async remove(id: string): Promise<{ kind: 'refused'; reason: VehicleRefusal } | { kind: 'done' }> {

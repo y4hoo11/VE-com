@@ -1056,8 +1056,7 @@ function route(method: string, path: string, params: Record<string, unknown>, bo
       const v = need(id);
       if (!v) return fail(404, '車両が見つかりません');
       if (v.taskId) return fail(409, '割り当て済み・実行中のタスクがあるため削除できません。先にタスクを中止してください');
-      vehicles = vehicles.filter((x) => x !== v);
-      logs = logs.filter((l) => l.vehicleId !== v.id);
+      vehicles = vehicles.filter((x) => x !== v); // 記録は残す（FLEET-066）
       fire('vehicles:changed');
       return ok({ ok: true });
     }

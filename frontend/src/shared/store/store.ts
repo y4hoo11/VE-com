@@ -1192,12 +1192,8 @@ export function askDeleteVehicle(id: string) {
     kind: 'confirm',
     title: `${v.name}（${v.id}）を削除`,
     body: 'この車両を一覧から削除します。',
-    detail: [
-      'この車両のログもすべて消えます（元に戻せません）。',
-      '割り当て済み・実行中のタスクがある車両は削除できません。',
-      '車両がデータを送り続けている場合は、自動で再登録されます。',
-    ],
-    check: 'ログも消えることを確認しました',
+    // 記録は残す（FLEET-066）。文は FLEET-106 にそろえた（「登録を待っている車両」に戻ることは FLEET-121 を作ってから直す）
+    detail: ['この車両の記録は残ります。', '割り当て済み・実行中のタスクがある車両は削除できません。', '車両がデータを送り続けている場合は、自動で再登録されます。'],
     ok: '削除する',
     danger: true,
     onOk: () => deleteVehicle(id),
@@ -1209,7 +1205,6 @@ async function deleteVehicle(id: string) {
   try {
     await api.delete(`/vehicles/${encodeURIComponent(id)}`);
     S.vehicles = S.vehicles.filter((x) => x.id !== id);
-    S.logs = S.logs.filter((l) => l.vid !== id);
     if (S.drawer?.type === 'vehicle' && S.drawer.id === id) S.drawer = null;
     emit();
     toast(`${v?.name ?? id} を削除しました`, 'warn');
