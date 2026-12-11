@@ -5,9 +5,9 @@
 // 古い番号のトークン（前の端末）は、API でも Socket.IO でも使えなくなる。
 //
 // 覚えておくのはサーバーのメモリだけ（DB は変えない）。サーバーを再起動すると忘れるので、
-// 再起動後は「最初に届いたトークン」をそのユーザーの今のログインとして覚え直す（全員をログアウトさせないため）。
+// 再起動の前のトークンは「覚えていない」として、全員にログインし直してもらう（AUTH-012。2026-12-04 に決めた）
 import { randomUUID } from 'node:crypto';
-import type { LoginSessions } from '../application/ports';
+import type { LoginSessions, SessionState } from '../application/ports';
 
 export class InMemoryLoginSessions implements LoginSessions {
   private readonly current = new Map<string, string>(); // ユーザーID → いま有効なログインの番号
@@ -18,13 +18,9 @@ export class InMemoryLoginSessions implements LoginSessions {
     return sid;
   }
 
-  isCurrent(userId: string, sid: string | undefined) {
+  check(userId: string, sid: string | undefined): SessionState {
     const cur = this.current.get(userId);
-    if (!cur) {
-      // 覚えていない（サーバーの再起動後など）：このトークンを今のログインとして覚える
-      if (sid) this.current.set(userId, sid);
-      return true;
-    }
-    return cur === sid;
+    if (!cur) return 'unknown';
+    return cur === sid ? 'current' : 'replaced';
   }
 }

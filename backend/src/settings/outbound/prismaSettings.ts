@@ -8,6 +8,7 @@ import type { Approvers, ChangeRequestRecord, ChangeRequests, NewChangeRequest, 
 /** system_settings のキー */
 export const SETTING_DB_KEYS: Record<SettingKey, string> = {
   logRetention: 'ops.log_retention_days',
+  loginHours: 'auth.login_hours',
   battWarn: 'ops.batt_warn',
   battMin: 'ops.batt_min',
   hours: 'ops.operating_hours',

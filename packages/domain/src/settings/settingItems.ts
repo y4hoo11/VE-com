@@ -20,6 +20,8 @@ export const AUTO_DISPATCH_DEFAULT = 'OFF';
 // 申請できる項目（L4 は企業から申請できないので入れない）
 export const SETTING_ITEMS = {
   logRetention: { label: 'ログの保存期間', rank: 1, def: '90', num: { min: 30, max: 365, int: true } },
+  // 時間。変えた値は次にログインしたときから効く（AUTH-001・007、SETTINGS-104）
+  loginHours: { label: 'ログインが有効な時間', rank: 1, def: '12', num: { min: 1, max: 72, int: true } },
   battWarn: { label: 'バッテリー警告のしきい値', rank: 2, def: '30', num: { min: 10, max: 50, int: true } },
   battMin: { label: '割り当てない残量（充電に戻る基準）', rank: 2, def: '20', num: { min: 10, max: 50, int: true } },
   hours: { label: '稼働時間帯（走行を許可する時間）', rank: 2, def: '終日' },
@@ -73,6 +75,12 @@ export function opsSettings(stored: StoredSettings): OpsSettings {
 
 /** 全車両が使う地図（保存されていない・空なら既定の地図） */
 export const activeMapId = (stored: StoredSettings): string => stored.map || DEFAULT_MAP_ID;
+
+/** 設定「ログインが有効な時間」[時間]（保存されていない・正の整数でなければ既定値。AUTH-001・007） */
+export function loginHours(stored: StoredSettings): number {
+  const n = Number(stored.loginHours);
+  return Number.isInteger(n) && n > 0 ? n : Number(SETTING_ITEMS.loginHours.def);
+}
 
 /** 設定「自動割り当て」が ON か */
 export const autoDispatchEnabled = (stored: StoredSettings): boolean => (stored.autoDispatch ?? AUTO_DISPATCH_DEFAULT) === 'ON';

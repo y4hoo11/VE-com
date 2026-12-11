@@ -48,6 +48,13 @@ export const USER_HTTP_FAILURES = {
   password: { error: 'パスワードの変更に失敗しました', log: 'パスワードの変更エラー:' },
 };
 
+/** ログインが無効になった理由を、作業者に知らせる文（AUTH-004・010・012）。ほかの理由は知らせの文を出さない */
+export const SESSION_NOTICES = {
+  EXPIRED: 'ログインの有効期限が切れました。もう一度ログインしてください',
+  REPLACED: '別の端末でログインされたため、この端末はログアウトしました',
+  RESTARTED: '運行管理システムが再起動したため、ログアウトしました。もう一度ログインしてください',
+} as const;
+
 export const AUTH_MIDDLEWARE_MESSAGES = {
   noToken: 'ログインが必要です',
   invalidToken: 'ログインの有効期限が切れたか、無効なトークンです',

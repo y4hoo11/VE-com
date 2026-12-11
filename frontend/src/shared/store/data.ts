@@ -217,6 +217,7 @@ export type SettingItem = { key: string; label: string; rank: Rank; scope: strin
 // 【仮】申請できる範囲は仮の値
 export const SETTING_ITEMS: SettingItem[] = [
   { key: 'logRetention', label: 'ログの保存期間', rank: 1, scope: '全社', def: '90', type: 'number', unit: '日', min: 30, max: 365, step: 1 },
+  { key: 'loginHours', label: 'ログインが有効な時間', rank: 1, scope: '全社', def: '12', type: 'number', unit: '時間', min: 1, max: 72, step: 1 },
   { key: 'battWarn', label: 'バッテリー警告のしきい値', rank: 2, scope: '全車両', def: '30', type: 'number', unit: '%', deltaUnit: 'ポイント', min: 10, max: 50, step: 1 },
   { key: 'battMin', label: '割り当てない残量（充電に戻る基準）', rank: 2, scope: '全車両', def: '20', type: 'number', unit: '%', deltaUnit: 'ポイント', min: 10, max: 50, step: 1 },
   { key: 'hours', label: '稼働時間帯（走行を許可する時間）', rank: 2, scope: '全車両', def: '終日', type: 'text', placeholder: '例：08:00〜18:00' },

@@ -2,7 +2,7 @@
 // バックエンドとのリアルタイム通信（Socket.IO）。接続はアプリ全体で1本だけ使う
 import { io, Socket } from 'socket.io-client';
 import { AUTH_CONFIG } from '../config/Auth';
-import { API_ORIGIN, AUTH_EXPIRED_EVENT } from './api';
+import { API_ORIGIN, endSession } from './api';
 import { demoAck, isDemo } from './demo'; // 【仮】デモモード
 
 export const socket: Socket = io(API_ORIGIN, {
@@ -11,10 +11,11 @@ export const socket: Socket = io(API_ORIGIN, {
   auth: (cb) => cb({ token: sessionStorage.getItem(AUTH_CONFIG.tokenKey) }),
 });
 
-// トークンが無効でつながらないときはログイン画面に戻す
+// ログインが無効でつながらないときは、理由の文（あれば）を残してログイン画面に戻す
 socket.on('connect_error', (err) => {
   if (err.message === 'unauthorized') {
-    window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+    const notice = (err as Error & { data?: { notice?: unknown } }).data?.notice;
+    endSession(typeof notice === 'string' ? notice : undefined);
   }
 });
 
@@ -26,11 +27,8 @@ socket.on('disconnect', (reason) => {
 
 // 同じアカウントで別の端末からログインされた（後からログインした方が有効）。
 // 理由をログイン画面に出せるように残してから、ログイン画面に戻す
-export const LOGIN_NOTICE_KEY = 'vecom_login_notice';
-socket.on('session:replaced', () => {
-  sessionStorage.setItem(LOGIN_NOTICE_KEY, '別の端末でログインされたため、この端末はログアウトしました');
-  window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
-});
+export { LOGIN_NOTICE_KEY } from './api';
+socket.on('session:replaced', () => endSession('別の端末でログインされたため、この端末はログアウトしました'));
 
 // サーバーから返ってくる処理結果（note は、成功したときの補足）
 export type SocketAck = { ok: boolean; error?: string; note?: string };

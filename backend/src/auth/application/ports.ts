@@ -68,17 +68,25 @@ export interface TokenClaims {
 
 /** トークン（JWT）を出す・読む口 */
 export interface Tokens {
-  issue(claims: TokenClaims & { sid: string }): string;
-  /** 不正・期限切れなら null */
-  read(token: string): TokenClaims | null;
+  /** expiresAt を過ぎたら、ログインの期限切れとして断る（期限の判断は application が時計で行う） */
+  issue(claims: TokenClaims & { sid: string; expiresAt: Date }): string;
+  /** 署名が正しければ中身と期限を返す（期限を過ぎていても返す）。不正なら null */
+  read(token: string): (TokenClaims & { expiresAt: Date }) | null;
 }
+
+/**
+ * そのトークンのログインの番号が、今のログインのものか。
+ *   current  … 今のログイン
+ *   replaced … 後から別の端末でログインされた（前の端末のトークン）
+ *   unknown  … 覚えていない。番号はメモリにだけ持つので、運行管理システムを再起動する前のログイン（AUTH-012）
+ */
+export type SessionState = 'current' | 'replaced' | 'unknown';
 
 /** ログインの番号（同時にログインできるのは1端末だけ。サーバーのメモリに持つ） */
 export interface LoginSessions {
   /** ログインした：新しい番号を作り、これまでのログインを無効にする */
   start(userId: string): string;
-  /** このトークンは、そのユーザーの「いまのログイン」のものか */
-  isCurrent(userId: string, sid: string | undefined): boolean;
+  check(userId: string, sid: string | undefined): SessionState;
 }
 
 /** 画面への知らせ（Socket.IO） */

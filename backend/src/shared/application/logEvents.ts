@@ -32,6 +32,7 @@ export const LOG_EVENTS = [
   'SOCKET_REQUEST_FAILED', // 画面からの命令の処理が、思わぬ失敗で終わった
   'HTTP_REQUEST_FAILED', // API の処理が、思わぬ失敗で終わった（500 を返した）
   'AUTH_CHECK_FAILED', // API の認証の確かめで、思わぬ失敗が起きた
+  'LOGIN_REJECTED', // ログインが無効なので、API・画面の接続を断った（detail.reason：EXPIRED 期限切れ・REPLACED 別の端末でログインされた・RESTARTED 再起動の前のログイン・USER_GONE 削除された利用者・INVALID_TOKEN 偽のトークン。AUTH-004・010・012）
 
   // ---- 安全 ----
   'EMERGENCY_REPORTED', // 車両が緊急停止を知らせてきた

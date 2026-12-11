@@ -12,8 +12,7 @@
 import React, { useEffect, useState } from 'react';
 import { isAxiosError } from 'axios';
 import { useAuth } from './AuthContext';
-import { api } from '../../shared/api/api';
-import { LOGIN_NOTICE_KEY } from '../../shared/api/socket';
+import { api, LOGIN_NOTICE_KEY } from '../../shared/api/api';
 import { AUTH_CONFIG, MOCK_ACCOUNTS } from '../../shared/config/Auth';
 import type { AuthResult } from '../../shared/types/Auth';
 import { LoginBackground } from './login/LoginBackground';
@@ -24,7 +23,7 @@ export const Login: React.FC = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  // 別の端末でログインされてログアウトになったときは、その理由を最初に出す
+  // ログインが切れてログアウトになったときは、その理由（期限切れ・別の端末でログイン・再起動。AUTH-004・010・012）を最初に出す
   const [error, setError] = useState(() => sessionStorage.getItem(LOGIN_NOTICE_KEY) ?? '');
   useEffect(() => {
     sessionStorage.removeItem(LOGIN_NOTICE_KEY);
@@ -88,7 +87,8 @@ export const Login: React.FC = () => {
       <div className="stripe stripe--bottom-2" aria-hidden="true" />
       <LoginBackground />
 
-      <form className="login-card" onSubmit={handleSubmit}>
+      {/* 空の入力も、ブラウザの文ではなく、運行管理システムと同じ文で断る（AUTH-003） */}
+      <form className="login-card" onSubmit={handleSubmit} noValidate>
         <header className="login-header">
           <h1 className="logo">
             <span className="logo-accent">VE</span>
