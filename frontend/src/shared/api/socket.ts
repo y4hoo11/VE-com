@@ -35,11 +35,15 @@ socket.on('session:replaced', () => {
 // サーバーから返ってくる処理結果（note は、成功したときの補足）
 export type SocketAck = { ok: boolean; error?: string; note?: string };
 
+/** 返事を待つ時間 [ms]（SAFETY-053） */
+const ACK_TIMEOUT_MS = 5000;
+
 /**
  * サーバーにイベントを送り、結果を待つ（5秒で返事がなければ失敗扱い）
  * 例: const res = await emitWithAck('manual_emergency_stop', { vehicleId: 'AGV-01' });
+ * onLateAck を渡すと、5秒を過ぎて届いた返事も受け取る（失敗扱いで返したあとに呼ばれる。SAFETY-059）
  */
-export const emitWithAck = (event: string, data: unknown): Promise<SocketAck> =>
+export const emitWithAck = (event: string, data: unknown, opts?: { onLateAck?: (res: SocketAck) => void }): Promise<SocketAck> =>
   new Promise((resolve) => {
     // 【仮】デモ中は緊急停止なども実機へ送らない
     if (isDemo()) {
@@ -50,7 +54,15 @@ export const emitWithAck = (event: string, data: unknown): Promise<SocketAck> =>
       resolve({ ok: false, error: '運行管理システムとのリアルタイム接続が切れています' });
       return;
     }
-    socket.timeout(5000).emit(event, data, (err: Error | null, res: SocketAck) => {
-      resolve(err ? { ok: false, error: '運行管理システムから応答がありません' } : res);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      resolve({ ok: false, error: '運行管理システムから応答がありません' });
+    }, ACK_TIMEOUT_MS);
+    socket.emit(event, data, (res: SocketAck) => {
+      if (!timedOut) {
+        clearTimeout(timer);
+        resolve(res);
+      } else opts?.onLateAck?.(res);
     });
   });
