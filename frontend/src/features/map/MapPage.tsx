@@ -9,7 +9,7 @@ import { pickMap, useStore } from '../../shared/store/store';
 import { MapView } from './MapView';
 import { Card, inputCls, Kv } from '../../shared/ui/ui';
 import { WaypointPanel } from './WaypointPanel';
-import { useWaypointBook } from './waypoints';
+import { useWaypointBook, type WaypointDraft } from './waypoints';
 import { cx } from '../../shared/ui/uiUtils';
 
 export function MapPage() {
@@ -21,8 +21,8 @@ export function MapPage() {
   const [picked, setPicked] = useState<Pt | null>(null);
   const markers = useMarkers(MAP.id);
   const waypoints = useWaypointBook(MAP.id);
-  // 地点を足している・直している間（地図を押すと置く場所を選ぶ）
-  const [wpEditing, setWpEditing] = useState(false);
+  // 足している・直している途中の地点（WaypointPanel が知らせる）。ある間は、地図を押すと置く場所を選び、置く姿を描く
+  const [wpDraft, setWpDraft] = useState<WaypointDraft | null>(null);
   return (
     <div className="grid h-full grid-cols-[1fr_380px] gap-3 p-3">
       <Card
@@ -61,8 +61,9 @@ export function MapPage() {
           markerSel={markerSel}
           onMarkerClick={(id) => setMarkerSel(markerSel === id ? null : id)}
           onMarkerBlur={() => setMarkerSel(null)}
-          onPickPoint={draft || wpEditing ? setPicked : undefined}
+          onPickPoint={draft || wpDraft ? setPicked : undefined}
           markerDraft={draft}
+          waypointDraft={wpDraft}
         />
       </Card>
       <div className="flex min-h-0 flex-col gap-3">
@@ -81,7 +82,7 @@ export function MapPage() {
           sel={sel}
           setSel={setSel}
           picked={picked}
-          onEditing={setWpEditing}
+          onDraft={setWpDraft}
         />
         <MarkerPanel
           mapId={MAP.id}

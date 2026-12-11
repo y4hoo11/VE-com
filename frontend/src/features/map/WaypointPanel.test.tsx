@@ -14,14 +14,14 @@ const VEHICLE_NOT_READY = '車両はまだ地点の一覧を受け取れませ�
 function renderPanel(role: 'ADMIN' | 'OPERATOR' | 'VIEWER', sel: string | null = 'Dock-A', book: WaypointBook = BOOK) {
   S.user = { id: 'u1', name: 'kanri_a', role };
   const onSaved = vi.fn();
-  const onEditing = vi.fn();
+  const onDraft = vi.fn();
   const panel = (picked: { x: number; y: number } | null) => (
-    <WaypointPanel mapId="warehouse_a" book={book} error="" onSaved={onSaved} sel={sel} setSel={() => undefined} picked={picked} onEditing={onEditing} />
+    <WaypointPanel mapId="warehouse_a" book={book} error="" onSaved={onSaved} sel={sel} setSel={() => undefined} picked={picked} onDraft={onDraft} />
   );
   const { rerender } = render(panel(null));
   /** 地図を押して置く場所を選んだことにする */
   const pick = (x: number, y: number) => rerender(panel({ x, y }));
-  return { onSaved, onEditing, pick };
+  return { onSaved, onDraft, pick };
 }
 
 const refused = (status: number, data: unknown) => Object.assign(new Error(String(status)), { isAxiosError: true, response: { status, data } });
@@ -78,25 +78,29 @@ describe('だれが何をできるか', () => {
 
   test('MAP-043・102 管理者が地点を足すときは、車両がまだ受け取れないことを示し、地図で選んだ場所で足す', async () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { ...BOOK, revision: 2 } });
-    const { onSaved, onEditing, pick } = renderPanel('ADMIN', null);
+    const { onSaved, onDraft, pick } = renderPanel('ADMIN', null);
     fireEvent.click(screen.getByRole('button', { name: '＋ 追加' }));
-    expect(onEditing).toHaveBeenLastCalledWith(true);
+    expect(onDraft).toHaveBeenLastCalledWith({ editingName: undefined, name: '', x: undefined, y: undefined, thetaDeg: undefined, charger: false });
     expect(screen.getByRole('note', { name: '車両への届き方' })).toHaveTextContent(VEHICLE_NOT_READY);
     expect(screen.getByRole('status', { name: '置く場所の選び方' })).toHaveTextContent('地図を押して、置く場所を選んでください');
     pick(3, 1.5);
+    // 地図で選んだ場所に、置こうとしている地点を描く
+    expect(onDraft).toHaveBeenLastCalledWith(expect.objectContaining({ x: 3, y: 1.5 }));
     fireEvent.change(screen.getByLabelText('名前'), { target: { value: 'Dock-C' } });
     fireEvent.change(screen.getByLabelText('別名'), { target: { value: '出荷口C、C口' } });
     fireEvent.change(screen.getByLabelText('向き'), { target: { value: '90' } });
     fireEvent.click(screen.getByRole('button', { name: '足す' }));
     await vi.waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(post).toHaveBeenCalledWith('/maps/warehouse_a/waypoints', { revision: 1, waypoint: { name: 'Dock-C', aliases: ['出荷口C', 'C口'], x: 3, y: 1.5, thetaDeg: 90, charger: false } });
-    expect(onEditing).toHaveBeenLastCalledWith(false);
+    expect(onDraft).toHaveBeenLastCalledWith(null);
   });
 
   test('MAP-044・102 管理者が地点を直すときも、車両がまだ受け取れないことを示し、直す前の名前で頼む', async () => {
     const put = vi.spyOn(api, 'put').mockResolvedValue({ data: { ...BOOK, revision: 2 } });
-    renderPanel('ADMIN');
+    const { onDraft } = renderPanel('ADMIN');
     fireEvent.click(screen.getByRole('button', { name: '直す' }));
+    // 直すときは、今の場所に置こうとしている地点を描き、元の地点を薄くするため直す前の名前を知らせる
+    expect(onDraft).toHaveBeenLastCalledWith({ editingName: 'Dock-A', name: 'Dock-A', x: -11.93, y: 20.47, thetaDeg: 90, charger: false });
     expect(screen.getByRole('note', { name: '車両への届き方' })).toHaveTextContent(VEHICLE_NOT_READY);
     fireEvent.change(screen.getByLabelText('名前'), { target: { value: 'Dock-A1' } });
     fireEvent.click(screen.getByLabelText('充電の印'));

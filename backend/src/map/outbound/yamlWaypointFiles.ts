@@ -1,6 +1,7 @@
 // map/outbound/yamlWaypointFiles.ts
 // 地点のファイルを読む（WaypointSource の実装。前は map/waypointService.ts）。
-// 地点は ROS の mission_manager と同じファイルを読む：config/waypoints/<地図名>.yaml、無ければ共通の config/waypoints.yaml。
+// 地点は ROS の mission_manager と同じ置き場所のファイルを読む：config/waypoints/<地図名>.yaml。
+// その地図のためのファイルが無ければ、地点は無いものとする（共通の config/waypoints.yaml は使わない。MAP-021。車両側の mission_manager は今も共通のファイルを使う）。
 // ファイルが書き換わっていたら読み直す（サーバーを再起動しなくてよいように）。中身から地点を作るルールは domain の map/waypoints.ts
 import fs from 'fs';
 import path from 'path';
@@ -20,17 +21,10 @@ export class YamlWaypointFiles implements WaypointFiles {
 
   constructor(private readonly configDir: string) {}
 
-  /** その地図で使う地点ファイル（無ければ null） */
+  /** その地図のための地点のファイル（無ければ null。共通のファイルは使わない。MAP-021） */
   private fileFor(mapId: string): string | null {
     const perMap = path.join(this.configDir, 'waypoints', `${mapId}.yaml`);
-    if (fs.existsSync(perMap)) return perMap;
-    const common = path.join(this.configDir, 'waypoints.yaml');
-    return fs.existsSync(common) ? common : null;
-  }
-
-  /** その地図専用のファイルの地点（無ければ空。共通のファイルは読まない） */
-  listOwn(mapId: string): Waypoint[] {
-    return fs.existsSync(path.join(this.configDir, 'waypoints', `${mapId}.yaml`)) ? this.list(mapId) : [];
+    return fs.existsSync(perMap) ? perMap : null;
   }
 
   list(mapId: string): Waypoint[] {

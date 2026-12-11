@@ -41,11 +41,11 @@ export function makeWaypointEditing(deps: {
   /** DB に持っている地図の地点（load で読み、書いたら入れ替える） */
   const saved = new Map<string, WaypointBook>();
 
-  /** 今の地点。DB に無ければ、その地図専用の地点のファイルから写したもの（版 0。共通のファイルは写さない。MAP-021） */
+  /** 今の地点。DB に無ければ、その地図のための地点のファイルから写したもの（版 0。共通のファイルは使わない。MAP-021） */
   function book(mapId: string): { book: WaypointBook; imported: Waypoint[] } {
     const hit = saved.get(mapId);
     if (hit) return { book: hit, imported: [] };
-    const waypoints = cleanImportedWaypoints(files.listOwn(mapId));
+    const waypoints = cleanImportedWaypoints(files.list(mapId));
     return { book: { mapId, revision: 0, waypoints }, imported: waypoints };
   }
 

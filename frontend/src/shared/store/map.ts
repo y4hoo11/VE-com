@@ -1,10 +1,10 @@
 // 地図と地点。ROS 側（edge_ai/ros2_ws/src/agv_navigation）の maps/*.yaml・*.pgm と地点ファイルを、ビルド時にすべて読み込む。
 // ROS 側のファイルは読むだけ（書き換えない）。座標はすべて Nav2 の map 座標 [m]（telemetry の x, y と同じ）。
-// 地点は config/waypoints/<地図名>.yaml、無ければ共通の config/waypoints.yaml（ROS の mission_manager と同じ選び方）。
+// 地点は config/waypoints/<地図名>.yaml。その地図のためのファイルが無ければ、地点は無いものとする（共通の config/waypoints.yaml は使わない。MAP-021・041）。
+// 管理者が直した地図は、運行管理システムが DB に持つ地点に入れ替える（setMapWaypoints）。
 // 表示する地図は store.ts が決めて setActiveMap() で切り替える。MAP・WAYPOINTS・isFree などは「いま表示中の地図」のもの。
 // 地図を追加したら、Web を起動し直す（ビルド時に読み込むため）。
 import { parse } from 'yaml';
-import commonWaypointsText from '../../../../edge_ai/ros2_ws/src/agv_navigation/config/waypoints.yaml?raw';
 import type { Pt, Waypoint } from './data';
 
 const MAP_YAMLS = import.meta.glob('../../../../edge_ai/ros2_ws/src/agv_navigation/maps/*.yaml', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
@@ -166,7 +166,7 @@ export type MapApi = ReturnType<typeof makeApi>;
 function makeApi(id: string) {
   const info = loadInfo(id);
   let ownWaypoints = id in waypointTexts;
-  let waypoints = parseWaypoints(ownWaypoints ? waypointTexts[id] : commonWaypointsText);
+  let waypoints = ownWaypoints ? parseWaypoints(waypointTexts[id]) : [];
   let image: string | null = null;
   let blocked: Uint8Array | null = null;
   const getBlocked = () => (blocked ??= makeBlocked(info));
@@ -289,7 +289,7 @@ function makeApi(id: string) {
       return waypoints;
     },
     get ownWaypoints() {
-      return ownWaypoints; // false = その地図用の地点ファイルが無く、共通の waypoints.yaml を使っている
+      return ownWaypoints; // false = その地図のための地点のファイルが無く、運行管理システムでも直していない（地点は無い）
     },
     /** 運行管理システムが DB に持つ地点に入れ替える（管理者が直した地図。spec/map/waypoint-editing.feature） */
     setWaypoints(list: ServerWaypoint[]) {

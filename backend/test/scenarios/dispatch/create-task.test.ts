@@ -7,7 +7,7 @@ import { givenSetting, setupScenario, testDb, type ApiClient } from '../../suppo
 
 const world = setupScenario();
 
-// Background：使用する地図は demo_map（地点は本物の demo_map のもの。edge_ai/ros2_ws/src/agv_navigation/config/waypoints.yaml）
+// Background：使用する地図は demo_map（地点は本物の demo_map のもの。edge_ai/ros2_ws/src/agv_navigation/config/waypoints.yaml を、test/support/setupEnv.ts が demo_map のためのファイルとして置く）
 const DOCK_A = 'Dock-A';
 const DOCK_B = 'Dock-B';
 
