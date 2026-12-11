@@ -6,19 +6,20 @@
 import { decideApply, isSettingKey } from '@ve-con/domain';
 import type { SettingsEventPublisher } from './events';
 import { noticeCutoff, noticeView } from './notices';
-import type { Actor, ChangeRequests, Clock, Recipients, SettingNoticeRecord, SettingsStore, SettingsUnitOfWork, Signatures } from './ports';
+import type { Actor, ChangeRequests, Clock, KnownMaps, Recipients, SettingNoticeRecord, SettingsStore, SettingsUnitOfWork, Signatures } from './ports';
 import { checkSignature, checkValue, eventsAfterWrite, invalidValue, refused, type ChangeRequestResult } from './settingChanges';
 
 export function makeApplyChangeRequest(deps: {
   uow: SettingsUnitOfWork;
   store: SettingsStore;
+  maps: KnownMaps;
   requests: ChangeRequests;
   signatures: Signatures;
   recipients: Recipients;
   events: SettingsEventPublisher;
   clock: Clock;
 }) {
-  const { uow, store, requests, signatures, recipients, events, clock } = deps;
+  const { uow, store, maps, requests, signatures, recipients, events, clock } = deps;
   /** signature は、反映する管理者が入れ直したパスワード */
   return async (actor: Actor, id: string, input: { signature: string }): Promise<ChangeRequestResult> => {
     const unsigned = await checkSignature(signatures, actor, input.signature);
@@ -36,7 +37,7 @@ export function makeApplyChangeRequest(deps: {
       if (!r) return refused('NOT_FOUND');
       const refusal = decideApply(r, actor.id);
       if (refusal) return refused(refusal);
-      const invalid = await checkValue(repos, key, r.requestedValue);
+      const invalid = await checkValue(repos, maps, key, r.requestedValue);
       if (invalid) return invalidValue(invalid);
       await repos.writeSetting(key, r.requestedValue, actor.id);
       const now = clock.now();

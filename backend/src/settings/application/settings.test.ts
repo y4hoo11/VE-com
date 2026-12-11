@@ -70,7 +70,7 @@ function setup(stored: StoredSettings = {}) {
   const approvers = { others: 2, countAdminsExcept: async () => approvers.others };
   // サインは自分のパスワード。だれのパスワードも「<ユーザーID>-pw」とする
   const signatures = { matches: async (userId: string, password: string) => password === `${userId}-pw` };
-  const deps = { uow, recipients, store: { readStored: async () => ({ ...stored }) }, requests, approvers, signatures, events: { publish: (list: readonly SettingsEvent[]) => events.push(...list) }, clock: { now: () => NOW } };
+  const deps = { uow, maps: { has: (id: string) => ['demo_map', 'warehouse_a'].includes(id) }, recipients, store: { readStored: async () => ({ ...stored }) }, requests, approvers, signatures, events: { publish: (list: readonly SettingsEvent[]) => events.push(...list) }, clock: { now: () => NOW } };
   return { deps, rows, written, events, approvers };
 }
 
@@ -162,5 +162,23 @@ describe('反映・直接の変更', () => {
     expect(done.kind).toBe('done');
     expect(rows[0]).toMatchObject({ status: 'APPLIED', direct: true, currentValue: 'OFF', appliedValue: 'ON', appliedAt: NOW });
     expect(events.map((e) => e.type)).toEqual(['SettingsChanged', 'ChangeRequestsChanged', 'NoticesCreated']);
+  });
+});
+
+describe('使用する地図（SETTINGS-119）', () => {
+  test('画面で示せる地図に無い地図は、申請も、直接の変更も、反映も断る', async () => {
+    const { deps, rows, written } = setup();
+    const unknown = { kind: 'refused', refusal: { code: 'INVALID_VALUE', refusal: { code: 'UNKNOWN_MAP', mapId: 'nai_map' } } };
+    expect(await makeSubmitChangeRequest(deps)(admin, { key: 'map', value: 'nai_map', reason: 'r', effect: 'e', safetyRule: '', pledges: [] })).toEqual(unknown);
+    expect(await makeChangeSettingDirectly(deps)(admin, { key: 'map', value: 'nai_map', reason: 'x', signature: 'a1-pw' })).toEqual(unknown);
+    expect(rows).toEqual([]);
+
+    // 申請したあとに地図のファイルが無くなったら、反映もしない
+    await makeSubmitChangeRequest(deps)(admin, { key: 'map', value: 'warehouse_a', reason: 'r', effect: 'e', safetyRule: '', pledges: [] });
+    rows[0].status = 'APPROVED';
+    rows[0].reviews.push({ id: 1n, requestId: 'r1', userId: admin2.id, reviewerName: admin2.username, decision: 'APPROVE', comment: null, createdAt: NOW });
+    const apply = makeApplyChangeRequest({ ...deps, maps: { has: () => false } });
+    expect(await apply(admin2, 'r1', { signature: 'a2-pw' })).toEqual({ kind: 'refused', refusal: { code: 'INVALID_VALUE', refusal: { code: 'UNKNOWN_MAP', mapId: 'warehouse_a' } } });
+    expect(written).toEqual([]);
   });
 });

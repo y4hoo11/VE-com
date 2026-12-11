@@ -2,7 +2,7 @@
 //
 // Background の管理者 kanri_a は、テストごとに作ってログインする。設定はどれも既定値なので入れない。
 // 端末の側で断ること（SETTINGS-065）は、frontend のテスト（shared/store/settingValue.test.ts）が確かめる。
-// 書いていないもの（@ready のまま）：SETTINGS-064・105・106・108・109・119（作り直してから）
+// 書いていないもの（@ready のまま）：SETTINGS-064・105・106・108・109（作り直してから）
 import { expect, test } from 'vitest';
 import { LogLevel, TaskStatus } from '@prisma/client';
 import { givenTask, givenVehicle, setupScenario, testDb, TEST_PASSWORD, type ApiClient, type ApiResponse } from '../../support';
@@ -188,4 +188,18 @@ test('SETTINGS-103 1日に1回、「ログの保存期間」を過ぎた車両�
   expect(await testDb().task.count({ where: { id: 'T-old' } })).toBe(1);
   expect(await testDb().taskHistory.count({ where: { taskId: 'T-old' } })).toBe(1);
   expect(await testDb().settingChangeRequest.count()).toBe(1);
+});
+
+// =====================================================================
+// SETTINGS-119 画面で示せる地図に無い地図
+// =====================================================================
+
+test('SETTINGS-119 画面で示せる地図に無い地図（nai_map）を「使用する地図」にする申請は、運行管理システムが断り、値は変わらない', async () => {
+  const kanri = await world.api.loginAs('ADMIN', 'kanri_a');
+
+  // 「地図 nai_map はありません」と断られる
+  expectError(await submit(kanri, 'map', 'nai_map'), 400, '地図 nai_map はありません');
+  // 申請はできず、「使用する地図」は demo_map のまま
+  expect(await testDb().settingChangeRequest.count()).toBe(0);
+  expect(await valueOf(kanri, 'map')).toBe('demo_map');
 });

@@ -12,6 +12,7 @@ export type SettingValueRefusal =
   | { code: 'VALUE_EMPTY' }
   | { code: 'VALUE_TOO_LONG'; max: number }
   | { code: 'INVALID_MAP_ID' }
+  | { code: 'UNKNOWN_MAP'; mapId: string } // 画面で示せる地図に無い（SETTINGS-119。地図の一覧はこの関数の外で確かめる）
   | { code: 'INVALID_AUTO_DISPATCH' }
   | { code: 'NOT_A_NUMBER'; label: string; int: boolean }
   | { code: 'OUT_OF_RANGE'; label: string; min: number; max: number; digits?: number }
