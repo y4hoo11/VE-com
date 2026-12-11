@@ -54,9 +54,6 @@ export function waypointNotice(e: WaypointsChanged, myUserId: string): string | 
 /** 地点が無い地図で示す文（MAP-041。地点を足せるのは管理者だけなので、見る人の役割で変える） */
 export const noWaypointsText = (admin: boolean) => (admin ? 'この地図には地点がありません。地点を足してください' : 'この地図には地点がありません。管理者に地点を足してもらってください');
 
-/** 車両がまだ地点の一覧を受け取れないことの注意（MAP-102。車両が受け取れるようになったら消す） */
-export const VEHICLE_NOT_READY_TEXT = '車両はまだ地点の一覧を受け取れません。ここで直した地点は、車両側の地点のファイルにも書いてください';
-
 const path = (mapId: string) => `/maps/${encodeURIComponent(mapId)}/waypoints`;
 
 /** 運行管理システムが断った文と、使っているタスク（無ければ fallback） */

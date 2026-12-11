@@ -156,7 +156,7 @@ bash edge_ai/scripts/start_robot.sh stop
 | ステア中立・ESC | `ros2 run agv_main esp32_console`（serial_bridge を止めてから） | ESP32 の NVS（`save`） |
 | マーカー | `ros2 run agv_vision make_markers --size-mm 250` で印刷し、貼った位置を測る | `agv_vision/config/markers.yaml` |
 | カメラの歪み | `ros2 run agv_vision grab_frames` で撮って `ros2 run agv_vision calibrate_camera ...` | `agv_main/config/camera_calib.yaml` |
-| 地点 | 地図を変えたら `ros2 run agv_navigation check_waypoints` | `agv_navigation/config/waypoints.yaml` |
+| 地点 | 地図を変えたら `ros2 run agv_navigation check_waypoints`。運行管理システムの地図の画面で直した地点は、車両に届く | `agv_navigation/config/waypoints/<地図名>.yaml`（`config/waypoints.yaml` はテスト用の見本で、車両は使わない） |
 
 `ros2 run` はコンテナの中で（ラズパイ: `docker exec -it agv_robot bash`、PC1: `docker exec -it ve_con_ros2 bash`）、
 先に `source /workspace/ros2_ws/install/setup.bash` してから。

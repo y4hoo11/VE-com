@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT.parent / "agv_main"))
 from agv_navigation import check_waypoints  # noqa: E402
 from agv_navigation.mission import (CHARGING, ERROR, IDLE, NAV_ACTIVE, NAV_CANCELED, NAV_FAILED, NAV_PENDING,  # noqa: E402
                                     NAV_SUCCEEDED, OFFLINE, RUNNING, MissionLogic)
-from agv_navigation.waypoints import Pose2D, WaypointBook, parse_pose  # noqa: E402
+from agv_navigation.waypoints import MapWaypoints, Pose2D, WaypointBook, parse_pose  # noqa: E402
 
 WAYPOINTS = ROOT / "config" / "waypoints.yaml"
 CFG = {
@@ -335,6 +335,76 @@ class TestMission(unittest.TestCase):
         self.m.handle_command({"type": "TASK_ASSIGN", "taskId": "t9", "targetLocation": "Dock-B"}, self.t)
         self.tick()
         self.assertNotIn("command", self.tasks[-1])
+
+
+def _sent(map_id, names_xy, revision=1):
+    """運行管理システムが送る地点の一覧（mqttWaypointPublisher の形）"""
+    return {"mapId": map_id, "revision": revision,
+            "waypoints": [{"name": n, "x": x, "y": y, "theta_deg": 0, "aliases": [], "charger": False} for n, x, y in names_xy]}
+
+
+class TestMapWaypoints(unittest.TestCase):
+    """地図ごとの地点（MAP-053〜055）。届いた一覧 → 地図のためのファイル → 無し、の順に使う"""
+
+    def setUp(self):
+        self.files = {"warehouse_a": str(ROOT / "config" / "waypoints" / "warehouse_a.yaml")}
+        self.mw = MapWaypoints(self.files.get)
+
+    def names(self, book):
+        return [w.name for w in book.items]
+
+    def test_without_list_uses_map_file(self):
+        book, _ = self.mw.book_for("warehouse_a")
+        self.assertEqual(self.names(book), self.names(WaypointBook(self.files["warehouse_a"])))
+
+    def test_map_without_file_has_no_waypoints_and_ignores_common_file(self):
+        # demo_map には地図のための地点のファイルが無い。共通の waypoints.yaml（見本）は使わない（MAP-021 と同じ）
+        book, _ = self.mw.book_for("demo_map")
+        self.assertEqual(book.items, [])
+
+    def test_stopped_vehicle_swaps_right_away_and_uses_new_waypoint(self):
+        # MAP-053
+        self.mw.book_for("warehouse_a")
+        self.mw.receive(_sent("warehouse_a", [("Home", 0, 0), ("Dock-A", 1, 1), ("Dock-C", 3.0, 1.5)]))
+        book, _ = self.mw.swap_if_stopped("warehouse_a", busy=False)
+        dock_c = book.find("Dock-C")
+        self.assertEqual((dock_c.x, dock_c.y), (3.0, 1.5))
+        self.assertFalse(self.mw.waiting("warehouse_a"))
+
+    def test_busy_vehicle_keeps_old_waypoints_until_stopped(self):
+        # MAP-054（タスクの実行中・地点への移動の途中）
+        self.mw.book_for("warehouse_a")
+        self.mw.receive(_sent("warehouse_a", [("Home", 0, 0), ("Dock-A", 1, 1), ("Dock-C", 3.0, 1.5)]))
+        self.assertIsNone(self.mw.swap_if_stopped("warehouse_a", busy=True))
+        self.assertTrue(self.mw.waiting("warehouse_a"))
+        book, _ = self.mw.swap_if_stopped("warehouse_a", busy=False)
+        self.assertIsNotNone(book.find("Dock-C"))
+
+    def test_list_for_other_map_is_kept_and_used_after_switching(self):
+        # MAP-055
+        self.mw.book_for("warehouse_a")
+        self.mw.receive(_sent("demo_map", [("Dock-A", 0.5, 2.0)]))
+        self.assertIsNone(self.mw.swap_if_stopped("warehouse_a", busy=False))   # 使っている地図は変わらない
+        book, _ = self.mw.book_for("demo_map")
+        dock_a = book.find("Dock-A")
+        self.assertEqual((dock_a.x, dock_a.y), (0.5, 2.0))
+        wa, _ = self.mw.book_for("warehouse_a")
+        self.assertNotEqual((wa.find("Dock-A").x, wa.find("Dock-A").y), (0.5, 2.0))
+
+    def test_older_or_broken_list_is_ignored(self):
+        self.mw.receive(_sent("warehouse_a", [("Dock-C", 3.0, 1.5)], revision=5))
+        self.assertIsNone(self.mw.receive(_sent("warehouse_a", [("Dock-D", 1.0, 1.0)], revision=4)))
+        self.assertIsNone(self.mw.receive({"mapId": "warehouse_a", "waypoints": [{"name": "X"}]}))
+        self.assertIsNone(self.mw.receive({"waypoints": []}))
+        book, _ = self.mw.book_for("warehouse_a")
+        self.assertEqual(self.names(book), ["Dock-C"])
+
+    def test_home_from_received_list_gives_start_pose(self):
+        # demo_map でも、管理者が地図の画面で Home を足せば、届いた一覧の Home から始められる
+        self.mw.receive(_sent("demo_map", [("Home", -4.0, -4.0)]))
+        book, _ = self.mw.book_for("demo_map")
+        p = parse_pose("Home", book)
+        self.assertEqual((p.x, p.y), (-4.0, -4.0))
 
 
 class TestCheckWaypoints(unittest.TestCase):

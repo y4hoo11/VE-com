@@ -1,9 +1,9 @@
 // spec/map/waypoint-editing.feature のシナリオ（docs/architecture.md の 16.1）。地図は本物の warehouse_a・demo_map のファイルを読む。
 // demo_map は本物と同じく、地図のための地点のファイルが無いものとする（test/support/setupEnv.ts が置いた demo_map のためのファイルを、このテストのファイルの一時フォルダーから外す）。
 // Background の地点（Home・Dock-A）は、DB に持っている地点として入れる（版は 1）。
-// 画面だけが決めること（MAP-045・059 の消す前の確かめ、直した人を除いて知らせを出すこと、MAP-102 の注意）は、frontend のテストが確かめる。
+// 画面だけが決めること（MAP-045・059 の消す前の確かめ、直した人を除いて知らせを出すこと）は、frontend のテストが確かめる。
 // MAP-050 の「地図で分からない場所」は、warehouse_a に分からない場所が無いので、domain の単体テスト（packages/domain/src/map/waypointRules.test.ts）で確かめる。
-// MAP-053〜055（車両が受け取って入れ替える）は @実機。車両の側を作る PR で扱う
+// MAP-053〜055（車両が受け取って入れ替える）は @実機。車両の側の決まりは edge_ai の agv_navigation/test が確かめる
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';

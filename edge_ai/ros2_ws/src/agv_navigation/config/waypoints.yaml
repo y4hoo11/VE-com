@@ -1,5 +1,7 @@
 # =====================================================================
-#  地点（ウェイポイント）一覧  ※座標は maps/demo_map.yaml（= Nav2 の map 座標） [m]
+#  地点（ウェイポイント）の見本  ※座標は maps/demo_map.yaml（= Nav2 の map 座標） [m]
+#  - 車両も運行管理システムも、このファイルは使わない（MAP-021。地図のための config/waypoints/<地図名>.yaml だけを使う）。
+#    テスト（agv_navigation/test、運行管理システムのシナリオのテスト）が demo_map の地点として使う
 #  - Web のタスクの startLocation / targetLocation にここの name か aliases を書く
 #  - theta_deg は到着時の向きの目安（車なので厳密には合わせません）
 #  - 実際の工場/倉庫の地図に変えたら、ここも測り直してください

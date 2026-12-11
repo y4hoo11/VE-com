@@ -44,13 +44,14 @@ class WaypointBook:
         self.items: list[Waypoint] = []
         if path and Path(path).exists():
             data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-            for w in data.get("waypoints", []) or []:
-                self.items.append(Waypoint(
-                    name=str(w["name"]), x=float(w["x"]), y=float(w["y"]),
-                    theta=math.radians(float(w.get("theta_deg", 0.0))),
-                    charger=bool(w.get("charger", False)),
-                    aliases=[str(a) for a in (w.get("aliases") or [])],
-                ))
+            self.items = _parse_items(data)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "WaypointBook":
+        """運行管理システムから届いた一覧（地点のファイルと同じ形 {"waypoints": [...]}）から作る"""
+        book = cls(None)
+        book.items = _parse_items(data)
+        return book
 
     def find(self, name) -> Waypoint | None:
         if name is None:
@@ -68,6 +69,68 @@ class WaypointBook:
             if d <= best_d:
                 best, best_d = w, d
         return best
+
+
+def _parse_items(data: dict) -> list[Waypoint]:
+    return [Waypoint(
+        name=str(w["name"]), x=float(w["x"]), y=float(w["y"]),
+        theta=math.radians(float(w.get("theta_deg", 0.0))),
+        charger=bool(w.get("charger", False)),
+        aliases=[str(a) for a in (w.get("aliases") or [])],
+    ) for w in (data.get("waypoints", []) or [])]
+
+
+class MapWaypoints:
+    """地図ごとの地点（MAP-053〜055）。
+
+    運行管理システムから届いた一覧（agv/config/waypoints/<地図名>）があればそれを、無ければ地図のための地点のファイル
+    （config/waypoints/<地図名>.yaml）を使う。どちらも無い地図には、地点は無い（共通の config/waypoints.yaml は使わない。
+    運行管理システムの MAP-021 と同じ）。
+    届いた一覧は地図ごとに覚え、使っている地図のものは「入れ替え待ち」にする。入れ替えるのは止まってから（MAP-054）。
+    """
+
+    def __init__(self, file_for):
+        self._file_for = file_for            # 地図名 → 地点のファイルのパス（無ければ None）
+        self._received: dict[str, tuple[int, WaypointBook]] = {}
+        self._waiting: set[str] = set()
+
+    def receive(self, data: dict) -> str | None:
+        """届いた一覧を覚える。覚えた地図の名前を返す（形がおかしい・前より古いときは None）"""
+        map_id = str(data.get("mapId") or "").strip()
+        if not map_id or not isinstance(data.get("waypoints"), list):
+            return None
+        try:
+            book = WaypointBook.from_dict(data)
+            revision = int(data.get("revision") or 0)
+        except (KeyError, TypeError, ValueError):
+            return None
+        old = self._received.get(map_id)
+        if old is not None and revision < old[0]:
+            return None
+        self._received[map_id] = (revision, book)
+        self._waiting.add(map_id)
+        return map_id
+
+    def book_for(self, map_id: str) -> tuple[WaypointBook, str]:
+        """その地図の地点と、どこから取ったか（ログ用）。入れ替え待ちは消す"""
+        self._waiting.discard(map_id)
+        got = self._received.get(map_id)
+        if got is not None:
+            return got[1], f"運行管理システムから届いた一覧（版 {got[0]}）"
+        path = self._file_for(map_id)
+        if path:
+            return WaypointBook(path), path
+        return WaypointBook(None), "地点の一覧もファイルも無い"
+
+    def waiting(self, map_id: str) -> bool:
+        """使っている地図に、まだ入れ替えていない一覧が届いているか"""
+        return map_id in self._waiting
+
+    def swap_if_stopped(self, map_id: str, busy: bool) -> tuple[WaypointBook, str] | None:
+        """使っている地図の一覧が届いていて、車両が止まっていれば、入れ替える地点を返す。仕事の途中なら None（MAP-053・054）"""
+        if busy or not self.waiting(map_id):
+            return None
+        return self.book_for(map_id)
 
 
 def parse_pose(value, waypoints: WaypointBook | None = None) -> Pose2D | None:

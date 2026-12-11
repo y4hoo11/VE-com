@@ -3,7 +3,7 @@
 # =====================================================================
 /**:
   ros__parameters:
-    markers_file: ""               # 空なら agv_vision/config/markers.yaml（マーカーを貼った位置）
+    markers_file: ""               # 空なら agv_vision/config/markers.yaml（demo_map のマーカーを貼った位置。運行管理システムから一覧が届いた地図は、届いたほうを使う）
     calib_file: ""                 # camera_info が来ないとき用（空なら agv_main/config/camera_calib.yaml）
     image_transport: "compressed"  # compressed（ラズパイの camera_node）/ raw（Gazebo の TurtleBot3 など）
     process_hz: 5.0                # 1秒に何枚解析するか

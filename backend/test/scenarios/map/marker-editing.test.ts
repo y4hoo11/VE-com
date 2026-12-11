@@ -1,7 +1,7 @@
 // spec/map/marker-editing.feature のシナリオ（docs/architecture.md の 16.1）。地図は本物の warehouse_a・demo_map のファイルを読む。
 // 画面だけが決めること（MAP-065・067 の消す前の確かめ、直した人を除いて知らせを出すこと）は、frontend のテストが確かめる。
 // MAP-078（新しい地図）は、本物の地図のファイルを足せないので、application の単体テスト（src/map/application/markerEditing.test.ts）で確かめる。
-// MAP-075・076（車両が受け取って補正に使う）は @実機。車両の側を作る PR で扱う
+// MAP-075・076（車両が受け取って補正に使う）は @実機。車両の側の決まりは edge_ai の agv_vision/test が確かめる
 import { readFileSync } from 'fs';
 import path from 'path';
 import { expect, test } from 'vitest';
