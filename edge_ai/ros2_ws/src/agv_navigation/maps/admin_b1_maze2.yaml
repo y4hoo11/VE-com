@@ -1,0 +1,8 @@
+image: admin_b1_maze2.pgm
+mode: trinary
+resolution: 0.05       # 1ピクセルあたり 0.05 m
+origin: [0.0, 0.0, 0.0] # Excel の範囲の左下の角が (0, 0)。x = 右、y = 上
+# admin_b1.xlsx のシート admin_b1_maze2 から map/excel_to_map.py で作った。直すときは Excel を直して作り直す
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.25
