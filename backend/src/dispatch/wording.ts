@@ -134,7 +134,7 @@ export function taskHistoryNote(e: TaskHistoryEvent): string | null {
 }
 
 /** 車両の記録の重さと文 */
-export function vehicleLogEntry(vehicleId: string, e: VehicleLogEvent): { level: 'INFO' | 'WARN' | 'ERROR'; message: string } {
+export function vehicleLogEntry(vehicleId: string, e: VehicleLogEvent): { level: 'INFO' | 'WARN' | 'ERROR'; message: string; details?: Record<string, unknown> } {
   switch (e.kind) {
     case 'TASK_ASSIGNED':
       return { level: 'INFO', message: `${vehicleId} にタスク [${e.title}] を${e.source === 'auto' ? '自動で' : ''}割り当てました${basisText(e.basis)}` };
@@ -147,10 +147,13 @@ export function vehicleLogEntry(vehicleId: string, e: VehicleLogEvent): { level:
         level: e.status === 'FAILED' ? 'ERROR' : 'INFO',
         message: `タスク「${e.title}」: ${progressLabel(e.status, e.phase)}${e.message ? `（${e.message}）` : ''}`,
       };
-    case 'MOVE_FINISHED':
+    case 'MOVE_FINISHED': {
+      // 車両が付けてくる文は、記録の文に入れず技術の詳細に入れる（REMOTE-008・056。管理者にだけ見せる）
+      const details = e.message ? { vehicleMessage: e.message } : undefined;
       return e.result === 'FAILED'
-        ? { level: 'ERROR', message: `${MOVE_LABEL[e.command]}（${e.goal || '行き先不明'}）に失敗しました${e.message ? `：${e.message}` : ''}` }
-        : { level: 'INFO', message: `${MOVE_LABEL[e.command]}（${e.goal}）が完了しました` };
+        ? { level: 'ERROR', message: `${MOVE_LABEL[e.command]}（${e.goal || '行き先不明'}）に失敗しました`, details }
+        : { level: 'INFO', message: `${MOVE_LABEL[e.command]}（${e.goal}）が完了しました`, details };
+    }
     case 'TASK_ACKNOWLEDGED':
       return { level: 'INFO', message: `車両 ${vehicleId} がタスク [${e.title}] を受け取りました` };
     case 'TASK_ACK_TIMEOUT':

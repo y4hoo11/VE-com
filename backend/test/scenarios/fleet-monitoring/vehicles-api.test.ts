@@ -198,8 +198,8 @@ test('（今の動き）車両の記録の一覧：絞り込み・新しい順�
   expect((await viewer.get<unknown[]>('/logs?limit=0')).body).toHaveLength(1);
 });
 
-test('（今の動き）車両の記録の一覧：level・日時が読めなければ 400', async () => {
+test('FLEET-114 重さが知らない値・期間の始まりが日時として読めない頼みは断る', async () => {
   const viewer = await world.api.loginAs('VIEWER');
-  expect(await viewer.get('/logs?level=DEBUG')).toEqual({ status: 400, body: { error: 'level は INFO / WARN / ERROR のいずれかです' } });
-  expect(await viewer.get('/logs?from=yesterday')).toEqual({ status: 400, body: { error: 'from / to の日時が読めません' } });
+  expect(await viewer.get('/logs?level=DEBUG')).toEqual({ status: 400, body: { error: '重さは「お知らせ」「警告」「異常」のどれかです' } });
+  expect(await viewer.get('/logs?from=yesterday')).toEqual({ status: 400, body: { error: '期間の日時が読めません' } });
 });

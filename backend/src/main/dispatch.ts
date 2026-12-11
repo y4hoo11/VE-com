@@ -55,7 +55,9 @@ function createDispatch() {
   });
   const waypoints = makeWaypoints((mapId, name) => map.waypoints.find(mapId, name));
   const commands = new MqttVehicleCommands(mqttClient);
-  const vehicleLog = new SocketVehicleLog((vehicleId, level: LogLevel, message) => recordVehicleLog(vehicleLogWriter, { vehicleId, level, message }));
+  const vehicleLog = new SocketVehicleLog((vehicleId, level: LogLevel, message, details) =>
+    recordVehicleLog(vehicleLogWriter, { vehicleId, level, message, ...(details ? { details } : {}) }),
+  );
   const notifier = new SocketDispatchNotifier({
     broadcastTasksChanged: () => socketServer.broadcast('tasks:changed'),
     broadcastVehicleUpdate: (update) => socketServer.broadcast('vehicle:update', update),

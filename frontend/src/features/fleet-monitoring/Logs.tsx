@@ -201,7 +201,7 @@ export function Logs() {
             ))}
           </tbody>
         </table>
-        {!list.length && !loading && <div className="py-12 text-center text-slate-400">条件に合うログはありません</div>}
+        {!list.length && !loading && <div className="py-12 text-center text-slate-400">条件に合う車両の記録はありません</div>}
       </Card>
       {total > PAGE_SIZE && (
         <div className="flex items-center justify-center gap-2 text-sm">

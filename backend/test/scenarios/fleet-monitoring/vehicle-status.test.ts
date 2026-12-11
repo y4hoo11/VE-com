@@ -13,8 +13,8 @@ const world = setupScenario();
 
 const OFFLINE_AFTER_MS = 5000;
 const LOG_BACK_ONLINE = '通信が戻ったため、オンラインに戻しました';
-const LOG_PC1_LOST = 'PC1 との接続が切れたため、オフラインにしました';
-const LOG_HEARTBEAT_LOST = `通信が${OFFLINE_AFTER_MS / 1000}秒以上届かないため、オフラインにしました`;
+const LOG_PC1_LOST = '自律走行PC との接続が切れたため、オフラインにしました';
+const LOG_HEARTBEAT_LOST = `定期報告が${OFFLINE_AFTER_MS / 1000}秒以上届かないため、オフラインにしました`;
 
 const vehicle = (id: string) => testDb().vehicle.findUnique({ where: { id } });
 const logsOf = async (id: string) =>

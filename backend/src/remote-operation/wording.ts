@@ -38,8 +38,8 @@ export const COMMAND_REFUSALS: Record<CommandRefusal, string> = {
   VEHICLE_HAS_TASK: 'タスクを実行中です。先にタスクを中止してください',
 };
 
-export const DRIVE_NOT_DELIVERED = 'MQTTブローカーに接続されていないため、操縦の命令が車両に届いていません';
-export const COMMAND_NOT_DELIVERED = 'MQTTブローカーに接続されていないため、命令がまだ車両に届いていません';
+export const DRIVE_NOT_DELIVERED = '車両との通信網につながっていないため、操縦の命令が車両に届いていません';
+export const COMMAND_NOT_DELIVERED = '車両との通信網につながっていないため、命令がまだ車両に届いていません';
 export const DRIVE_START_FAILED = '手動操縦を始められませんでした';
 export const DRIVE_FAILED = '手動操縦の命令を送れませんでした';
 export const COMMAND_FAILED = '命令を送れませんでした';
