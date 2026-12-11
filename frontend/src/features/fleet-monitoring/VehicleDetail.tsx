@@ -7,7 +7,7 @@ import { VehiclePanel } from './Drawer';
 import { Camera } from './Camera';
 import { MapView } from '../map/MapView';
 import { SonarView } from './SonarView';
-import { LINEAR_DEFAULT, LINEAR_MAX, LINEAR_MIN, LINEAR_STEP, TURN_DEFAULT, TURN_SPEEDS, clampLinear, driveVelocity, type DriveKey } from './manualDriveSpeed';
+import { DRIVE_SEND_MS, LINEAR_DEFAULT, LINEAR_MAX, LINEAR_MIN, LINEAR_STEP, TURN_DEFAULT, TURN_SPEEDS, clampLinear, driveVelocity, type DriveKey } from './manualDriveSpeed';
 import { Btn, Card, LvChip, Tag, VChip } from '../../shared/ui/ui';
 import { cx, fmtT } from '../../shared/ui/uiUtils';
 
@@ -112,7 +112,6 @@ export function VehicleDetail() {
 // ---------------------------------------------------------------
 const KEY_OF: Record<string, DriveKey> = { KeyW: 'W', KeyA: 'A', KeyS: 'S', KeyD: 'D' };
 // 前後の速さはスライダー、曲がる速さは3段階（manualDriveSpeed.ts。REMOTE-031・071）
-const SEND_MS = 200;
 
 // 自動で戻る異常（自己位置を見失った・障害物で進めないなど）。手で動かして立て直せるよう、操縦は許す。
 // サーバー（packages/domain/src/safety/emergency.ts の RECOVERABLE_EMERGENCY_CODES）と同じ一覧
@@ -188,7 +187,7 @@ function ManualDrive({ v }: { v: Vehicle }) {
         setKeys(new Set());
         toast(`手動操縦を止めました: ${r.error}`, 'error');
       });
-    }, SEND_MS);
+    }, DRIVE_SEND_MS);
 
     return () => {
       clearInterval(timer);

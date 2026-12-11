@@ -61,3 +61,6 @@ backend/.stryker-tmp/
 
 # Claude Code のエージェントが使う作業用のフォルダ（worktree）
 .claude/worktrees/
+
+# Claude のデスクトップアプリが出力ファイルを置くフォルダ（リポジトリに入れない）
+Claude outputs/

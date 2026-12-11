@@ -38,11 +38,14 @@ export const COMMAND_REFUSALS: Record<CommandRefusal, string> = {
   VEHICLE_HAS_TASK: 'タスクを実行中です。先にタスクを中止してください',
 };
 
-export const DRIVE_NOT_DELIVERED = 'MQTTブローカーに接続されていないため、操縦の命令が車両に届いていません';
-export const COMMAND_NOT_DELIVERED = 'MQTTブローカーに接続されていないため、命令がまだ車両に届いていません';
+export const DRIVE_NOT_DELIVERED = '車両との通信網につながっていないため、操縦の命令が車両に届いていません';
+export const COMMAND_NOT_DELIVERED = '車両との通信網につながっていないため、命令がまだ車両に届いていません';
 export const DRIVE_START_FAILED = '手動操縦を始められませんでした';
 export const DRIVE_FAILED = '手動操縦の命令を送れませんでした';
 export const COMMAND_FAILED = '命令を送れませんでした';
+
+/** 地点へ移動の行き先が、使用する地図に無い（REMOTE-079。タスクを作るときの DISPATCH-135 と同じ形の文） */
+export const unknownWaypointText = (target: string, mapId: string) => `行き先「${target}」が地図 ${mapId} にありません`;
 
 /** 命令の説明（記録に残す） */
 export function commandDescription(c: VehicleCommand): string {

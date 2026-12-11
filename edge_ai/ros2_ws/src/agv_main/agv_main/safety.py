@@ -109,6 +109,9 @@ class SafetyGuard:
         self.creep_after = float(cfg.get("creep_after_s", 5.0))
         self.creep_thr = float(cfg.get("creep_throttle", 0.1))      # RobotCore が creep_speed [m/s] から計算して入れる
         self.creep_min_d = float(cfg.get("creep_min_distance", 0.05))
+        # 減速しても、これより弱いスロットルにはしない（モーターが回らなくなり「回る→止まる」を繰り返すため。
+        # RobotCore が speed_model の min_speed から計算して入れる。0 なら下限なし）。2026-12-10 から
+        self.min_thr = float(cfg.get("min_throttle", 0.0))
         self._creep_since: float | None = None    # 障害物で止まって、同じ向きに押し続けはじめた時刻
         self._creep_dir = 0
         self._creep_clear: float | None = None
@@ -242,7 +245,10 @@ class SafetyGuard:
         if clearance < slow_d:
             span = max(1e-3, (self.slow_d - self.stop_d) * k_curve)
             k = max(0.4, min(1.0, (clearance - stop_d) / span))
-            res = SafetyResult(steer, throttle * k, SLOW, f"{side}障害物で減速 {clearance:.2f}m", clearance, events)
+            # もともと一番遅い速さなら、それ以上は弱めない（弱めるとモーターが止まってしまう）
+            slowed = max(abs(throttle) * k, min(abs(throttle), self.min_thr))
+            res = SafetyResult(steer, math.copysign(slowed, throttle), SLOW, f"{side}障害物で減速 {clearance:.2f}m",
+                               clearance, events)
         else:
             res = SafetyResult(steer, throttle, CLEAR, "", clearance, events)
         return self._finish(res, now)
