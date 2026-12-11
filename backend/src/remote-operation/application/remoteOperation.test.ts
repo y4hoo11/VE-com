@@ -19,6 +19,7 @@ function world(opts: { status?: VehicleStatus | null; tasks?: number; recoverabl
     sessions: { get: (id: string) => sessions.get(id), set: (s: DriveSession) => void sessions.set(s.vehicleId, s), delete: (id: string) => void sessions.delete(id), all: () => [...sessions.values()] },
     vehicles: { findStatus: async () => state.status, countActiveTasks: async () => state.tasks },
     emergency: { allowsRecovery: async () => state.recoverable },
+    map: { activeMapId: async () => 'demo_map', hasWaypoint: (_m: string, name: string) => name !== 'Dock-Z' },
     commands: {
       isConnected: () => opts.connected ?? true,
       manualDrive: (id: string, l: number, a: number) => void sent.push([id, l, a]),
