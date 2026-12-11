@@ -233,6 +233,27 @@ class TestSafety(unittest.TestCase):
             self.assertEqual(states[-1], CREEP, keys)
             self.assertEqual(math.copysign(1, d.throttle), sign, keys)
 
+    def test_steer_rate_limit(self):
+        """ハンドルは 1 秒あたり max_steer_rate（1.5）までしか動かない（急にいっぱいまで切らない）"""
+        core = RobotCore(copy.deepcopy(ROBOT_DEFAULTS))
+        core.set_scan([float("inf")] * 360, -math.pi, 2 * math.pi / 360, 1000.0)
+        t, steers = 1000.0, []
+        for _ in range(20):                       # 1 秒（20Hz）
+            t += 0.05
+            core.set_cmd_vel(0.2, 2.0, t)          # いっぱいまで左に切る指令
+            core.points, core.scan_time = np.empty((0, 2)), t
+            steers.append(core.step(t).steer)
+        self.assertEqual(steers, sorted(steers))
+        self.assertAlmostEqual(steers[0], 0.0)    # 1 回目は時間 0 なので動かない
+        self.assertAlmostEqual(steers[1], 0.075, places=3)   # 0.05 秒で 1.5 × 0.05
+        self.assertAlmostEqual(steers[-1], 1.0)   # 0.67 秒でいっぱい
+        c = copy.deepcopy(ROBOT_DEFAULTS)
+        c["vehicle"]["max_steer_rate"] = 0.0      # 0 なら上限なし
+        core = RobotCore(c)
+        core.set_cmd_vel(0.2, 2.0, 1000.0)
+        core.points, core.scan_time = np.empty((0, 2)), 1000.0
+        self.assertAlmostEqual(core.step(1000.0).steer, 1.0)
+
     def test_reverse_scale(self):
         """後退は前進の reverse_scale（0.65）の速さ。いちばん遅い速さの引き上げより後でかける"""
         sm = SpeedModel({"deadband": 0.06, "gain_mps": 2.4, "min_speed": 0.08, "reverse_scale": 0.65})

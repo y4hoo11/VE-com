@@ -165,7 +165,7 @@ MQTT と Socket.IO は、受信が入口、送信が出口と、両方に出て�
   | 受け取りが確かめられず割り当て待ちに戻したタスクと、戻した時刻（DISPATCH-028・029） | `dispatch/application/assignAck.ts` | 消える。そのあとその車両から届く進捗は、担当でない車両の進捗として無視し、開発者向けの記録に警告を残す（DISPATCH-076）。戻すかどうか（DISPATCH-027）は DB の履歴の時刻で決めるので、消えない |
   | 取り消し・手で完了・失敗にして中止の命令を送ったタスクと、送った時刻・中止の知らせが届いたか（DISPATCH-039〜042・105〜107。1 時間で忘れる） | `dispatch/application/cancelAck.ts` | 消える。そのあとその車両から届く実行中・取り消し済みの進捗は、終わったタスクの進捗として黙って無視する（届いていない警告も出ない）。取り消したあとの完了の知らせ（DISPATCH-043）は DB だけで決めるので、消えても完了にする |
   | 緊急停止のラッチ | `safety/outbound/inMemoryEmergencyCauses.ts`（覚え方は `safety/application/emergencyLatch.ts`） | ログの文字列から一部を戻す（上の表の問題。#63 で SAFETY-001〜004 が @ready になった：再起動しても時間がたっても、解除されるまで覚えておく） |
-  | 地点の一覧 | `map/outbound/yamlWaypointFiles.ts` | ファイルから読み直す |
+  | 地点の一覧 | DB に持つ地点（管理者が直した地図）は `map/application/waypointEditing.ts`、まだ直していない地図は `map/outbound/yamlWaypointFiles.ts` | 起動のときに DB から読み直す（地点を引くのは同期なので、DB の中身を覚えておく。spec/map/waypoint-editing.feature）。ファイルは読み直す |
   | 【仮】テスト用に手動でオンラインにした車両 | `fleet-monitoring/outbound/inMemoryStores.ts` の `InMemoryTestOnline` | 消える。その車両は telemetry が無ければオフラインになる |
   | MQTT の受信の列（まだ処理していないメッセージ） | `shared/mqttInbox.ts`・`shared/keyedSerialQueue.ts` | 消える（たまっていた分は処理されない） |
 
@@ -417,7 +417,7 @@ frontend/src/
 
 - **済み（SETTINGS-065）**：設定項目の一覧（ラベル・ランク・既定値・範囲）と値のチェックは、domain の `SETTING_ITEMS`・`checkSettingValue`・`checkBatteryOrder` を backend・画面・デモが使う。画面の `frontend/src/shared/store/data.ts` は、domain の表に画面だけが使うこと（単位・刻み・入力のしかた）を足して作る。断る文は、backend の `settings/wording.ts` と画面の `shared/store/settingValue.ts` に同じ文を置く（文は共有しない。下の方針）
 - 承認の数のルールが `approvalsNeeded`（domain。backend が使う）と `needApprovals`（frontend）の両方にある
-- 緊急停止の原因の分類が3か所にある。backend（`packages/domain/src/safety/emergency.ts` の `RECOVERABLE_EMERGENCY_CODES`。frontend はまだ使っていない）と frontend の `VehicleDetail.tsx` の `RECOVERABLE` は「自動で戻る原因」の一覧で、frontend の `data.ts` の `LATCHED` は反対の「ラッチする原因」の一覧
+- **済み（SAFETY-020・FLEET-009）**：緊急停止の原因の分類は、domain の `RECOVERABLE_EMERGENCY_CODES`・`isRecoverableEmergencyCode`（自動で戻る原因 8 つ）を backend と画面（`VehicleDetail.tsx`・`store.ts`）が使う。一覧に無い原因は、解除の操作が要る側に倒す
 
 方針：
 

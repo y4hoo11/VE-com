@@ -4,11 +4,12 @@
 // 運行の設定（バッテリーのしきい値）はサーバーに保存し、全端末で共有する。
 // 設定の変更は、申請・承認・サイン付きの変更を通す（下の「設定変更の申請」）。
 import { useSyncExternalStore } from 'react';
+import { isRecoverableEmergencyCode } from '@ve-con/domain';
 import { isAxiosError } from 'axios';
 import { api } from '../api/api';
 import { emitWithAck, socket } from '../api/socket';
 import { demoOn, resetDemo, setDemoEnabled, setDemoUser } from '../api/demo'; // 【仮】デモモード
-import { DEFAULT_MAP_ID, hasMap, setActiveMap } from './map';
+import { DEFAULT_MAP_ID, hasMap, MAP_IDS, setActiveMap, setMapWaypoints, type ServerWaypoint } from './map';
 import {
   approvalsOf,
   ERR,
@@ -22,7 +23,6 @@ import {
   type Rank,
   type ReqStatus,
   isFree,
-  LATCHED,
   pathLen,
   wpByName,
   WAYPOINTS,
@@ -396,7 +396,7 @@ function makeErr(v: Vehicle, reason?: string | null, code?: string | null, sourc
   v.err = {
     code: c,
     reason: reason || (typeof d.reason === 'string' ? d.reason : '') || log?.message || '異常が発生しました',
-    latched: LATCHED.has(c) || !(c in ERR),
+    latched: !isRecoverableEmergencyCode(c), // 解除の操作が要るのは、Web からの緊急停止と原因が分からない異常（一覧に無い原因も。SAFETY-020）
     source: source || (typeof d.source === 'string' ? d.source : '') || '—',
     at: log?.at ?? now(),
   };
@@ -472,8 +472,23 @@ export async function loadTaskHistory(id: string) {
   }
 }
 
+/**
+ * 管理者が直した地図の地点を、運行管理システムから読んで入れ替える（spec/map/waypoint-editing.feature）。
+ * まだ一度も直していない地図（版 0）は、今までどおり地点のファイルの中身を使う
+ */
+async function loadMapWaypoints(mapId: string) {
+  try {
+    const { data } = await api.get<{ revision: number; waypoints: ServerWaypoint[] }>(`/maps/${encodeURIComponent(mapId)}/waypoints`);
+    if (data.revision > 0) setMapWaypoints(mapId, data.waypoints);
+  } catch {
+    // 読めなければ、地点のファイルの中身のまま
+  }
+}
+
 async function reloadAll() {
   loadAccount(); // 失敗しても、ほかの表示は続ける
+  // 失敗しても、ほかの表示は続ける。読めたら描き直す
+  void Promise.all(MAP_IDS.map(loadMapWaypoints)).then(() => emit());
   try {
     await Promise.all([loadVehicles(), loadTasks(), loadLogs(), loadSettings()]);
     relink();
@@ -688,6 +703,15 @@ function listen() {
   // マーカーの位置が直された（spec/map/marker-editing.feature）。知らせを出すのと地図の読み直しは features/map/markers.ts
   on('markers:changed', (e: unknown) => {
     window.dispatchEvent(new CustomEvent('vecom:markers-changed', { detail: e }));
+  });
+
+  // 地点が直された（spec/map/waypoint-editing.feature）。全員の地図の表示を切り替える。知らせを出すのは features/map/waypoints.ts
+  on('waypoints:changed', (e: unknown) => {
+    const mapId = (e as { mapId: string }).mapId;
+    void loadMapWaypoints(mapId).then(() => {
+      emit();
+      window.dispatchEvent(new CustomEvent('vecom:waypoints-changed', { detail: e }));
+    });
   });
 
   // 車両の登録・削除

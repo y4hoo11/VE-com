@@ -5,12 +5,23 @@
 // これらは原因が消えれば自動で戻る（docs/agv_protocol.md 2-3 の「ラッチしない」）。
 // 見失ったときに一番必要な「現在地の設定（SET_POSE）」と「手動操縦」まで止めてしまわないよう、
 // 原因がすべて自動で戻るもののときだけ、ERROR でも送れるようにする。
-// 緊急停止（WEB_ESTOP・ESTOP_BUTTON など解除操作が必要なもの）や、原因が分からない ERROR では送らない。
-//
-// 注意：frontend の分類（VehicleDetail.tsx の RECOVERABLE・data.ts の LATCHED）とは食い違いがある。ここは backend の今の分類のまま（docs/architecture.md の 12.1）
+// 緊急停止（WEB_ESTOP）や、原因が分からない ERROR（原因が付いていない・一覧に無い原因。ESTOP_BUTTON も含む）では送らない。
+// 分け方は SAFETY-020（2026-12-03 に決めた）：解除の操作が要るのは、Web からの緊急停止と原因が分からない異常だけ
 
-/** 自動で戻る原因（ラッチしない）。これだけのときは、ERROR でも現在地の設定・手動操縦を許す */
-export const RECOVERABLE_EMERGENCY_CODES: readonly string[] = ['LOCALIZATION_LOST', 'BLOCKED', 'US_STOP', 'COMM_LOST'];
+/**
+ * 自動で戻る原因（ラッチしない。SAFETY-020 の 8 つ）。これだけのときは、ERROR でも現在地の設定・手動操縦を許す。
+ * 車両が異常以外を知らせたら忘れる（FLEET-003）
+ */
+export const RECOVERABLE_EMERGENCY_CODES: readonly string[] = [
+  'LOCALIZATION_LOST', // 自己位置を見失った
+  'BLOCKED', // 障害物で進めない
+  'US_STOP', // 超音波のセンサーで止まった
+  'COMM_LOST', // 自律走行PC からの走行の指令が途切れた
+  'LIDAR_FAIL', // 周りを測るセンサーの故障
+  'IMU_FAIL', // 向きを測るセンサーの異常
+  'PCA_FAIL', // 車体の出力回路の異常
+  'ESP32_LOST', // 車体の制御装置と通信できない
+];
 
 /** 原因が無い知らせを表すコード（解除が必要な側に倒す） */
 export const UNKNOWN_EMERGENCY_CODE = 'UNKNOWN';
@@ -33,6 +44,15 @@ export function addEmergencyCause(causes: ReadonlySet<string> | undefined, code:
   const next = new Set(causes ?? []);
   next.add(emergencyCodeOf(code));
   return next;
+}
+
+/**
+ * 車両が異常以外を知らせたあとに残す原因（FLEET-003・009）。自動で戻る原因は消えたので忘れ、解除の操作が要る原因は解除されるまで残す。
+ * 何も残らなければ null
+ */
+export function causesAfterRecovered(causes: ReadonlySet<string> | undefined): Set<string> | null {
+  const rest = new Set([...(causes ?? [])].filter((c) => !isRecoverableEmergencyCode(c)));
+  return rest.size ? rest : null;
 }
 
 /**

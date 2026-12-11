@@ -30,6 +30,7 @@ const record = (over: Partial<VehicleRecord> = {}): VehicleRecord => ({
 
 function world(initial: VehicleStatus | null = 'IDLE') {
   const trace: string[] = [];
+  const latched = new Set<string>();
   let current: VehicleRecord | null = initial ? record({ status: initial }) : null;
   const upserts: { change: unknown; create: unknown }[] = [];
   const repos: FleetRepositories = {
@@ -58,7 +59,7 @@ function world(initial: VehicleStatus | null = 'IDLE') {
     vehicles,
     pendingMoves: { set: (id: string, p: boolean) => void pending.set(id, p), get: (id: string) => pending.get(id) ?? null },
     testOnline: { set: (id: string, on: boolean) => void (on ? testOnline.add(id) : testOnline.delete(id)), list: () => [...testOnline] },
-    emergency: { forgetAll: () => void trace.push('forget') },
+    emergency: { forgetRecovered: () => void trace.push('forget'), hasLatched: (id: string) => latched.has(id) },
     vehicleLog: {
       write: async (vehicleId: string, event: FleetLogEvent) => {
         trace.push(`log:${event.kind}`);
@@ -69,7 +70,7 @@ function world(initial: VehicleStatus | null = 'IDLE') {
     events: { publish: (list: readonly FleetEvent[]) => list.forEach((e) => (trace.push(`event:${e.type}`), events.push(e))) },
     clock: { now: () => NOW },
   };
-  return { trace, deps, events, logs, pending, testOnline, upserts, vehicles, get current() { return current; } };
+  return { trace, deps, events, logs, pending, testOnline, upserts, vehicles, latched, get current() { return current; } };
 }
 
 describe('定期報告（receiveTelemetry）', () => {
@@ -100,6 +101,24 @@ describe('定期報告（receiveTelemetry）', () => {
     const w = world('ERROR');
     await receive(w, 'A', { status: 'ERROR' });
     expect(w.trace).toEqual(['|', 'read', 'upsert', 'event:VehicleCopyChanged']);
+  });
+
+  test('FLEET-009 解除の操作が要る異常を覚えていれば、異常以外が届いても異常停止中のままにし、続けて届いても記録は1回だけ', async () => {
+    const w = world('ERROR');
+    w.latched.add('A');
+    const t = makeReceiveTelemetry(w.deps);
+    for (const status of ['IDLE', 'IDLE']) {
+      t.arrived('A', { status });
+      await t.write({ vehicleId: 'A', message: { status }, telemetry: undefined });
+    }
+    expect(w.current?.status).toBe('ERROR');
+    expect(w.upserts.map((u) => (u.change as { status?: unknown }).status)).toEqual([undefined, undefined]);
+    expect(w.logs).toEqual([{ kind: 'KEPT_IN_EMERGENCY', vehicleName: '車両A' }]);
+    expect(w.trace).not.toContain('event:VehicleStatusReported');
+    // 解除されて異常以外が届いたら、そのまま写す。もう一度ラッチして異常以外が届けば、また記録に残す
+    w.latched.delete('A');
+    await t.write({ vehicleId: 'A', message: { status: 'IDLE' }, telemetry: undefined });
+    expect(w.current?.status).toBe('IDLE');
   });
 
   test('通信断から戻したら、写しを知らせてから記録に残す', async () => {

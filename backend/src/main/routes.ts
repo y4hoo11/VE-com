@@ -80,6 +80,13 @@ router.post('/maps/:mapId/markers', requireRole('ADMIN'), markersApi.add);
 router.put('/maps/:mapId/markers/:markerId', requireRole('ADMIN'), markersApi.update);
 router.delete('/maps/:mapId/markers/:markerId', requireRole('ADMIN'), markersApi.remove);
 
+// 地点（地図ごと）：見るのはだれでも、直すのは管理者だけ（spec/map/waypoint-editing.feature の MAP-051）
+const waypointsApi = map.waypointHttpHandlers;
+router.get('/maps/:mapId/waypoints', waypointsApi.list);
+router.post('/maps/:mapId/waypoints', requireRole('ADMIN'), waypointsApi.add);
+router.put('/maps/:mapId/waypoints/:name', requireRole('ADMIN'), waypointsApi.update);
+router.delete('/maps/:mapId/waypoints/:name', requireRole('ADMIN'), waypointsApi.remove);
+
 router.get('/settings', settingsApi.getSettings);
 router.post('/settings/direct', requireRole('ADMIN'), settingsApi.direct);
 

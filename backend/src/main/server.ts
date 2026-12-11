@@ -19,7 +19,7 @@ import { fleetMonitoring } from './fleetMonitoring';
 import { remoteOperation } from './remoteOperation';
 import { log } from '../shared/log';
 
-/** Express の app と HTTP サーバーを作り、通信と見回りを始める。listen はしない */
+/** Express の app と HTTP サーバーを作り、通信と見回りを始める。listen はしない。ready は、DB に持っている地点を読み終えたら終わる */
 export function startBackend() {
   const app = express();
   const httpServer = createServer(app);
@@ -68,6 +68,8 @@ export function startBackend() {
   inbox.on('clearance', fleet.clearance);
   inbox.on('map', fleet.map);
   inbox.init();
+  // DB に持っている地点を読んで覚える（地点を引くのは同期なので。読めなければ地点のファイルを使い、直すときは版の違いで断る）
+  const ready = map.loadWaypoints().catch((err) => log.error({ event: 'DB_UNREACHABLE', msg: '起動のとき、DB の地点を読めなかった', err }));
   // 購読のあとに、使う地図を配る（シナリオのテストは、地図が届いたことで購読が済んだと判断する）
   map.startPublishing();
 
@@ -78,7 +80,7 @@ export function startBackend() {
   dispatch.ackWatcher.start();
   remoteOperation.watcher.start();
 
-  return { app, httpServer };
+  return { app, httpServer, ready };
 }
 
 /** 見回りを止め、HTTP・MQTT・DB の接続を閉じる（テストで backend を閉じるとき） */

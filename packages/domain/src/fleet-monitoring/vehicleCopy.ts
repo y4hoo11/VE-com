@@ -12,6 +12,8 @@ export interface TelemetryStatusUpdate {
   next: VehicleStatus | undefined;
   /** 通信断から戻した（記録に残す） */
   backOnline: boolean;
+  /** 異常以外が届いたが、解除の操作が要る異常なので異常停止中のままにした（記録に残す。FLEET-009） */
+  keptInEmergency: boolean;
 }
 
 /** 定期報告が、異常の原因が消えたこと（異常以外の状態）を知らせているか（ラッチしない異常から自動で戻った） */
@@ -24,13 +26,18 @@ export function telemetryClearsEmergency(sent: unknown): boolean {
  *   - 届いた状態があれば、そのまま写す
  *   - 状態の無い報告（車体の安全装置・ラズパイ）は、状態を変えない。通信断からも戻さない（FLEET-005）
  *     自律走行PC が止まっていても届くため。通信断から戻すのは、自律走行PC からの状態の入った報告だけ（FLEET-008）
+ *   - 異常停止中の車両が異常以外を知らせても、解除の操作が要る異常を覚えていれば、異常停止中のままにする（FLEET-009）。
+ *     自律走行PC は緊急停止を自分のメモリにしか覚えておらず、再起動すると待機中と知らせてくるため。自然に戻る異常だけなら、届いた状態にする（FLEET-003）
  * 異常の原因が消えたか（異常以外が届いた）は telemetryClearsEmergency（届いたその場で見る）
- * prev は今の写しの状態（未登録なら null）
+ * prev は今の写しの状態（未登録なら null）。latched は、解除の操作が要る異常を覚えているか
  */
-export function telemetryStatusUpdate(prev: VehicleStatus | null, sent: unknown): TelemetryStatusUpdate {
+export function telemetryStatusUpdate(prev: VehicleStatus | null, sent: unknown, latched = false): TelemetryStatusUpdate {
   const sentStatus = isVehicleStatus(sent) ? sent : undefined;
+  if (latched && prev === VehicleStatus.ERROR && sentStatus !== undefined && sentStatus !== VehicleStatus.ERROR) {
+    return { next: undefined, backOnline: false, keptInEmergency: true };
+  }
   const backOnline = prev === VehicleStatus.OFFLINE && sentStatus !== undefined && sentStatus !== VehicleStatus.OFFLINE;
-  return { next: sentStatus, backOnline };
+  return { next: sentStatus, backOnline, keptInEmergency: false };
 }
 
 /**

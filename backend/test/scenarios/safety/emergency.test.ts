@@ -3,7 +3,7 @@
 // ここでは、仕様に書かない作り（受信の列・DB の待ち・記録からの読み直し）も含めて、今の動きを固定する。
 // 緊急停止を押す・解除するシナリオ（FLEET-030〜035）は fleet-monitoring/vehicle-status.test.ts にある。
 // ここでは、緊急停止の命令の中身、ラッチの覚え方（原因の分類・解除で忘れるもの・再起動したあとに記録から読み直すもの）を確かめる。
-// 原因の分類は、自動で戻る原因（LOCALIZATION_LOST・BLOCKED・US_STOP・COMM_LOST）だけのときに、現在地の設定と手動操縦を許すかで外から見る。
+// 原因の分類（SAFETY-020）は、自動で戻る原因（LOCALIZATION_LOST・BLOCKED・US_STOP・COMM_LOST・LIDAR_FAIL・IMU_FAIL・PCA_FAIL・ESP32_LOST）だけのときに、現在地の設定と手動操縦を許すかで外から見る。
 // 外の窓口（MQTT・画面の Socket.IO・DB）だけを通す（docs/architecture.md の 16.1）
 //
 // 書いていないもの：
@@ -112,8 +112,8 @@ test('（今の動き）同じ車両の定期報告が DB で待たされてい�
   expect(task).toMatchObject({ status: 'PENDING', assignedVehicleId: null });
 });
 
-test.each([['LOCALIZATION_LOST'], ['BLOCKED'], ['US_STOP'], ['COMM_LOST']])(
-  '（今の動き）自動で戻る原因（%s）だけの異常停止中は、現在地の設定と手動操縦を許す',
+test.each([['LOCALIZATION_LOST'], ['BLOCKED'], ['US_STOP'], ['COMM_LOST'], ['LIDAR_FAIL'], ['IMU_FAIL'], ['PCA_FAIL'], ['ESP32_LOST']])(
+  'SAFETY-020 自動で戻る原因（%s）だけの異常停止中は、解除待ちとみなさず、現在地の設定と手動操縦を許す',
   async (code) => {
     const id = `S-recoverable-${code}`;
     await givenVehicle({ id, status: VehicleStatus.RUNNING });
@@ -128,11 +128,11 @@ test.each([['LOCALIZATION_LOST'], ['BLOCKED'], ['US_STOP'], ['COMM_LOST']])(
 );
 
 test.each([
-  ['ラッチする原因（ESTOP_BUTTON）', ['ESTOP_BUTTON']],
+  ['一覧に無い原因（ESTOP_BUTTON）', ['ESTOP_BUTTON']],
   ['Web からの緊急停止（WEB_ESTOP）', ['WEB_ESTOP']],
   ['原因の無い知らせ', [undefined]],
   ['自動で戻る原因とラッチする原因が両方ある', ['LOCALIZATION_LOST', 'ESTOP_BUTTON']],
-])('（今の動き）%s の異常停止中は、現在地の設定も手動操縦も断る', async (_label, codes) => {
+])('SAFETY-020 %s の異常停止中は、解除待ちとみなし、現在地の設定も手動操縦も断る', async (_label, codes) => {
   const id = `S-latched-${codes.join('-')}`;
   await givenVehicle({ id, status: VehicleStatus.RUNNING });
   await errorBy(id, codes);
@@ -156,17 +156,17 @@ test('（今の動き）解除で忘れるのはラッチする原因だけ。�
   expect(await setPose(screen, id)).toEqual({ ok: true });
 });
 
-test('（今の動き）異常以外を知らせたら原因を全部忘れる。そのあとの原因の分からない異常停止中は、記録から読み直す', async () => {
+test('（今の動き）異常以外を知らせたら自動で戻る原因を忘れる。そのあとの原因の分からない異常停止中は、記録から読み直す', async () => {
   const id = 'S-forget';
   await givenVehicle({ id, status: VehicleStatus.RUNNING });
-  await errorBy(id, ['ESTOP_BUTTON']);
+  await errorBy(id, ['LIDAR_FAIL']);
   await world.vehicles.telemetry(id, { status: VehicleStatus.IDLE });
   await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE));
-  // 原因を知らせずに異常停止中を知らせた。覚えている原因が無いので、記録（10分以内の異常）から読み直す → ESTOP_BUTTON は解除していないので断る
+  // 原因を知らせずに異常停止中を知らせた。覚えている原因が無いので、記録（10分以内の異常）から読み直す → LIDAR_FAIL は自動で戻る原因なので許す
   await world.vehicles.telemetry(id, { status: VehicleStatus.ERROR });
   await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.ERROR));
   const { screen } = await operatorScreen();
-  expect(await setPose(screen, id)).toEqual(REFUSED_COMMAND);
+  expect(await setPose(screen, id)).toEqual({ ok: true });
 });
 
 // ---- backend が覚えていない車両（再起動したあとの代わり）は、DB の記録から原因を読み直す ----

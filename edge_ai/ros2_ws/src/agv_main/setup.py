@@ -40,6 +40,7 @@ setup(
             'esp32_console = agv_main.esp32_console:main',
             'wasd_teleop = agv_main.wasd_teleop:main',
             'drive_window = agv_main.drive_window:main',
+            'speed_check = agv_main.speed_check:main',   # 速さの換算（gain_mps）を LiDAR で実測する
         ],
     },
 )
