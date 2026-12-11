@@ -6,6 +6,7 @@
 購読:
   agv/command       String(JSON)   mqtt_bridge が Web から受けたコマンド
   agv/map_config    String(JSON)   使う地図 {"mapId"}（ラッチ。mqtt_bridge が agv/config/map から）
+  agv/waypoints_config String(JSON) 地図ごとの地点の一覧（mqtt_bridge が agv/config/waypoints/<地図名> から。MAP-053〜055）
   emergency_stop    Bool           緊急停止の状態（ラッチ）
   agv/safety        String(JSON)   ラズパイの安全ガードの状態
   amcl_pose         PoseWithCovarianceStamped  AMCL の推定（確からしさに使う）
@@ -43,16 +44,16 @@ from tf2_ros import Buffer, TransformListener
 
 from .mission import MissionLogic
 from .nav_client import Nav2Client
-from .waypoints import Pose2D, WaypointBook, parse_pose
+from .waypoints import BAD, SAME, MapWaypoints, Pose2D, WaypointBook, parse_pose
 
-from agv_main.ros_utils import EVENTS, LATCHED, declare_tree, json_msg, parse_json, quat_to_yaw  # 同じワークスペースの小物
+from agv_main.ros_utils import EVENTS, LATCHED, PER_MAP_LATCHED, declare_tree, json_msg, parse_json, quat_to_yaw  # 同じワークスペースの小物
 
 DEFAULTS = {
     "agv_id": "AGV-01",
     "map_id": "demo_map",                     # 起動ファイルが map:= のファイル名で上書きする
     "map_locked": False,                      # 起動時に map:= を指定した（開発用）→ Web からの地図の切り替え（SET_MAP）を受けない
     "maps_dir": "",                           # 切り替え先の地図 <maps_dir>/<mapId>.yaml。空なら agv_navigation の maps
-    "waypoints_file": "",                     # 空なら config/waypoints/<map_id>.yaml、無ければ config/waypoints.yaml
+    "waypoints_file": "",                     # 開発用: 起動時の地図の地点をこのファイルにする。空なら config/waypoints/<map_id>.yaml（無ければ地点は無い）
     "frames": {"map": "map", "base": "base_link"},
     "behavior_tree": "",                      # 空なら bt_navigator の既定（nav2_params.yaml）
     "tasks": {
@@ -102,9 +103,11 @@ class MissionManager(Node):
         self.cfg = declare_tree(self, DEFAULTS)
         self.id = str(os.environ.get("AGV_ID") or self.cfg["agv_id"])
         self.map_id = str(self.cfg["map_id"])
-        wp_path = str(self.cfg["waypoints_file"]) or self._waypoints_file(self.map_id)
-        self.waypoints = WaypointBook(wp_path)
-        self.get_logger().info(f"地図 {self.map_id} ・ 地点 {len(self.waypoints.items)} 件: {wp_path}")
+        fixed = str(self.cfg["waypoints_file"])
+        self.map_waypoints = MapWaypoints(
+            lambda m: fixed if fixed and m == self.cfg["map_id"] else self._waypoints_file(m))
+        self.waypoints, wp_from = self.map_waypoints.book_for(self.map_id)
+        self.get_logger().info(f"地図 {self.map_id} ・ 地点 {len(self.waypoints.items)} 件: {wp_from}")
         fr = self.cfg["frames"]
         self.map_frame, self.base_frame = str(fr["map"]), str(fr["base"])
 
@@ -133,6 +136,8 @@ class MissionManager(Node):
 
         self.create_subscription(String, "agv/command", self._on_command, EVENTS)
         self.create_subscription(String, "agv/map_config", lambda m: self.request_map(str(parse_json(m).get("mapId") or "")), LATCHED)
+        # 地図ごとの地点の一覧。mqtt_bridge は地図ごとに1つずつ出すので、地図の数より深く残してもらう
+        self.create_subscription(String, "agv/waypoints_config", self._on_waypoints, PER_MAP_LATCHED)
         self.create_subscription(Bool, "emergency_stop", self._on_estop, LATCHED)
         self.create_subscription(String, "agv/safety", self._on_safety, LATCHED)
         self.create_subscription(PoseWithCovarianceStamped, "amcl_pose", self._on_amcl, 10)
@@ -156,6 +161,7 @@ class MissionManager(Node):
         self._map_loading = False             # Nav2 の返事待ち
         self._map_pending_said = False
         self._map_locked_said: str | None = None
+        self._wp_pending_said = False
         self._repose: list[float] = []        # 切り替え後に現在地を送り直す時刻
 
         lc = self.cfg["localization"]
@@ -169,10 +175,10 @@ class MissionManager(Node):
         self.create_timer(1.0, self._send_initial_pose_until_amcl)
         self.create_timer(0.1, self._tick)
 
-    def _waypoints_file(self, map_id: str) -> str:
-        """地図ごとの地点ファイル。その地図用が無ければ、共通の config/waypoints.yaml"""
+    def _waypoints_file(self, map_id: str) -> str | None:
+        """地図のための地点のファイル。無ければ None（共通の config/waypoints.yaml は見本なので使わない。MAP-021 と同じ）"""
         per_map = self._share_file("config", "waypoints", f"{map_id}.yaml")
-        return per_map if os.path.isfile(per_map) else self._share_file("config", "waypoints.yaml")
+        return per_map if os.path.isfile(per_map) else None
 
     def _share_file(self, *parts) -> str:
         try:
@@ -214,6 +220,38 @@ class MissionManager(Node):
             self.publish_initial_pose(todo["set_pose"])
         if todo.get("global_localize"):
             self._global_localize()
+
+    def _on_waypoints(self, msg: String) -> None:
+        got, map_id = self.map_waypoints.receive(parse_json(msg))
+        if got == BAD:
+            self.get_logger().warn(f"地図 {map_id or '?'} の地点の一覧の形が正しくないので、使いません")
+            return
+        if got == SAME:   # つなぎ直したときに届き直した同じ版
+            return
+        if map_id != self.map_id:   # 使っていない地図は覚えておき、その地図に切り替えたときに使う（MAP-055）
+            self.get_logger().info(f"地図 {map_id} の地点の一覧を受け取りました（切り替えたときに使います）")
+
+    def _swap_waypoints_when_stopped(self) -> None:
+        """使っている地図の地点の一覧が届いていたら、止まってから入れ替える（MAP-053・054）"""
+        if not self.map_waypoints.waiting(self.map_id):
+            return
+        busy = self._busy_reason()
+        got = self.map_waypoints.swap_if_stopped(self.map_id, bool(busy))
+        if got is None:
+            if not self._wp_pending_said:
+                self._wp_pending_said = True
+                self.get_logger().info(f"地点の一覧が届きました。{busy}なので、止まってから入れ替えます")
+            return
+        self._wp_pending_said = False
+        self._use_waypoints(*got)
+
+    def _use_waypoints(self, book: WaypointBook, wp_from: str) -> None:
+        self.waypoints = book
+        self.logic.waypoints = book
+        self.get_logger().info(f"地図 {self.map_id} の地点を入れ替えました（{len(book.items)} 件: {wp_from}）")
+        # 起動したときに Home が無くて現在地を決められなかったなら、届いた地点の Home から始める
+        if self._initial_pose is None and not self.amcl_seen:
+            self._initial_pose = parse_pose(self.cfg["localization"]["initial_pose"], book)
 
     def _on_estop(self, msg: Bool) -> None:
         self.estop_topic = bool(msg.data)
@@ -393,8 +431,11 @@ class MissionManager(Node):
                 self._map_want = None
                 self._map_status("FAILED", map_id, "Nav2 の地図サーバー（map_server/load_map）が使えません")
             return
-        if not self.amcl_seen and now - self._map_want_since < 30.0:
-            return   # 起動直後: Nav2（AMCL）が動き出すまで待つ（起動しきる前の地図サーバーは読み直しに失敗することがある）
+        # 起動直後: Nav2（AMCL）が動き出すまで待つ（起動しきる前の地図サーバーは読み直しに失敗することがある）。
+        # 現在地を決められていない（その地図に Home が無い）ときは、AMCL は推定を始めないので、AMCL が起動していれば待たない
+        amcl_up = self.amcl_seen or (self._initial_pose is None and self.count_subscribers("initialpose") > 0)
+        if not amcl_up and now - self._map_want_since < 30.0:
+            return
         path = self._map_file(map_id)
         self._map_loading = True
         self.get_logger().info(f"地図を読み直します: {path}")
@@ -416,10 +457,10 @@ class MissionManager(Node):
             return
         old = self.map_id
         self.map_id = map_id
-        wp_path = self._waypoints_file(map_id)
-        self.waypoints = WaypointBook(wp_path)
+        self.waypoints, wp_from = self.map_waypoints.book_for(map_id)
         self.logic.waypoints = self.waypoints
-        self.get_logger().info(f"地図 {old} → {map_id} ・ 地点 {len(self.waypoints.items)} 件: {wp_path}")
+        self._wp_pending_said = False
+        self.get_logger().info(f"地図 {old} → {map_id} ・ 地点 {len(self.waypoints.items)} 件: {wp_from}")
         # 新しい地図での現在地: 少し前にこの地図で保存した位置があればそこ、無ければ Home
         pose = self._load_saved_pose() or parse_pose(self.cfg["localization"]["initial_pose"], self.waypoints)
         for c in self.clear_costmap_cli:          # 前の地図の障害物を消す
@@ -460,6 +501,7 @@ class MissionManager(Node):
         self.nav.poll()
         lg.tick(now)
         self._try_map_change(now)
+        self._swap_waypoints_when_stopped()
         self._repose_tick(now)
         self._save_pose(now, pose)
         if now - self._t_state >= 1.0 / float(self.cfg["publish"]["state_hz"]):

@@ -1,7 +1,7 @@
 """PC1 で動かす ROS ノード: カメラに ArUco マーカーが映ったら、AMCL の自己位置を補正する。
 
 AMCL（LiDAR と地図の形合わせ）は、似た形の通路が続くと位置を見失うことがある。
-壁に貼ったマーカー（位置は config/markers.yaml）が大きく映ったときに「車はここにいる」と計算し、
+壁に貼ったマーカーが大きく映ったときに「車はここにいる」と計算し、
 AMCL の推定と大きくずれていたり、AMCL の確からしさが低いときに initialpose で AMCL に教え直す。
 
 購読:
@@ -10,6 +10,8 @@ AMCL の推定と大きくずれていたり、AMCL の確からしさが低い�
   camera/camera_info           sensor_msgs/CameraInfo（来なければ calib_file）
   amcl_pose                    AMCL の推定と確からしさ
   odom                         速く動いているときは補正しない（映像の遅れで誤差が出るため）
+  agv/markers_config           地図ごとのマーカーの位置の一覧（mqtt_bridge が運行管理システムから。MAP-075・076）
+  agv/state                    使っている地図（mission_manager の mapId）。分かるまでは補正しない
   TF map→base_link, base_link→camera_optical_frame
 配信:
   initialpose                  geometry_msgs/PoseWithCovarianceStamped（補正するときだけ）
@@ -36,15 +38,16 @@ from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 from std_msgs.msg import String
 from tf2_ros import Buffer, TransformListener
 
-from agv_main.ros_utils import SENSOR, declare_tree, json_msg, quat_to_yaw
+from agv_main.ros_utils import PER_MAP_LATCHED, SENSOR, declare_tree, json_msg, parse_json, quat_to_yaw
 
-from .aruco_core import ArucoLocalizer, Pose2D, T_from_tf, load_markers
+from .aruco_core import ArucoLocalizer, MapMarkers, Pose2D, T_from_tf, load_markers
 from .marker_correction import (Correction, CorrectionSettings, MarkerCorrector, correction_covariance,
                                 localization_quality)
 
 DEFAULTS = {
     "agv_id": "AGV-01",
-    "markers_file": "",                       # 空なら agv_vision/config/markers.yaml
+    "markers_file": "",                       # 空なら agv_vision/config/markers.yaml（demo_map のマーカーの位置。MAP-077）
+    "markers_file_map": "demo_map",           # markers_file を使う地図。運行管理システムから一覧が届いた地図は、届いたほうを使う
     "calib_file": "",                         # camera_info が来ないときに使う（空なら agv_main/config/camera_calib.yaml）
     "frames": {"map": "map", "base": "base_link", "camera_optical": "camera_optical_frame"},
     "image_transport": "compressed",          # compressed / raw
@@ -128,9 +131,11 @@ class MarkerLocalizer(Node):
         self.map_frame, self.base_frame = str(fr["map"]), str(fr["base"])
         markers_path = str(self.cfg["markers_file"]) or self._share("agv_vision", "config", "markers.yaml")
         calib = str(self.cfg["calib_file"]) or self._share("agv_main", "config", "camera_calib.yaml")
-        self.markers = load_markers(markers_path)
-        self.loc = ArucoLocalizer(self.cfg, self.cfg["camera_mount"], calib, self.markers)
-        self.get_logger().info(f"マーカー {sorted(self.markers)} を {markers_path} から読み込みました")
+        file_markers = load_markers(markers_path)
+        self.map_markers = MapMarkers(file_markers, str(self.cfg["markers_file_map"]))
+        self.map_id: str | None = None        # 使っている地図。agv/state で分かるまでは、マーカーが無いものとする
+        self.loc = ArucoLocalizer(self.cfg, self.cfg["camera_mount"], calib, {})
+        self.get_logger().info(f"{self.cfg['markers_file_map']} のマーカー {sorted(file_markers)} を {markers_path} から読み込みました")
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -154,6 +159,8 @@ class MarkerLocalizer(Node):
         self.create_subscription(CameraInfo, "camera/camera_info", self._on_info, SENSOR)
         self.create_subscription(PoseWithCovarianceStamped, "amcl_pose", self._on_amcl, 10)
         self.create_subscription(Odometry, "odom", self._on_odom, 10)
+        self.create_subscription(String, "agv/markers_config", self._on_markers, PER_MAP_LATCHED)
+        self.create_subscription(String, "agv/state", self._on_state, 10)
         self.pub_initial = self.create_publisher(PoseWithCovarianceStamped, "initialpose", 10)
         self.pub_vision = self.create_publisher(String, "agv/vision", 10)
 
@@ -223,6 +230,25 @@ class MarkerLocalizer(Node):
     def _on_odom(self, msg: Odometry) -> None:
         self.speed = float(msg.twist.twist.linear.x)
         self.yaw_rate = float(msg.twist.twist.angular.z)
+
+    def _on_markers(self, msg: String) -> None:
+        """届いたマーカーの位置の一覧。使っている地図のものなら、走っている途中でもすぐ入れ替える（MAP-075）"""
+        got, map_id = self.map_markers.receive(parse_json(msg))
+        if got == "bad":
+            self.get_logger().warn(f"地図 {map_id or '?'} のマーカーの位置の一覧の形が正しくないので、使いません")
+        elif got == "new" and map_id == self.map_id:
+            self._use_markers()
+
+    def _on_state(self, msg: String) -> None:
+        map_id = str(parse_json(msg).get("mapId") or "")
+        if map_id and map_id != self.map_id:
+            self.map_id = map_id
+            self._use_markers()
+
+    def _use_markers(self) -> None:
+        markers = self.map_markers.for_map(self.map_id)
+        self.loc.set_markers(markers)
+        self.get_logger().info(f"地図 {self.map_id} のマーカー {sorted(markers)} で補正します")
 
     def _on_compressed(self, msg: CompressedImage) -> None:
         if not self._should_process():

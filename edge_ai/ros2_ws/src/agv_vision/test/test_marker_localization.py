@@ -19,7 +19,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from agv_vision.aruco_core import ArucoLocalizer, Pose2D, load_markers, marker_image  # noqa: E402
+from agv_vision.aruco_core import ArucoLocalizer, MapMarkers, Pose2D, load_markers, marker_image  # noqa: E402
 from agv_vision.marker_correction import (CorrectionSettings, MarkerCorrector, correction_covariance,  # noqa: E402
                                           localization_quality)
 
@@ -288,3 +288,59 @@ def test_設定は_vision_yaml_の値で上書きできる():
     assert s.cooldown_s == 5.0 and isinstance(s.cooldown_s, float)
     assert s.big_jump_frames == 4 and isinstance(s.big_jump_frames, int)
     assert s.when_quality_below == 0.6
+
+
+# ----------------------------------------------------------------------
+#  運行管理システムから届いたマーカーの位置（spec/map/marker-editing.feature）
+# ----------------------------------------------------------------------
+# 運行管理システムが送る一覧（mqttMarkerPublisher の形。z はマーカーの中心の高さ）
+WAREHOUSE_A = {"mapId": "warehouse_a", "revision": 2, "markers": [
+    {"id": 0, "mount": "wall", "x": 0.0, "y": 0.0, "z": 0.175, "facing_deg": 0},
+    {"id": 1, "mount": "wall", "x": -13.5, "y": 13.5, "z": 0.175, "facing_deg": 180},
+]}
+
+
+def test_届いていない地図は_demo_map_だけファイルのマーカーを使い_ほかの地図は無し():
+    mm = MapMarkers(load_markers(MARKERS))
+    assert sorted(mm.for_map("demo_map")) == [0, 1, 2, 3]
+    assert mm.for_map("warehouse_a") == {}
+    assert mm.for_map(None) == {}
+
+
+def test_届いた一覧はファイルより優先し_形のおかしい一覧は使わない():
+    mm = MapMarkers(load_markers(MARKERS))
+    assert mm.receive({**WAREHOUSE_A, "mapId": "demo_map"}) == ("new", "demo_map")
+    assert mm.for_map("demo_map")[1].x == -13.5
+    assert mm.receive({**WAREHOUSE_A, "mapId": "demo_map"}) == ("same", "demo_map")   # つなぎ直して届き直した同じ版
+    for bad in ([{"id": 5}], [None], ["0"]):
+        assert mm.receive({"mapId": "demo_map", "revision": 9, "markers": bad})[0] == "bad"
+    assert sorted(mm.for_map("demo_map")) == [0, 1]
+    # 版が小さくても受け取る（DB を作り直すと 1 から数え直す）
+    assert mm.receive({"mapId": "demo_map", "revision": 1, "markers": []}) == ("new", "demo_map")
+    assert mm.for_map("demo_map") == {}
+
+
+# MAP-075（走っている途中でもすぐ入れ替え、次に見つけたときから使う）
+def test_MAP_075_届いた一覧のマーカー1の位置で自分の位置を補正する():
+    mm = MapMarkers(load_markers(MARKERS))
+    mm.receive(WAREHOUSE_A)
+    loc = camera_for(100, 1.0)
+    loc.set_markers(mm.for_map("warehouse_a"))
+    # マーカー 1 は -x を向いて貼ってあるので、その 1.0 m 手前で +x を向いている
+    robot = Pose2D(-13.5 - 1.0 - LEVEL_MOUNT["x"], 13.5, 0.0)
+    obs = [o for o in loc.detect(render(loc, 1, 1, robot)) if o.id == 1]
+    assert len(obs) == 1 and obs[0].pose_reliable
+    assert obs[0].robot_pose.x == pytest.approx(robot.x, abs=0.05)
+    assert obs[0].robot_pose.y == pytest.approx(robot.y, abs=0.05)
+
+
+# MAP-076
+def test_MAP_076_一覧から消えたマーカーは見つけても補正に使わない():
+    mm = MapMarkers(load_markers(MARKERS))
+    loc = camera_for(100, 1.0)
+    img = render(loc, 0, 0, facing_marker0(1.0))     # 消える前の位置に貼ってあるマーカー 0 が映る
+    assert seen(loc, 0, 1.0).pose_reliable
+    mm.receive({"mapId": "demo_map", "revision": 3, "markers": []})
+    loc.set_markers(mm.for_map("demo_map"))
+    obs = [o for o in loc.detect(img) if o.id == 0]
+    assert len(obs) == 1 and not obs[0].pose_reliable and obs[0].robot_pose is None

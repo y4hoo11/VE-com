@@ -11,6 +11,10 @@ from std_msgs.msg import String
 # 「最新の状態を1つ残しておく」トピック（後から起動したノードも最新の値を受け取れる）
 LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                      durability=DurabilityPolicy.TRANSIENT_LOCAL, history=HistoryPolicy.KEEP_LAST)
+# 地図ごとに最新を1つずつ残しておくトピック（地点・マーカーの位置の一覧。mqtt_bridge が地図ごとに1つずつ出す）
+# 後から起動したノードも、すべての地図の分を受け取れるよう、地図の数より深く残す
+PER_MAP_LATCHED = QoSProfile(depth=100, reliability=ReliabilityPolicy.RELIABLE,
+                             durability=DurabilityPolicy.TRANSIENT_LOCAL, history=HistoryPolicy.KEEP_LAST)
 # 取りこぼしたくないイベント
 EVENTS = QoSProfile(depth=20, reliability=ReliabilityPolicy.RELIABLE,
                     durability=DurabilityPolicy.VOLATILE, history=HistoryPolicy.KEEP_LAST)

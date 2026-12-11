@@ -2,7 +2,7 @@
 // 地図の地点の一覧を全車両に送る（MQTT の agv/config/waypoints/<地図名>。QoS 1・retain：あとからつながった車両も、つないだ時点で受け取る。MAP-052）。
 // 中身の項目の名前は、車両の地点のファイル（edge_ai の agv_navigation/config/waypoints/<地図名>.yaml）にそろえる：
 //   { mapId, revision, waypoints: [{ name, x, y, theta_deg, aliases, charger }] }
-// 車両が受け取って入れ替えるのは、車両側の作り直し（MAP-053〜055。まだ）
+// 車両（edge_ai の mqtt_bridge → mission_manager）は地図ごとに覚え、止まってから入れ替える（MAP-053〜055）
 import type { MqttClient } from 'mqtt';
 import type { WaypointBook, WaypointPublisher } from '../application/ports';
 import { log } from '../log';
