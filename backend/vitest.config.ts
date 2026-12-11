@@ -6,6 +6,8 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts'],
     environment: 'node',
+    // 始める前に、手元の環境が古くないかを確かめ、古ければ知らせる（止めない。scripts/check-env.mjs）
+    globalSetup: ['../scripts/check-env.mjs'],
     // 認証のミドルウェアを読み込むテストを書いたときのため。CI には backend/.env が無いので、ここで渡す
     env: { JWT_SECRET: 'unit-test-secret' },
   },

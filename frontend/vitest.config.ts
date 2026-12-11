@@ -15,6 +15,8 @@ export default mergeConfig(
       include: ['src/**/*.test.{ts,tsx}'],
       environment: 'jsdom',
       setupFiles: ['./src/test-setup.ts'],
+      // 始める前に、手元の環境が古くないかを確かめ、古ければ知らせる（止めない。scripts/check-env.mjs）
+      globalSetup: ['../scripts/check-env.mjs'],
     },
   }),
 );
