@@ -51,6 +51,9 @@ export function setupScenario(): ScenarioWorld {
 
   beforeEach(async () => {
     await resetDb();
+    // 空にした DB の地点を、backend に覚え直させる（地点は backend が覚えて引く。map/application/waypointEditing.ts）
+    const { map } = await import('../../src/main/map');
+    await map.loadWaypoints();
     vehicles?.clear();
     devLog?.clear();
   });

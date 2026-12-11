@@ -25,8 +25,9 @@ export async function startTestBackend(vehicles: FakeVehicles): Promise<TestBack
   const { startBackend, stopBackend } = await import('../../src/main/server');
   const { mqttClient } = await import('../../src/shared/config/mqtt');
   const { map } = await import('../../src/main/map');
-  const { httpServer } = startBackend();
+  const { httpServer, ready } = startBackend();
   try {
+    await ready;
     await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
     let lastSentAt = Date.now();
     await vi.waitFor(

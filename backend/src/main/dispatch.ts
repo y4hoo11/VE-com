@@ -1,6 +1,7 @@
 // main/dispatch.ts
 // 運行管理（dispatch）を組み立てる（DI）。出口の実装をポートに差し、ユースケースと入口を作る。業務のルールは書かない（docs/architecture.md の 11・12章）
 import { prisma } from '../shared/config/database';
+import { OPEN_TASK_STATUSES } from '@ve-con/domain';
 import { mqttClient } from '../shared/config/mqtt';
 import { socketServer } from '../shared/socketServer';
 import { recordVehicleLog } from '../shared/outbound/prismaVehicleLogWriter';
@@ -48,6 +49,8 @@ function createDispatch() {
   // ---- 出口 ----
   const uow = new PrismaUnitOfWork(prisma, dispatchRepositories);
   const reader = new PrismaDispatchReader(prisma);
+  // 地図に、未完了のタスクの出発地・目的地を読む口を差す（使っている地点は直させない。MAP-047）
+  map.useOpenTasks({ list: () => reader.listTasks({ statuses: OPEN_TASK_STATUSES, order: 'newest' }) });
   const settings = makeDispatchSettings({
     autoDispatchEnabled: () => settingsContext.queries.autoDispatchEnabled(),
     ops: () => settingsContext.queries.ops(),
