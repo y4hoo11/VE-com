@@ -112,3 +112,16 @@ test('REMOTE-056 車両の持つ地図に無い地点への移動に失敗した
     ]);
   });
 });
+
+test('REMOTE-079 使用する地図に無い地点への「地点へ移動」は断り、何も送らない', async () => {
+  const id = 'C-goto-unknown';
+  await givenVehicle({ id });
+  const screen = await world.openScreen(await world.api.loginAs('OPERATOR'));
+  expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'GOTO', target: 'Dock-Z' })).toEqual({
+    ok: false,
+    error: '行き先「Dock-Z」が地図 demo_map にありません',
+  });
+  await world.flushCommands(await world.api.loginAs('OPERATOR', '印を送る人'));
+  expect(world.vehicles.commandsFor(id)).toEqual([]);
+  expect(await testDb().vehicleLog.count({ where: { vehicleId: id } })).toBe(0);
+});

@@ -53,7 +53,7 @@ export function startBackend() {
   // 画面（Socket.IO）：つながった画面に接続状態を知らせ、各コンテキストが画面から受ける命令をつなぐ
   startSystemStatus(mqttClient);
   socketServer.onConnection(safety.socketHandlers);
-  socketServer.onConnection(remoteOperation.socketHandlers);
+  socketServer.onConnection(remoteOperation.socketHandlers(map.activeMap));
   socketServer.init(httpServer, auth.authenticate);
 
   // 車両（MQTT の受信）：種類ごとに各コンテキストの入口へ（shared/mqttInbox.ts）。

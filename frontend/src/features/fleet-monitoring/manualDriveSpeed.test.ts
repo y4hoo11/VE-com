@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { LINEAR_DEFAULT, LINEAR_MAX, LINEAR_MIN, TURN_DEFAULT, TURN_SPEEDS, clampLinear, driveVelocity, type DriveKey } from './manualDriveSpeed';
+import { DRIVE_SEND_MS, LINEAR_DEFAULT, LINEAR_MAX, LINEAR_MIN, TURN_DEFAULT, TURN_SPEEDS, clampLinear, driveVelocity, type DriveKey } from './manualDriveSpeed';
 
 const keys = (...k: DriveKey[]) => new Set<DriveKey>(k);
 
@@ -8,6 +8,14 @@ describe('REMOTE-031: 前後の速さ（0.08〜0.34 m/s・0.01 刻み、選ば�
     expect([LINEAR_MIN, LINEAR_MAX, LINEAR_DEFAULT]).toEqual([0.08, 0.34, 0.08]);
     expect(TURN_SPEEDS.map((t) => t.angular)).toEqual([0.5, 0.8, 1.0]);
     expect(TURN_SPEEDS[TURN_DEFAULT].angular).toBe(0.8);
+  });
+
+  test('動かす操作を続けている間は、0.2 秒ごとに送る', () => {
+    expect(DRIVE_SEND_MS).toBe(200);
+  });
+
+  test('選んでいなければ、0.08 m/s・0.8 rad/s で前へ進みながら左へ曲がる', () => {
+    expect(driveVelocity(keys('W', 'A'), LINEAR_DEFAULT, TURN_SPEEDS[TURN_DEFAULT].angular)).toEqual({ linear: 0.08, angular: 0.8 });
   });
 
   test.each([
