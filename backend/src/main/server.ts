@@ -73,6 +73,7 @@ export function startBackend() {
 
   // 見回り
   fleetMonitoring.offlineWatcher.start();
+  fleetMonitoring.logCleanupWatcher.start();
   dispatch.scheduler.start();
   dispatch.ackWatcher.start();
   remoteOperation.watcher.start();
@@ -83,6 +84,7 @@ export function startBackend() {
 /** 見回りを止め、HTTP・MQTT・DB の接続を閉じる（テストで backend を閉じるとき） */
 export async function stopBackend() {
   fleetMonitoring.offlineWatcher.stop();
+  fleetMonitoring.logCleanupWatcher.stop();
   dispatch.scheduler.stop();
   dispatch.ackWatcher.stop();
   remoteOperation.watcher.stop();

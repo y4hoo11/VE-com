@@ -68,8 +68,11 @@ export function isHeartbeatStale(status: VehicleStatus, lastHeartbeat: Date | nu
   return HEARTBEAT_WATCHED_STATUSES.includes(status) && (lastHeartbeat === null || lastHeartbeat < heartbeatDeadline(now));
 }
 
-/** 車両との接続が切れた（PC1 の遺言）とき、通信断にしない状態（すでに通信断・異常停止中。FLEET-020・021） */
-export const DISCONNECT_KEEPS_STATUSES: readonly VehicleStatus[] = [VehicleStatus.OFFLINE, VehicleStatus.ERROR];
+/**
+ * 車両との接続が切れた（PC1 の遺言）とき、通信断にしない状態（すでに通信断。FLEET-020）。
+ * 異常停止中も通信断にする（車両の今の様子は分からないため。FLEET-125）。異常の原因と解除待ちの緊急停止は、安全が別に覚えたまま
+ */
+export const DISCONNECT_KEEPS_STATUSES: readonly VehicleStatus[] = [VehicleStatus.OFFLINE];
 
 // ---- 【仮】テスト用のオンライン切り替え ----
 

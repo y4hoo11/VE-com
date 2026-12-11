@@ -69,9 +69,8 @@ export class AlreadyReissuedError extends Error {
   }
 }
 
-/** 一覧・1件で返すタスク（担当の車両と作成者を付ける。担当の車両の項目は、運行管理は見ないのでそのまま渡す） */
+/** 一覧・1件で返すタスク（作成者を付ける。担当の車両は assignedVehicleId だけ） */
 export interface TaskView extends TaskRecord {
-  assignedVehicle: unknown;
   createdByUser: { id: string; username: string; email: string } | null;
 }
 

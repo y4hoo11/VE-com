@@ -10,16 +10,20 @@ import { makeVehicleDisconnected } from '../fleet-monitoring/application/vehicle
 import { makeReportMapSwitch } from '../fleet-monitoring/application/reportMapSwitch';
 import { makeManageVehicles } from '../fleet-monitoring/application/manageVehicles';
 import { makeFleetQueries } from '../fleet-monitoring/application/fleetQueries';
-import { fleetRepositories, PrismaFleetVehicles, PrismaVehicleLogReader } from '../fleet-monitoring/outbound/prismaFleet';
+import { makeDeleteOldVehicleLogs } from '../fleet-monitoring/application/deleteOldVehicleLogs';
+import { fleetRepositories, PrismaFleetVehicles, PrismaVehicleLogCleaner, PrismaVehicleLogReader } from '../fleet-monitoring/outbound/prismaFleet';
 import { FleetVehicleLogWriter } from '../fleet-monitoring/outbound/fleetVehicleLog';
 import { InMemoryTestOnline } from '../fleet-monitoring/outbound/inMemoryStores';
 import { notifyFleetEvent } from '../fleet-monitoring/outbound/socketFleetNotifier';
 import { makeFleetMqttReceivers } from '../fleet-monitoring/inbound/mqttReceivers';
 import { OfflineWatcher } from '../fleet-monitoring/inbound/offlineWatcher';
+import { VehicleLogCleanupWatcher } from '../fleet-monitoring/inbound/vehicleLogCleanupWatcher';
+import { log } from '../fleet-monitoring/log';
 import { makeFleetHttpHandlers } from '../fleet-monitoring/inbound/httpHandlers';
 import { makeEventBus } from './eventBus';
 import { pendingMoves, vehicleLogWriter } from './shared';
 import { safety } from './safety';
+import { settings } from './settings';
 
 function createFleetMonitoring() {
   // ---- 出口 ----
@@ -39,11 +43,17 @@ function createFleetMonitoring() {
   const mapSwitch = makeReportMapSwitch({ vehicles, vehicleLog, events });
   const manage = makeManageVehicles({ uow, vehicles, testOnline, vehicleLog, events, clock });
   const queries = makeFleetQueries({ vehicles, logs: new PrismaVehicleLogReader(prisma) });
+  // 設定「ログの保存期間」を過ぎた車両の記録を消す（SETTINGS-103）
+  const deleteOldLogs = makeDeleteOldVehicleLogs({ logs: new PrismaVehicleLogCleaner(prisma), retentionDays: () => settings.queries.logRetentionDays(), clock, logger: log });
 
   return {
     events,
     /** 車両からの MQTT（main/server.ts がつなぐ） */
     mqttReceivers: makeFleetMqttReceivers({ telemetry, disconnected, mapSwitch, events }),
+    /** 古い車両の記録を消す見回り（日付が替わった直後に1日1回。main/server.ts が始める） */
+    logCleanupWatcher: new VehicleLogCleanupWatcher(deleteOldLogs, () => clock.now()),
+    /** 古い車両の記録を今すぐ消す（シナリオのテストが「見回りが走る」に使う） */
+    deleteOldLogs,
     offlineWatcher: new OfflineWatcher(makeDetectOffline({ vehicles, testOnline, vehicleLog, events, clock })),
     httpHandlers: makeFleetHttpHandlers({ queries, manage }),
     /** やりかけの移動があるか（まだ分からなければ null） */

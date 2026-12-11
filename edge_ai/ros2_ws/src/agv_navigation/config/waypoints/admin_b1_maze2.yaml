@@ -1,0 +1,19 @@
+# =====================================================================
+#  地点（ウェイポイント）一覧  ※座標は maps/admin_b1_maze2.yaml（= Nav2 の map 座標） [m]
+#  管理棟 B1 に置く迷路（map/admin_b1.xlsx のシート admin_b1_maze2）。部屋の左下の角が (0, 0)。x = 右、y = 上
+#  スタート・ゴールは、シートの S（G26）・E（F6）のマスの真ん中
+#  （ros2 run agv_navigation check_waypoints --map maps/admin_b1_maze2.yaml で確認できます）
+# =====================================================================
+waypoints:
+  - name: "Home"            # スタート（S、左下）。右を向く
+    x: 2.75
+    y: 2.25
+    theta_deg: 0
+    charger: true
+    aliases: ["home", "スタート"]
+
+  - name: "Goal"            # ゴール（E、左上）。左を向く
+    x: 2.25
+    y: 12.25
+    theta_deg: 180
+    aliases: ["goal", "ゴール"]
