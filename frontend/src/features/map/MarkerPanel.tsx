@@ -2,6 +2,7 @@
 // だれでも一覧を見られる（MAP-072）。管理者だけが、足す・直す・消す（MAP-062〜066・071）。消す前に確かめを求める（MAP-065・067）。
 // 置く場所は地図を押して選び、向きは向きのボタンとつまみで決める。数で入れるのは、細かく決めたいときだけ（「数値で細かく入れる」の中）。
 // 足している・直している間は、置く姿を地図に描く（onDraft で MapPage に渡し、MapView が描く）。
+// 選んだマーカーの模様を、だれにでも見せる（MAP-091）。管理者は、1つ、または地図ごとにまとめて発行できる（MAP-093・094・098。発行させないのは端末の側だけ）
 // 値の決まり（番号・地図の中・壁から 0.3 m・高さ・向き）は運行管理システムが確かめ、断る文をそのまま出す
 // 高さは、人には黒い四角の下辺の高さで入れさせ、見せる。運行管理システムとは中心の高さでやりとりする（2026-12-10 に決めた）
 import { MARKER_BOTTOM_DEFAULT_M, markerBottomHeightM, markerCenterHeightM } from '@ve-con/domain';
@@ -10,6 +11,8 @@ import type { Pt } from '../../shared/store/data';
 import { isAdmin, toast } from '../../shared/store/store';
 import { Btn, Card, Field, inputCls } from '../../shared/ui/ui';
 import { cx } from '../../shared/ui/uiUtils';
+import { MarkerPattern } from './MarkerPattern';
+import { downloadMarkerSheets } from './markerSheetDownload';
 import { addMarker, markerError, MOUNT_TEXT, nextMarkerId, removeMarker, updateMarker, type MarkerBook, type MarkerDraft, type MarkerItem, type MarkerMount } from './markers';
 
 /** bottomM は下辺の高さ [m] */
@@ -56,6 +59,8 @@ export function MarkerPanel(props: {
   const [form, setForm] = useState<Form>(() => emptyForm(book));
   const [confirming, setConfirming] = useState(false);
   const [err, setErr] = useState('');
+  /** 足したばかりのマーカーの番号（続けて発行できることを示す。MAP-096） */
+  const [added, setAdded] = useState<number | null>(null);
   const selected = book?.markers.find((m) => m.id === sel) ?? null;
 
   // 地図で選んだ位置を欄に入れ、地図を替えたら編集をやめる。
@@ -91,10 +96,18 @@ export function MarkerPanel(props: {
       const next = mode === 'add' ? await addMarker(mapId, book.revision, fromForm(form)) : await updateMarker(mapId, book.revision, { ...fromForm(form), id: Number(form.id) });
       props.onSaved(next);
       toast(mode === 'add' ? `マーカー ${form.id} を足しました` : `マーカー ${form.id} を直しました`);
+      setAdded(mode === 'add' ? Number(form.id) : null);
       setSel(Number(form.id));
       close();
     } catch (e) {
       setErr(markerError(e, 'マーカーの位置を直せませんでした'));
+    }
+  };
+  const issue = (markers: MarkerItem[]) => {
+    try {
+      downloadMarkerSheets(mapId, markers);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '印刷用のファイルを作れませんでした', 'warn');
     }
   };
   const remove = async () => {
@@ -123,18 +136,24 @@ export function MarkerPanel(props: {
       right={
         admin &&
         mode === 'view' && (
-          <Btn
-            size="sm"
-            admin
-            onClick={() => {
-              setForm(emptyForm(book));
-              setMode('add');
-              setConfirming(false);
-              setSel(null);
-            }}
-          >
-            ＋ 追加
-          </Btn>
+          <div className="flex gap-1.5">
+            <Btn size="sm" admin disabled={!book?.markers.length} title={book?.markers.length ? undefined : 'この地図にはマーカーがありません'} onClick={() => book && issue(book.markers)}>
+              まとめて発行
+            </Btn>
+            <Btn
+              size="sm"
+              admin
+              onClick={() => {
+                setForm(emptyForm(book));
+                setMode('add');
+                setConfirming(false);
+                setSel(null);
+                setAdded(null);
+              }}
+            >
+              ＋ 追加
+            </Btn>
+          </div>
         )
       }
       bodyClass="overflow-auto"
@@ -239,6 +258,22 @@ export function MarkerPanel(props: {
                 <b>マーカー {selected.id}</b>（{MOUNT_TEXT[selected.mount]}）({selected.x}, {selected.y})
                 {selected.heightM != null && `・下辺の高さ ${markerBottomHeightM(selected.heightM)} m`}・向き {selected.yawDeg} 度
               </p>
+              <div className="mt-2 flex items-end gap-3">
+                <MarkerPattern id={selected.id} />
+                {admin && (
+                  <div className="space-y-1.5 pb-1">
+                    {added === selected.id && (
+                      <p role="status" aria-label="続けて発行" className="text-xs text-emerald-700 dark:text-emerald-400">
+                        マーカー {selected.id} を足しました。続けて、印刷用のファイルを発行できます
+                      </p>
+                    )}
+                    <Btn size="sm" variant={added === selected.id ? 'pri' : 'default'} admin onClick={() => issue([selected])}>
+                      発行（印刷用のファイル）
+                    </Btn>
+                    <p className="text-[11px] text-slate-500">B3 の紙に、実際のサイズで刷る</p>
+                  </div>
+                )}
+              </div>
               {admin &&
                 (confirming ? (
                   <div role="alertdialog" aria-label="消す前の確かめ" className="mt-2 space-y-2">
@@ -279,6 +314,7 @@ export function MarkerPanel(props: {
               onClick={() => {
                 setSel(sel === m.id ? null : m.id);
                 setConfirming(false);
+                if (m.id !== added) setAdded(null);
               }}
               className={cx('block w-full border-b border-slate-100 px-4 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800', sel === m.id && 'bg-violet-50 dark:bg-violet-950')}
             >

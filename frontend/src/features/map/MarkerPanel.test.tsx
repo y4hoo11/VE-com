@@ -1,26 +1,33 @@
-// 地図・地点の画面のマーカーの欄（端末の側。spec/map/marker-editing.feature の MAP-062・064・065・067・071・072）
+// 地図・地点の画面のマーカーの欄（端末の側。spec/map/marker-editing.feature の MAP-062・064・065・067・071・072、
+// marker-printing.feature の MAP-091・093〜096・098）
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { api } from '../../shared/api/api';
 import { S } from '../../shared/store/store';
 import { MarkerPanel } from './MarkerPanel';
+import { downloadMarkerSheets } from './markerSheetDownload';
 import { markerNotice, type MarkerBook } from './markers';
 
 /** マーカー 0 は下辺の高さ 0.05 m（運行管理システムとは中心の高さ 0.175 m でやりとりする） */
 const BOOK: MarkerBook = { mapId: 'warehouse_a', revision: 1, markers: [{ id: 0, mount: 'wall', x: -13.5, y: 1.0, heightM: 0.175, yawDeg: 90 }] };
 
-function renderPanel(role: 'ADMIN' | 'OPERATOR' | 'VIEWER', sel: number | null = 0) {
+function renderPanel(role: 'ADMIN' | 'OPERATOR' | 'VIEWER', sel: number | null = 0, book: MarkerBook = BOOK) {
   S.user = { id: 'u1', name: 'kanri_a', role };
   const onSaved = vi.fn();
   const onDraft = vi.fn();
-  const panel = (picked: { x: number; y: number } | null) => <MarkerPanel mapId="warehouse_a" book={BOOK} error="" onSaved={onSaved} sel={sel} setSel={() => undefined} picked={picked} onDraft={onDraft} />;
+  const panel = (picked: { x: number; y: number } | null) => <MarkerPanel mapId="warehouse_a" book={book} error="" onSaved={onSaved} sel={sel} setSel={() => undefined} picked={picked} onDraft={onDraft} />;
   const { rerender } = render(panel(null));
   /** 地図を押して置く場所を選んだことにする */
   const pick = (x: number, y: number) => rerender(panel({ x, y }));
   return { onSaved, onDraft, pick };
 }
 
-afterEach(() => vi.restoreAllMocks());
+vi.mock('./markerSheetDownload', () => ({ downloadMarkerSheets: vi.fn() }));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.mocked(downloadMarkerSheets).mockClear();
+});
 
 describe('消す前の確かめ', () => {
   test('MAP-065 管理者がマーカーの位置を消そうとしたら、消す前に確かめを求め、まだ消さない', () => {
@@ -127,4 +134,64 @@ test('MAP-062 マーカーの位置が直されたら、直した人を除く全
   const e = { mapId: 'warehouse_a', action: 'ADD', markerId: 1, revision: 2, byUserId: 'u1', byName: 'kanri_a' } as const;
   expect(markerNotice(e, 'u2')).toBe('warehouse_a のマーカー 1 が足されました（kanri_a）');
   expect(markerNotice(e, 'u1')).toBeNull();
+});
+
+describe('マーカーの模様と発行（端末の側。marker-printing.feature）', () => {
+  const TWO: MarkerBook = { ...BOOK, markers: [...BOOK.markers, { id: 1, mount: 'wall', x: -13.5, y: 13.5, heightM: 0.175, yawDeg: 180 }] };
+
+  test.each(['ADMIN', 'OPERATOR', 'VIEWER'] as const)('MAP-091 %s がマーカー 1 を選んだら、番号 1 の模様が出る', (role) => {
+    renderPanel(role, 1, TWO);
+    expect(screen.getByRole('img', { name: '番号 1 のマーカーの模様' })).toBeInTheDocument();
+  });
+
+  test('MAP-093 管理者がマーカー 1 を発行したら、そのマーカーの印刷用のファイルを作る', () => {
+    renderPanel('ADMIN', 1, TWO);
+    fireEvent.click(screen.getByRole('button', { name: '発行（印刷用のファイル）' }));
+    expect(downloadMarkerSheets).toHaveBeenCalledWith('warehouse_a', [TWO.markers[1]]);
+  });
+
+  test('MAP-094 管理者がまとめて発行したら、地図のマーカーすべての印刷用のファイルを作る', () => {
+    renderPanel('ADMIN', null, TWO);
+    fireEvent.click(screen.getByRole('button', { name: 'まとめて発行' }));
+    expect(downloadMarkerSheets).toHaveBeenCalledWith('warehouse_a', TWO.markers);
+  });
+
+  test('MAP-095 マーカーの無い地図では、まとめて発行できない', () => {
+    renderPanel('ADMIN', null, { ...BOOK, markers: [] });
+    const bulk = screen.getByRole('button', { name: 'まとめて発行' });
+    expect(bulk).toBeDisabled();
+    fireEvent.click(bulk);
+    expect(downloadMarkerSheets).not.toHaveBeenCalled();
+  });
+
+  test('MAP-096 管理者がマーカーを足したら、続けてそのマーカーを発行できることを示す。直したときは示さない', async () => {
+    vi.spyOn(api, 'post').mockResolvedValue({ data: TWO });
+    vi.spyOn(api, 'put').mockResolvedValue({ data: TWO });
+    let sel: number | null = null;
+    S.user = { id: 'u1', name: 'kanri_a', role: 'ADMIN' };
+    const panel = (book: MarkerBook, picked: { x: number; y: number } | null) => (
+      <MarkerPanel mapId="warehouse_a" book={book} error="" onSaved={() => undefined} sel={sel} setSel={(id) => (sel = id)} picked={picked} onDraft={() => undefined} />
+    );
+    const { rerender } = render(panel(BOOK, null));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 追加' }));
+    rerender(panel(BOOK, { x: -13.5, y: 13.5 }));
+    fireEvent.click(screen.getByRole('button', { name: '向きを左にする' }));
+    fireEvent.click(screen.getByRole('button', { name: '足す' }));
+    await vi.waitFor(() => expect(sel).toBe(1));
+    rerender(panel(TWO, null));
+    expect(screen.getByRole('status', { name: '続けて発行' })).toHaveTextContent('マーカー 1 を足しました。続けて、印刷用のファイルを発行できます');
+
+    fireEvent.click(screen.getByRole('button', { name: '直す' }));
+    fireEvent.click(screen.getByRole('button', { name: '直す' }));
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: '足す' })).toBeNull());
+    rerender(panel(TWO, null));
+    expect(screen.queryByRole('status', { name: '続けて発行' })).toBeNull();
+  });
+
+  test.each(['OPERATOR', 'VIEWER'] as const)('MAP-098 %s には、模様を見せるが、発行はさせない', (role) => {
+    renderPanel(role, 1, TWO);
+    expect(screen.getByRole('img', { name: '番号 1 のマーカーの模様' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '発行（印刷用のファイル）' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'まとめて発行' })).toBeNull();
+  });
 });
