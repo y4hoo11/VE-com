@@ -56,6 +56,7 @@ export function MapPage() {
           markers={markers.book?.markers}
           markerSel={markerSel}
           onMarkerClick={(id) => setMarkerSel(markerSel === id ? null : id)}
+          onMarkerBlur={() => setMarkerSel(null)}
           onPickPoint={draft ? setPicked : undefined}
           markerDraft={draft}
         />
