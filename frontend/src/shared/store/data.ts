@@ -2,7 +2,8 @@
 // 型・状態名は backend/prisma/schema.prisma と docs/agv_protocol.md に合わせてある。
 // バックエンドから届くデータは store.ts でこの形に変換する。
 
-import { DEFAULT_MAP_ID, MAP_IDS } from './map';
+import { SETTING_ITEMS as DOMAIN_SETTING_ITEMS, SETTING_KEYS, type SettingKey } from '@ve-con/domain';
+import { MAP_IDS } from './map';
 
 export type VStatus = 'IDLE' | 'RUNNING' | 'CHARGING' | 'ERROR' | 'OFFLINE';
 export type TStatus = 'PENDING' | 'ASSIGNED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'FAILED';
@@ -205,50 +206,52 @@ export const PAUSED_COL = '#d97706';
 
 // ---------------------------------------------------------------
 // 設定変更の申請（setting_classification.xlsx の「設定項目の分類」「ランク定義」）
-// 項目・範囲・既定値は packages/domain/src/settings/settingItems.ts の SETTING_ITEMS と合わせる
+// 項目・ラベル・危険度・既定値・数の範囲は、運行管理システムと同じ表（packages/domain の SETTING_ITEMS）から作る（SETTINGS-065）。
+// ここに書くのは、画面だけが使うこと（影響の範囲・単位・刻み・入力のしかた・入力欄の例）だけ。値の確かめは settingValue.ts
 // ---------------------------------------------------------------
 export type Rank = 1 | 2 | 3;
-export type SettingItem = { key: string; label: string; rank: Rank; scope: string; def: string } & (
-  | { type: 'number'; unit: string; deltaUnit?: string; min: number; max: number; step: number; hardLimit?: boolean }
+export type SettingItem = { key: SettingKey; label: string; rank: Rank; scope: string; def: string } & (
+  | { type: 'number'; unit: string; deltaUnit?: string; min: number; max: number; digits?: number; step: number; hardLimit?: boolean }
   | { type: 'text'; placeholder: string }
   | { type: 'select'; options: string[] }
 );
 
-// 【仮】申請できる範囲は仮の値
-export const SETTING_ITEMS: SettingItem[] = [
-  { key: 'logRetention', label: 'ログの保存期間', rank: 1, scope: '全社', def: '90', type: 'number', unit: '日', min: 30, max: 365, step: 1 },
-  { key: 'battWarn', label: 'バッテリー警告のしきい値', rank: 2, scope: '全車両', def: '30', type: 'number', unit: '%', deltaUnit: 'ポイント', min: 10, max: 50, step: 1 },
-  { key: 'battMin', label: '割り当てない残量（充電に戻る基準）', rank: 2, scope: '全車両', def: '20', type: 'number', unit: '%', deltaUnit: 'ポイント', min: 10, max: 50, step: 1 },
-  { key: 'hours', label: '稼働時間帯（走行を許可する時間）', rank: 2, scope: '全車両', def: '終日', type: 'text', placeholder: '例：08:00〜18:00' },
-  { key: 'waypoints', label: '登録地点（経由地・目的地）の追加・位置変更', rank: 2, scope: '全車両', def: '現在の登録地点', type: 'text', placeholder: '追加・移動する地点と、その位置' },
+type ScreenPart = { scope: string } & (
+  | { type: 'number'; unit: string; deltaUnit?: string; step: number; hardLimit?: boolean }
+  | { type: 'text'; placeholder: string }
+  | { type: 'select'; options: string[] }
+);
+
+const SCREEN_PARTS: Record<SettingKey, ScreenPart> = {
+  logRetention: { scope: '全社', type: 'number', unit: '日', step: 1 },
+  // 変えた値は次にログインしたときから効く（SETTINGS-104）
+  loginHours: { scope: '全社', type: 'number', unit: '時間', step: 1 },
+  battWarn: { scope: '全車両', type: 'number', unit: '%', deltaUnit: 'ポイント', step: 1 },
+  battMin: { scope: '全車両', type: 'number', unit: '%', deltaUnit: 'ポイント', step: 1 },
+  hours: { scope: '全車両', type: 'text', placeholder: '例：08:00〜18:00' },
   // m/s。車両の自律走行の速さにそろえた（spec/settings/setting-values.feature の冒頭。前は km/h）
-  { key: 'maxSpeed', label: '最高速度', rank: 3, scope: '全車両', def: '0.40', type: 'number', unit: 'm/s', min: 0.12, max: 0.5, step: 0.01, hardLimit: true },
-  { key: 'obstacle', label: '障害物検知で減速・停止を始める距離', rank: 3, scope: '全車両', def: '0.45', type: 'number', unit: 'm', min: 0.2, max: 2, step: 0.05 },
-  { key: 'keepout', label: '立入禁止エリアの追加・削除', rank: 3, scope: '全車両', def: '未設定', type: 'text', placeholder: '追加・削除するエリアと、その範囲' },
+  maxSpeed: { scope: '全車両', type: 'number', unit: 'm/s', step: 0.01, hardLimit: true },
+  obstacle: { scope: '全車両', type: 'number', unit: 'm', step: 0.05 },
+  keepout: { scope: '全車両', type: 'text', placeholder: '追加・削除するエリアと、その範囲' },
   // 変更が適用されると全車両の地図が切り替わる（走行中の車両は止まってから。docs/agv_protocol.md 2-8）
-  { key: 'map', label: '使用する地図の切り替え', rank: 2, scope: '全車両', def: DEFAULT_MAP_ID, type: 'select', options: MAP_IDS },
-  // ON にすると、割り当て待ちのタスクを出発地に一番近い空き車両へ自動で割り当てる。【仮】ランクは xlsx に無いので仮に L2
-  { key: 'autoDispatch', label: '自動割り当て', rank: 2, scope: '全車両', def: 'OFF', type: 'select', options: ['OFF', 'ON'] },
-];
+  map: { scope: '全車両', type: 'select', options: MAP_IDS },
+  autoDispatch: { scope: '全車両', type: 'select', options: ['OFF', 'ON'] },
+};
+
+export const SETTING_ITEMS: SettingItem[] = SETTING_KEYS.map((key): SettingItem => {
+  const d = DOMAIN_SETTING_ITEMS[key];
+  const base = { key, label: d.label, rank: d.rank, def: d.def };
+  const ui = SCREEN_PARTS[key];
+  if (ui.type !== 'number') return { ...base, ...ui };
+  const num = 'num' in d ? d.num : undefined;
+  if (!num) throw new Error(`設定「${d.label}」は数の項目なのに、範囲がありません`);
+  return { ...base, ...ui, min: num.min, max: num.max, ...('digits' in num ? { digits: num.digits } : {}) };
+});
 export const settingItem = (key: string) => SETTING_ITEMS.find((i) => i.key === key);
 export const fmtSetting = (key: string, v: string | null | undefined) => {
   const i = settingItem(key);
   return v == null ? '—' : i?.type === 'number' ? `${v} ${i.unit}` : v;
 };
-
-/** 希望する値の確かめ（画面側。サーバーでも同じ確認をする） */
-export function valueError(item: SettingItem, raw: string, cur: string): string | null {
-  const v = raw.trim();
-  if (!v) return '希望する値を入力してください';
-  if (v === cur) return '現在の値と同じです';
-  if (item.type === 'number') {
-    const n = Number(v);
-    if (!Number.isFinite(n)) return '数値で入力してください';
-    if (item.step >= 1 && !Number.isInteger(n)) return '整数で入力してください';
-    if (n < item.min || n > item.max) return `${item.min}〜${item.max} ${item.unit} の範囲で入力してください`;
-  }
-  return null;
-}
 
 /** 申請の理由・効果・安全のルール案、不承認の理由、承認に添える言葉の長さの上限（運行管理システムと同じ。前後の空白は数えない） */
 export const CHANGE_TEXT_MAX = 500;

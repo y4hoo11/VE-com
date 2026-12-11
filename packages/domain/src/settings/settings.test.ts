@@ -4,6 +4,7 @@ import {
   activeMapId,
   autoDispatchEnabled,
   isSettingKey,
+  loginHours,
   opsSettings,
   settingValues,
   SETTING_ITEMS,
@@ -45,6 +46,19 @@ describe('設定項目と今の値', () => {
     expect(autoDispatchEnabled({})).toBe(false);
     expect(autoDispatchEnabled({ autoDispatch: 'ON' })).toBe(true);
   });
+  test('ログインが有効な時間は整数の時間で読み、保存されていない・範囲に合わない値は既定の 12 時間', () => {
+    expect(loginHours({})).toBe(12);
+    expect(loginHours({ loginHours: '1' })).toBe(1);
+    expect(loginHours({ loginHours: '72' })).toBe(72);
+    expect(loginHours({ loginHours: '0' })).toBe(12);
+    expect(loginHours({ loginHours: '73' })).toBe(12);
+    expect(loginHours({ loginHours: '1.5' })).toBe(12);
+    expect(loginHours({ loginHours: 'abc' })).toBe(12);
+  });
+  test('項目の並びは画面に示す順で、登録地点は項目に無い（SETTINGS-062）', () => {
+    expect(Object.keys(SETTING_ITEMS)).toEqual(['logRetention', 'loginHours', 'battWarn', 'battMin', 'hours', 'maxSpeed', 'obstacle', 'keepout', 'map', 'autoDispatch']);
+    expect(isSettingKey('waypoints')).toBe(false);
+  });
   test('項目の一覧にないキー（Object の組み込みの名前も）は受け付けない', () => {
     expect(isSettingKey('battWarn')).toBe(true);
     expect(isSettingKey('toString')).toBe(false);
@@ -63,12 +77,12 @@ describe('値のチェック', () => {
   test('数の項目：整数・範囲', () => {
     expect(checkSettingValue('logRetention', '30.5')).toEqual({ ok: false, refusal: { code: 'NOT_A_NUMBER', label: SETTING_ITEMS.logRetention.label, int: true } });
     expect(checkSettingValue('maxSpeed', 'abc')).toEqual({ ok: false, refusal: { code: 'NOT_A_NUMBER', label: SETTING_ITEMS.maxSpeed.label, int: false } });
-    expect(checkSettingValue('maxSpeed', '0.51')).toEqual({ ok: false, refusal: { code: 'OUT_OF_RANGE', label: SETTING_ITEMS.maxSpeed.label, min: 0.12, max: 0.5 } });
-    expect(checkSettingValue('maxSpeed', '0.11')).toEqual({ ok: false, refusal: { code: 'OUT_OF_RANGE', label: SETTING_ITEMS.maxSpeed.label, min: 0.12, max: 0.5 } });
+    expect(checkSettingValue('maxSpeed', '0.51')).toEqual({ ok: false, refusal: { code: 'OUT_OF_RANGE', label: SETTING_ITEMS.maxSpeed.label, min: 0.12, max: 0.5, digits: 2 } });
+    expect(checkSettingValue('maxSpeed', '0.11')).toEqual({ ok: false, refusal: { code: 'OUT_OF_RANGE', label: SETTING_ITEMS.maxSpeed.label, min: 0.12, max: 0.5, digits: 2 } });
     expect(checkSettingValue('maxSpeed', '0.50')).toEqual({ ok: true });
     expect(checkSettingValue('maxSpeed', '0.12')).toEqual({ ok: true });
   });
-  test('電池の2つは、今の設定と比べる（割り当てない残量 < 警告する残量）', () => {
+  test('電池の2つは、今の設定と比べる（割り当てない電池残量 < バッテリー警告）', () => {
     expect(checkSettingValue('battMin', '25')).toEqual({ ok: 'NEEDS_OPS', key: 'battMin', value: 25 });
     expect(checkBatteryOrder('battMin', 30, { battWarn: 30, battMin: 20 })).toEqual({ code: 'BATTERY_ORDER' });
     expect(checkBatteryOrder('battMin', 29, { battWarn: 30, battMin: 20 })).toBeNull();

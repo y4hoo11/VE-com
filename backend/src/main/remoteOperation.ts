@@ -15,6 +15,7 @@ import { ManualDriveWatcher } from '../remote-operation/inbound/manualDriveWatch
 import { makeEventBus } from './eventBus';
 import { vehicleLogWriter } from './shared';
 import { safety } from './safety';
+import type { RemoteMap } from '../remote-operation/application/ports';
 
 function createRemoteOperation() {
   // ---- 出口 ----
@@ -28,7 +29,6 @@ function createRemoteOperation() {
 
   // ---- ユースケース ----
   const manualDrive = makeManualDrive({ sessions: new InMemoryDriveSessions(), vehicles, emergency, commands, vehicleLog, events, clock: systemClock });
-  const sendCommand = makeSendVehicleCommand({ vehicles, emergency, isManualDriving: manualDrive.isDriving, commands, vehicleLog });
 
   // Web から緊急停止を送ったら、その車両の手動操縦を打ち切る（安全のイベント。待たずにすぐ止める）
   safety.events.subscribe((e) => {
@@ -41,7 +41,15 @@ function createRemoteOperation() {
     isDriving: manualDrive.isDriving,
     /** その利用者が手動操縦中か（認証が、別の端末からのログインを断るのに使う） */
     isUserDriving: manualDrive.isUserDriving,
-    socketHandlers: makeRemoteSocketHandlers({ manualDrive, sendCommand }),
+    /**
+     * 画面からの命令の受け口。使用する地図は main/server.ts が main/map.ts から渡す
+     * （ここで main/map.ts を import すると、map → settings → auth → remoteOperation と輪になるため）
+     */
+    socketHandlers: (activeMap: RemoteMap) =>
+      makeRemoteSocketHandlers({
+        manualDrive,
+        sendCommand: makeSendVehicleCommand({ vehicles, emergency, map: activeMap, isManualDriving: manualDrive.isDriving, commands, vehicleLog }),
+      }),
     watcher: new ManualDriveWatcher(manualDrive),
   };
 }

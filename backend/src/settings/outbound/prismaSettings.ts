@@ -8,10 +8,10 @@ import type { Approvers, ChangeRequestRecord, ChangeRequests, NewChangeRequest, 
 /** system_settings のキー */
 export const SETTING_DB_KEYS: Record<SettingKey, string> = {
   logRetention: 'ops.log_retention_days',
+  loginHours: 'auth.login_hours', // 時間（SETTINGS-104）
   battWarn: 'ops.batt_warn',
   battMin: 'ops.batt_min',
   hours: 'ops.operating_hours',
-  waypoints: 'map.waypoints_change',
   maxSpeed: 'agv.max_speed_mps', // m/s（2026-12-07 に km/h から変えた。km/h の値が残る agv.max_speed_kmh と、さらに前の agv.max_speed は使わない）
   obstacle: 'agv.obstacle_distance',
   keepout: 'map.keepout_zones',
@@ -180,7 +180,7 @@ export function settingsRepositories(tx: Prisma.TransactionClient): SettingsRepo
         create: {
           key: dbKey,
           value,
-          category: key.startsWith('log') ? SettingCategory.SYSTEM : SettingCategory.AGV,
+          category: key === 'logRetention' || key === 'loginHours' ? SettingCategory.SYSTEM : SettingCategory.AGV,
           description: settingItem(key).label,
           updatedByUserId: userId,
         },

@@ -17,6 +17,9 @@ export const TURN_SPEEDS = [
 ] as const;
 export const TURN_DEFAULT = 1; // 標準
 
+/** 動かす操作を続けている間、速さの指示を送る間隔（0.2 秒） */
+export const DRIVE_SEND_MS = 200;
+
 /** 選ぼうとした前後の速さを、0.01 刻みに丸め、選べる幅の端に収める（数でなければ既定の速さ） */
 export function clampLinear(v: number): number {
   if (!Number.isFinite(v)) return LINEAR_DEFAULT;

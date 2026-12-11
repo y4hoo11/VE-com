@@ -23,6 +23,7 @@ export const LOG_EVENTS = [
   'MQTT_MESSAGE_TIMEOUT', // 車両からの知らせの処理が時間切れになった（止めずに次へ進んだ）
   'COMMAND_SENT', // 車両へ命令を送った
   'MAP_PUBLISHED', // 使う地図を全車両へ配った
+  'MARKERS_PUBLISHED', // 地図のマーカーの位置の一覧を全車両へ送った（MAP-073）
 
   // ---- 画面とのやりとり（Socket.IO・HTTP） ----
   'SOCKET_CONNECTED', // 画面がつながった
@@ -55,6 +56,7 @@ export const LOG_EVENTS = [
   // ---- 地図 ----
   'MAP_ID_INVALID', // 使う地図の名前が正しくない
   'MAP_READ_FAILED', // 使う地図を読めなかった
+  'MAP_FILE_UNREADABLE', // 地図の設定・画像のファイルを読めなかった（マーカーの位置を直すときに、地図の外・壁からの距離を確かめられない）
   'WAYPOINTS_LOADED', // 地点のファイルを読んだ
   'WAYPOINTS_READ_FAILED', // 地点のファイルを読めなかった
 ] as const;

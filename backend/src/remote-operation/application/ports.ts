@@ -13,6 +13,13 @@ export interface RemoteVehicles {
   countActiveTasks(vehicleId: string): Promise<number>;
 }
 
+/** 使用する地図と、その地点（地点へ移動の行き先を、送る前に確かめる。REMOTE-079） */
+export interface RemoteMap {
+  activeMapId(): Promise<string>;
+  /** その地図に、その名前（または別名）の地点があるか */
+  hasWaypoint(mapId: string, name: string): boolean;
+}
+
 /** 操縦中の人（車両ごと。今はメモリ。docs/architecture.md の 11.1 の表） */
 export interface DriveSessionStore {
   get(vehicleId: string): DriveSession | undefined;

@@ -3,7 +3,7 @@
 // 外の窓口（画面の Socket.IO・MQTT・DB）だけを通す（docs/architecture.md の 16.1）
 //
 // 書いていないもの：
-//   - ブローカーにつながっていないときの返事（「命令がまだ車両に届いていません」）… テストの中でブローカーとの接続だけを切る手段が無い
+//   - 車両との通信網につながっていないときの返事（REMOTE-007「命令がまだ車両に届いていません」）… テストの中でブローカーとの接続だけを切る手段が無い
 import { expect, test } from 'vitest';
 import { LogLevel, TaskStatus, VehicleStatus } from '@prisma/client';
 import { eventually, givenTask, givenVehicle, setupScenario, testDb } from '../../support';
@@ -80,4 +80,48 @@ test.each([
   expect(await screen.emit('vehicle_command', { vehicleId: driving, type, ...extra })).toEqual({ ok: false, error: '手動操縦中です。操縦をやめてから操作してください' });
   expect(await screen.emit('vehicle_command', { vehicleId: busy, type: 'PAUSE' })).toEqual({ ok: true });
   expect(await screen.emit('vehicle_command', { vehicleId: driving, type: 'CONFIRM' })).toEqual({ ok: true });
+});
+
+test.each([
+  ['GOTO', 'Dock-B', 'COMPLETED', 'Dock-B に着きました', LogLevel.INFO, '地点へ移動（Dock-B）が完了しました', { vehicleMessage: 'Dock-B に着きました' }],
+  ['GOTO', 'Dock-B', 'FAILED', 'Dock-B へ移動できませんでした', LogLevel.ERROR, '地点へ移動（Dock-B）に失敗しました', { vehicleMessage: 'Dock-B へ移動できませんでした' }],
+  ['RETURN_HOME', 'Home', 'COMPLETED', 'Home に着きました', LogLevel.INFO, 'ホームへ戻る（Home）が完了しました', { vehicleMessage: 'Home に着きました' }],
+  ['RETURN_HOME', null, 'FAILED', null, LogLevel.ERROR, 'ホームへ戻る（行き先不明）に失敗しました', null],
+] as const)(
+  'REMOTE-008 タスクではない移動（%s・行き先 %s）が %s だったと車両が知らせてきたら、記録に残し、車両の言葉は技術の詳細に入れる',
+  async (command, goal, status, message, level, text, details) => {
+    const id = `C-move-${command}-${status}`;
+    await givenVehicle({ id });
+    await world.vehicles.publish(id, 'task', { taskId: null, command, status, ...(goal ? { goal } : {}), ...(message ? { message } : {}) });
+    await eventually(async () => {
+      const logs = await testDb().vehicleLog.findMany({ where: { vehicleId: id } });
+      expect(logs.map((l) => ({ level: l.logLevel, message: l.message, details: l.details }))).toEqual([{ level, message: text, details }]);
+    });
+  },
+);
+
+test('REMOTE-056 車両の持つ地図に無い地点への移動に失敗したら、異常として記録し、車両の言葉は技術の詳細に入れる', async () => {
+  const id = 'C-move-unknown-goal';
+  await givenVehicle({ id });
+  // 運行管理システムの地図にはあって車両の地図に無い地点は、テストでは作れないので、車両の失敗の知らせだけを流す
+  await world.vehicles.publish(id, 'task', { taskId: null, command: 'GOTO', goal: 'Dock-C', status: 'FAILED', message: "行き先 'Dock-C' が waypoints に見つかりません" });
+  await eventually(async () => {
+    const logs = await testDb().vehicleLog.findMany({ where: { vehicleId: id, logLevel: LogLevel.ERROR } });
+    expect(logs.map((l) => ({ message: l.message, details: l.details }))).toEqual([
+      { message: '地点へ移動（Dock-C）に失敗しました', details: { vehicleMessage: "行き先 'Dock-C' が waypoints に見つかりません" } },
+    ]);
+  });
+});
+
+test('REMOTE-079 使用する地図に無い地点への「地点へ移動」は断り、何も送らない', async () => {
+  const id = 'C-goto-unknown';
+  await givenVehicle({ id });
+  const screen = await world.openScreen(await world.api.loginAs('OPERATOR'));
+  expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'GOTO', target: 'Dock-Z' })).toEqual({
+    ok: false,
+    error: '行き先「Dock-Z」が地図 demo_map にありません',
+  });
+  await world.flushCommands(await world.api.loginAs('OPERATOR', '印を送る人'));
+  expect(world.vehicles.commandsFor(id)).toEqual([]);
+  expect(await testDb().vehicleLog.count({ where: { vehicleId: id } })).toBe(0);
 });

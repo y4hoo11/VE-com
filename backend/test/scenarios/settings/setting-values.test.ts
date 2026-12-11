@@ -1,0 +1,158 @@
+// spec/settings/setting-values.feature のシナリオのテスト。外の窓口（HTTP の API・DB）だけを通す（docs/architecture.md の 16.1）
+//
+// Background の管理者 kanri_a は、テストごとに作ってログインする。設定はどれも既定値なので入れない。
+// 端末の側で断ること（SETTINGS-065）は、frontend のテスト（shared/store/settingValue.test.ts）が確かめる。
+// 書いていないもの（@ready のまま）：SETTINGS-064・103・105・106・108・109・119（作り直してから）
+import { expect, test } from 'vitest';
+import { setupScenario, testDb, TEST_PASSWORD, type ApiClient, type ApiResponse } from '../../support';
+
+const world = setupScenario();
+
+const PLEDGES = ['上記の安全ルールを守り、関係者に周知します。', '問題が起きたときは、直ちに報告し、元の値へ戻す申請をします。', '安全上限を超える運用は行いません。'];
+
+/** 理由・効果・安全のルール案・誓約をそろえて申請する */
+const submit = (as: ApiClient, key: string, value: string) =>
+  as.post('/change-requests', { key, value, reason: '運用を見直すため', effect: '運用が楽になる', safetyRule: '変えたあと1週間は様子を見る', pledges: PLEDGES });
+
+async function valueOf(as: ApiClient, key: string): Promise<string> {
+  const res = await as.get<{ values: Record<string, string> }>('/settings');
+  expect(res.status).toBe(200);
+  return res.body.values[key];
+}
+
+const expectError = (res: ApiResponse, status: number, error: string) => expect({ status: res.status, body: res.body }).toEqual({ status, body: { error } });
+
+// =====================================================================
+// Rule: 値は、項目ごとの範囲の中でだけ受け付ける
+// =====================================================================
+
+test.each([
+  { label: 'ログの保存期間 29', key: 'logRetention', value: '29', def: '90', error: 'ログの保存期間は 30〜365 の範囲で入力してください' },
+  { label: 'ログの保存期間 366', key: 'logRetention', value: '366', def: '90', error: 'ログの保存期間は 30〜365 の範囲で入力してください' },
+  { label: 'バッテリー警告 9', key: 'battWarn', value: '9', def: '30', error: 'バッテリー警告のしきい値は 10〜50 の範囲で入力してください' },
+  { label: 'バッテリー警告 51', key: 'battWarn', value: '51', def: '30', error: 'バッテリー警告のしきい値は 10〜50 の範囲で入力してください' },
+  { label: 'バッテリー警告 30.5', key: 'battWarn', value: '30.5', def: '30', error: 'バッテリー警告のしきい値は整数で入力してください' },
+  { label: '最高速度 0.51', key: 'maxSpeed', value: '0.51', def: '0.40', error: '最高速度は 0.12〜0.50 の範囲で入力してください' },
+  { label: '最高速度「速い」', key: 'maxSpeed', value: '速い', def: '0.40', error: '最高速度は数値で入力してください' },
+  { label: '障害物の距離 0.1', key: 'obstacle', value: '0.1', def: '0.45', error: '障害物検知で減速・停止を始める距離は 0.2〜2 の範囲で入力してください' },
+  { label: '使用する地図「倉庫 A」', key: 'map', value: '倉庫 A', def: 'demo_map', error: '地図の名前は英数字・「_」「-」で入力してください（例: warehouse_a）' },
+  { label: '自動割り当て「on」', key: 'autoDispatch', value: 'on', def: 'OFF', error: '自動割り当ては ON か OFF です' },
+  { label: 'ログの保存期間が空', key: 'logRetention', value: '', def: '90', error: '希望する値を入力してください' },
+])('SETTINGS-060 範囲の外・整数でない・数でない・地図の名前に空白・小文字の on・空の値（$label）は、申請を断り、値は変わらない', async ({ key, value, def, error }) => {
+  const kanri = await world.api.loginAs('ADMIN', 'kanri_a');
+
+  expectError(await submit(kanri, key, value), 400, error);
+  // 申請はできず、値は既定値のまま
+  expect(await testDb().settingChangeRequest.count()).toBe(0);
+  expect(await valueOf(kanri, key)).toBe(def);
+});
+
+test.each([
+  { label: '割り当てない電池残量を 30 に', key: 'battMin', value: '30' },
+  { label: 'バッテリー警告を 20 に', key: 'battWarn', value: '20' },
+])('SETTINGS-061 $label して、割り当てない電池残量がバッテリー警告より小さくならなくなる申請は、断り、値は変わらない', async ({ key, value }) => {
+  // バッテリー警告 30・割り当てない電池残量 20 は既定値
+  const kanri = await world.api.loginAs('ADMIN', 'kanri_a');
+
+  expectError(await submit(kanri, key, value), 400, '「割り当てない電池残量」は「バッテリー警告」より小さくしてください');
+  expect(await testDb().settingChangeRequest.count()).toBe(0);
+  expect(await valueOf(kanri, 'battWarn')).toBe('30');
+  expect(await valueOf(kanri, 'battMin')).toBe('20');
+});
+
+// =====================================================================
+// Rule: 設定は、ログインしている人ならだれでも見られる
+// =====================================================================
+
+test('SETTINGS-062 閲覧者が今の設定を見たら、変えられていない項目は既定値で、10項目すべてを示す', async () => {
+  await world.api.loginAs('ADMIN', 'kanri_a');
+  const etsuran = await world.api.loginAs('VIEWER', 'etsuran');
+
+  const res = await etsuran.get<{ values: Record<string, string> }>('/settings');
+
+  expect(res.status).toBe(200);
+  // 並びも、画面に示す順
+  expect(Object.entries(res.body.values)).toEqual([
+    ['logRetention', '90'],
+    ['loginHours', '12'],
+    ['battWarn', '30'],
+    ['battMin', '20'],
+    ['hours', '終日'],
+    ['maxSpeed', '0.40'],
+    ['obstacle', '0.45'],
+    ['keepout', '未設定'],
+    ['map', 'demo_map'],
+    ['autoDispatch', 'OFF'],
+  ]);
+});
+
+// =====================================================================
+// Rule: 項目から外したら、その項目の処理中の申請は、承認と反映だけを断る
+// =====================================================================
+
+/** 項目から外す前に tanaka が出した「登録地点」の申請（承認待ち）を、DB に直接作る */
+async function givenRemovedItemRequest(tanaka: ApiClient) {
+  const r = await testDb().settingChangeRequest.create({
+    data: {
+      settingKey: 'waypoints',
+      settingLabel: '登録地点（経由地・目的地）の追加・位置変更',
+      rank: 2,
+      currentValue: '現在の登録地点',
+      requestedValue: '地点Cを足す',
+      reason: '前提の申請',
+      effect: '前提の効果',
+      status: 'PENDING',
+      requestedByUserId: tanaka.user!.id,
+      requestedByName: tanaka.user!.username,
+    },
+  });
+  return r.id;
+}
+const statusOf = async (id: string) => (await testDb().settingChangeRequest.findUniqueOrThrow({ where: { id } })).status;
+
+test.each([
+  { op: '「kanri_a」が承認する', send: (p: People, id: string) => p.kanri_a.post(`/change-requests/${id}/review`, { decision: 'APPROVE', comment: '' }), error: 'この項目は変更できません', status: 'PENDING' },
+  { op: '「kanri_a」がコメントを付けて不承認にする', send: (p: People, id: string) => p.kanri_a.post(`/change-requests/${id}/review`, { decision: 'REJECT', comment: '項目から外したため' }), status: 'REJECTED' },
+  { op: '「tanaka」が取り下げる', send: (p: People, id: string) => p.tanaka.post(`/change-requests/${id}/withdraw`), status: 'WITHDRAWN' },
+])('SETTINGS-120 項目から外した「登録地点」の承認待ちの申請は、承認を断り、不承認と取り下げは受け付ける（$op）', async ({ send, error, status }) => {
+  const p: People = { kanri_a: await world.api.loginAs('ADMIN', 'kanri_a'), tanaka: await world.api.loginAs('OPERATOR', 'tanaka') };
+  const id = await givenRemovedItemRequest(p.tanaka);
+
+  const res = await send(p, id);
+
+  if (error) expectError(res, 400, error);
+  else expect(res.status).toBe(200);
+  expect(await statusOf(id)).toBe(status);
+});
+
+interface People {
+  kanri_a: ApiClient;
+  tanaka: ApiClient;
+}
+
+// =====================================================================
+// Rule: 設定が変わったら、関係する動きに知らせる
+// =====================================================================
+
+/** トークンが有効な長さ（秒）。JWT の中身の exp − iat */
+function tokenSeconds(as: ApiClient): number {
+  const payload = JSON.parse(Buffer.from(as.token!.split('.')[1], 'base64url').toString()) as { iat: number; exp: number };
+  return payload.exp - payload.iat;
+}
+
+test('SETTINGS-104 「ログインが有効な時間」は L1 で、変えた値は次にログインしたときから効き、ログインしている端末はそのまま', async () => {
+  const kanri = await world.api.loginAs('ADMIN', 'kanri_a');
+  const tanaka = await world.api.loginAs('OPERATOR', 'tanaka');
+  expect(tokenSeconds(tanaka)).toBe(12 * 60 * 60);
+
+  // L1 なので、管理者が申請なしで直接変えられる
+  const res = await kanri.post('/settings/direct', { key: 'loginHours', value: '1', signature: TEST_PASSWORD });
+
+  expect(res.status).toBe(201);
+  expect(await valueOf(kanri, 'loginHours')).toBe('1');
+  // ログインしている tanaka の端末はそのまま（ログインしてから 12 時間有効なトークンのまま、使える）
+  expect((await tanaka.get('/settings')).status).toBe(200);
+  // このあとログインした人は、1 時間で有効でなくなる
+  const etsuran = await world.api.loginAs('VIEWER', 'etsuran');
+  expect(tokenSeconds(etsuran)).toBe(60 * 60);
+});

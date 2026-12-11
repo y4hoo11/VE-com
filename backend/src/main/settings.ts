@@ -43,6 +43,8 @@ function createSettings() {
 
   // ---- ユースケース ----
   const queries = makeSettingsQueries({ store, requests });
+  // 認証が、ログインのたびに「ログインが有効な時間」を読む（SETTINGS-104）
+  auth.useLoginHours(() => queries.loginHours());
 
   return {
     events,

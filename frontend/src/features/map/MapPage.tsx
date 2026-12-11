@@ -1,5 +1,9 @@
-// 地図・地点：地図と地点（config/waypoints/<地図名>.yaml、無ければ waypoints.yaml）の確認。編集は将来
+// 地図・地点：地図と地点（config/waypoints/<地図名>.yaml、無ければ waypoints.yaml）の確認。地点の編集は将来。
+// マーカーの位置は、だれでも見られ、管理者が足し・直し・消せる（spec/map/marker-editing.feature。MarkerPanel）
 import { useState } from 'react';
+import type { Pt } from '../../shared/store/data';
+import { MarkerPanel } from './MarkerPanel';
+import { useMarkers, type MarkerDraft } from './markers';
 import { WAYPOINTS } from '../../shared/store/data';
 import { activeOwnWaypoints, MAP, MAP_IDS } from '../../shared/store/map';
 import { pickMap, useStore } from '../../shared/store/store';
@@ -10,6 +14,11 @@ import { cx } from '../../shared/ui/uiUtils';
 export function MapPage() {
   const s = useStore();
   const [sel, setSel] = useState<string | null>(null);
+  const [markerSel, setMarkerSel] = useState<number | null>(null);
+  // 足している・直している途中のマーカー（MarkerPanel が知らせる）。ある間は、地図を押すと置く場所を選ぶ
+  const [draft, setDraft] = useState<MarkerDraft | null>(null);
+  const [picked, setPicked] = useState<Pt | null>(null);
+  const markers = useMarkers(MAP.id);
   return (
     <div className="grid h-full grid-cols-[1fr_380px] gap-3 p-3">
       <Card
@@ -22,6 +31,7 @@ export function MapPage() {
               value={MAP.id}
               onChange={(e) => {
                 setSel(null);
+                setMarkerSel(null);
                 pickMap(e.target.value);
               }}
             >
@@ -39,7 +49,17 @@ export function MapPage() {
         }
         bodyClass="relative"
       >
-        <MapView mapKey="wp" wpSel={sel} onWpClick={(n) => setSel(sel === n ? null : n)} />
+        <MapView
+          mapKey="wp"
+          wpSel={sel}
+          onWpClick={(n) => setSel(sel === n ? null : n)}
+          markers={markers.book?.markers}
+          markerSel={markerSel}
+          onMarkerClick={(id) => setMarkerSel(markerSel === id ? null : id)}
+          onMarkerBlur={() => setMarkerSel(null)}
+          onPickPoint={draft ? setPicked : undefined}
+          markerDraft={draft}
+        />
       </Card>
       <div className="flex min-h-0 flex-col gap-3">
         <Card title="地図の情報" bodyClass="p-4">
@@ -66,6 +86,7 @@ export function MapPage() {
             </Btn>
           }
           bodyClass="overflow-auto"
+          className="min-h-0 flex-1"
         >
           {WAYPOINTS.map((w) => {
             const n = s.tasks.filter((t) => (t.start === w.name || t.target === w.name) && ['PENDING', 'ASSIGNED', 'IN_PROGRESS'].includes(t.status)).length;
@@ -91,6 +112,16 @@ export function MapPage() {
             );
           })}
         </Card>
+        <MarkerPanel
+          mapId={MAP.id}
+          book={markers.book}
+          error={markers.error}
+          onSaved={markers.setBook}
+          sel={markerSel}
+          setSel={setMarkerSel}
+          picked={picked}
+          onDraft={setDraft}
+        />
       </div>
     </div>
   );
