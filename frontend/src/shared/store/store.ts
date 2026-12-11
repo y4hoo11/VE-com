@@ -1117,7 +1117,8 @@ export async function reissueTask(tid: string) {
   }
 }
 
-// 割り当て候補（モーダルで使う）。選べない車両には理由を付ける
+// 割り当て候補（モーダルで使う）。選べない車両には理由を付ける（DISPATCH-189）。
+// おすすめは自動割り当て（DISPATCH-001）とそろえ、出発地からの直線距離が一番近い車両、同じなら電池の多い方（DISPATCH-160）
 export function candidates(tid: string) {
   const t = task(tid);
   const s = wpByName(t?.start);
@@ -1125,13 +1126,16 @@ export function candidates(tid: string) {
     let ng: string | null = null;
     if (!v.online) ng = '通信断';
     else if (v.status === 'ERROR') ng = '異常停止中';
-    else if (v.taskId) ng = 'ほかのタスクの担当中';
+    else if (v.taskId) ng = 'ほかのタスクを担当中';
     else if (v.mode === 'GOTO') ng = '移動中';
-    else if ((v.battery ?? 0) < S.ops.battMin) ng = `電池残量が「割り当てない電池残量」（${S.ops.battMin}%）未満`;
-    const dist = s ? Math.abs(v.x - s.x) + Math.abs(v.y - s.y) : null;
+    else if ((v.battery ?? 0) < S.ops.battMin) ng = `電池が少ない（${S.ops.battMin}% 未満）`;
+    const dist = s ? Math.hypot(v.x - s.x, v.y - s.y) : null;
     return { v, ng, dist };
   });
-  const rec = list.filter((c) => !c.ng).sort((a, b) => (a.dist ?? 0) - (b.dist ?? 0))[0]?.v.id ?? null;
+  const rec =
+    list
+      .filter((c) => !c.ng)
+      .sort((a, b) => (a.dist ?? 0) - (b.dist ?? 0) || (b.v.battery ?? 0) - (a.v.battery ?? 0))[0]?.v.id ?? null;
   return { list, rec };
 }
 
