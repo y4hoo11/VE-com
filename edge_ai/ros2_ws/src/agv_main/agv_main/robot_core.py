@@ -32,7 +32,8 @@ ROBOT_DEFAULTS = {
     "safety": {
         "side_margin": 0.05, "stop_distance": 0.22, "speed_gain": 0.35, "slow_distance": 0.55, "curve_scale": 1.0,
         "corner_ahead": 0.35, "corner_side": 0.20, "corner_min_steer": 0.1, "corner_full_steer": 0.6,
-        "creep_after_s": 5.0, "creep_speed": 0.08, "creep_throttle": 0.07, "creep_min_distance": 0.05,
+        "creep_after_s": 5.0, "creep_speed": 0.08, "creep_throttle": 0.087, "creep_min_distance": 0.05,
+        "approach_window_s": 0.5, "approach_latency_s": 0.25, "brake_decel": 1.5,
         "block_escalate_s": 15.0, "require_lidar": True, "lidar_timeout_s": 0.6,
         "drive_timeout_s": 0.5, "max_throttle": 0.6,
     },

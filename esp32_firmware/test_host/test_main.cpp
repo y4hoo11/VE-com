@@ -84,12 +84,50 @@ static void testTicks() {
   CHECK(pcaUsToTicks(100000, 27000000, 131) == 4095);  // はみ出さない
 }
 
+static int escPm(int us) {  // ESC のパルス幅から、後退側（ブレーキ）の強さ（‰）に戻す
+  return (int)((1500 - us - P.esc_deadband_us) * 1000L / (P.esc_rev_us - P.esc_deadband_us));
+}
+
+// 止まる直前に速く走っていたほど、ブレーキを強く・長くする（brake_max_pm・brake_max_ms・brake_full_thr）
+static void testStopBrakeBySpeed() {
+  printf("[stop brake by speed]\n");
+  struct Case { int thr; int pm; uint32_t ms; };
+  // 初期値: stop_brake_pm 600・stop_brake_ms 700・brake_max_pm 1000・brake_max_ms 1500・brake_full_thr 200
+  const Case cases[] = {{80, 600, 700}, {100, 600, 700}, {150, 800, 1100}, {200, 1000, 1500}};
+  for (const Case& c : cases) {
+    P = Params();
+    P.max_thr = 200;
+    Drive d;
+    d.begin();
+    run(d, 500, 0, c.thr);
+    run(d, 20, 0, 0);                                   // 止まれ
+    const int pm = escPm(g_pwm_us[P.ch_esc]);
+    CHECK(pm >= c.pm - 2 && pm <= c.pm + 2);
+    run(d, c.ms - 60, 0, 0);
+    CHECK(g_pwm_us[P.ch_esc] < 1500);                   // まだブレーキ中
+    run(d, 80, 0, 0);
+    CHECK(g_pwm_us[P.ch_esc] == 1500);                  // 時間が過ぎたら中立
+  }
+  // ゆっくりのときは今まで通り（保存してある 600・700 のまま）
+  P = Params();
+  P.max_thr = 200;
+  P.brake_max_pm = 600;   // 最大を下げれば、速くても強くならない
+  P.brake_max_ms = 700;
+  Drive d;
+  d.begin();
+  run(d, 500, 0, 200);
+  run(d, 20, 0, 0);
+  CHECK(escPm(g_pwm_us[P.ch_esc]) <= 602);
+}
+
 static void testStopBrake() {
   printf("[stop brake]\n");
   P = Params();
   P.max_thr = 200;
   P.stop_brake_pm = 400;  // max_thr（200）とは別に 400
   P.stop_brake_ms = 300;
+  P.brake_max_pm = 0;     // 速さで変えるのは testStopBrakeBySpeed で確かめる
+  P.brake_max_ms = 0;
   Drive d;
   d.begin();
   run(d, 500, 0, 200);
@@ -199,6 +237,7 @@ int main() {
   testTicks();
   testDrive();
   testStopBrake();
+  testStopBrakeBySpeed();
   if (fails) {
     printf("失敗 %d 件\n", fails);
     return 1;
