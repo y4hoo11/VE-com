@@ -5,18 +5,19 @@
 import { canChangeDirectly, isSettingKey, isTextTooLong, settingItem, settingValues } from '@ve-con/domain';
 import type { SettingsEventPublisher } from './events';
 import { noticeCutoff, noticeView } from './notices';
-import type { Actor, ChangeRequestRecord, Clock, Recipients, SettingNoticeRecord, SettingsStore, SettingsUnitOfWork, Signatures } from './ports';
+import type { Actor, ChangeRequestRecord, Clock, KnownMaps, Recipients, SettingNoticeRecord, SettingsStore, SettingsUnitOfWork, Signatures } from './ports';
 import { checkSignature, checkValue, eventsAfterWrite, invalidValue, refused, type ChangeRequestResult } from './settingChanges';
 
 export function makeChangeSettingDirectly(deps: {
   uow: SettingsUnitOfWork;
   store: SettingsStore;
+  maps: KnownMaps;
   signatures: Signatures;
   recipients: Recipients;
   events: SettingsEventPublisher;
   clock: Clock;
 }) {
-  const { uow, store, signatures, recipients, events, clock } = deps;
+  const { uow, store, maps, signatures, recipients, events, clock } = deps;
   /** reason は入口が既定の文を入れて渡す（空のときの「管理者による直接の変更」）。signature は、変える管理者が入れ直したパスワード */
   return async (actor: Actor, input: { key: string; value: string; reason: string; signature: string }): Promise<ChangeRequestResult> => {
     if (!isSettingKey(input.key)) return refused('UNKNOWN_ITEM');
@@ -29,7 +30,7 @@ export function makeChangeSettingDirectly(deps: {
 
     const result = await uow.run(async (repos): Promise<ChangeRequestResult | { kind: 'changed'; request: ChangeRequestRecord; notices: SettingNoticeRecord[] }> => {
       await repos.lockSetting(key);
-      const invalid = await checkValue(repos, key, input.value);
+      const invalid = await checkValue(repos, maps, key, input.value);
       if (invalid) return invalidValue(invalid);
       const current = settingValues(await repos.readStored())[key];
       if (current === input.value) return refused('SAME_AS_CURRENT');

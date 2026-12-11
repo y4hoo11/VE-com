@@ -19,6 +19,8 @@ export function settingValueMessage(r: SettingValueRefusal): string {
       return `内容が長すぎます（${r.max}文字まで）`;
     case 'INVALID_MAP_ID':
       return '地図の名前は英数字・「_」「-」で入力してください（例: warehouse_a）';
+    case 'UNKNOWN_MAP':
+      return `地図 ${r.mapId} はありません`;
     case 'INVALID_AUTO_DISPATCH':
       return '自動割り当ては ON か OFF です';
     case 'NOT_A_NUMBER':
