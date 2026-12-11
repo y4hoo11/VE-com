@@ -61,7 +61,7 @@ describe('消す前の確かめ', () => {
 describe('だれが何をできるか', () => {
   test.each(['OPERATOR', 'VIEWER'] as const)('MAP-071・072 %s は、マーカーの一覧を見られるが、足す・直す・消すはできない', (role) => {
     renderPanel(role);
-    expect(screen.getByText('M0')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^マーカー 0/ })).toBeInTheDocument();
     for (const name of ['＋ 追加', '直す', '消す']) expect(screen.queryByRole('button', { name })).toBeNull();
   });
 
@@ -86,22 +86,46 @@ describe('地図で置く場所を選ぶ（端末の側）', () => {
     const { onDraft } = renderPanel('ADMIN', null);
     fireEvent.click(screen.getByRole('button', { name: '＋ 追加' }));
     expect(screen.getByLabelText('番号')).toHaveValue('1');
-    expect(screen.getByRole('status', { name: '置く場所' })).toHaveTextContent('地図を押して、置く場所を選んでください');
+    expect(screen.getByRole('status', { name: '置く場所の選び方' })).toHaveTextContent('地図を押して、置く場所を選んでください');
     expect(onDraft).toHaveBeenLastCalledWith({ editingId: undefined, mount: 'wall', x: undefined, y: undefined, yawDeg: undefined });
   });
 
-  test('地図で選んだ場所と、向きのボタン・つまみで決めた向きで足す', async () => {
+  test('地図で選んだ場所と、向きのボタン・上げ下げのボタンで決めた向きで足す', async () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: BOOK });
     const { onDraft, pick } = renderPanel('ADMIN', null);
     fireEvent.click(screen.getByRole('button', { name: '＋ 追加' }));
     pick(-13.5, 13.5);
-    expect(screen.getByRole('status', { name: '置く場所' })).toHaveTextContent('置く場所 (-13.5, 13.5)');
+    expect(screen.getByLabelText('x')).toHaveValue('-13.5');
+    expect(screen.getByLabelText('y')).toHaveValue('13.5');
+    expect(screen.getByRole('status', { name: '置く場所の選び方' })).toHaveTextContent('地図を押しても、置き直せます');
     fireEvent.click(screen.getByRole('button', { name: '向きを左にする' }));
-    expect(screen.getByLabelText('今の向き')).toHaveTextContent('180 度');
-    fireEvent.change(screen.getByLabelText('向きの調整'), { target: { value: '175' } });
+    expect(screen.getByLabelText('向き')).toHaveValue('180');
+    fireEvent.click(screen.getByRole('button', { name: '向きを下げる' }));
     expect(onDraft).toHaveBeenLastCalledWith({ editingId: undefined, mount: 'wall', x: -13.5, y: 13.5, yawDeg: 175 });
     fireEvent.click(screen.getByRole('button', { name: '足す' }));
     await vi.waitFor(() => expect(post).toHaveBeenCalledWith('/maps/warehouse_a/markers', { revision: 1, marker: { id: 1, mount: 'wall', x: -13.5, y: 13.5, heightM: 0.175, yawDeg: 175 } }));
+  });
+
+  test('上げ下げのボタンで、数を一目盛りずつ変える。向きは 180 度を超えたら -180 度の側へ回り、下辺の高さは範囲の外へ出ない', () => {
+    renderPanel('ADMIN');
+    fireEvent.click(screen.getByRole('button', { name: '直す' }));
+    fireEvent.click(screen.getByRole('button', { name: 'xを上げる' }));
+    expect(screen.getByLabelText('x')).toHaveValue('-13.4');
+    fireEvent.click(screen.getByRole('button', { name: '向きを左にする' }));
+    fireEvent.click(screen.getByRole('button', { name: '向きを上げる' }));
+    expect(screen.getByLabelText('向き')).toHaveValue('-175');
+    fireEvent.click(screen.getByRole('button', { name: '下辺の高さを下げる' }));
+    expect(screen.getByLabelText('下辺の高さ')).toHaveValue('0.05');
+    fireEvent.click(screen.getByRole('button', { name: '下辺の高さを上げる' }));
+    expect(screen.getByLabelText('下辺の高さ')).toHaveValue('0.1');
+  });
+
+  test('床に貼るときは、下辺の高さの行を出さない', () => {
+    renderPanel('ADMIN');
+    fireEvent.click(screen.getByRole('button', { name: '直す' }));
+    fireEvent.click(screen.getByRole('button', { name: '床' }));
+    expect(screen.getByRole('button', { name: '床' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByLabelText('下辺の高さ')).toBeNull();
   });
 
   test('直している間は、直しているマーカーの番号を地図に渡し、やめたら置く姿を消す', () => {
@@ -116,7 +140,7 @@ describe('地図で置く場所を選ぶ（端末の側）', () => {
 describe('下辺の高さ（端末の側）', () => {
   test('MAP-072 選んだマーカーの高さを、下辺の高さで見せる', () => {
     renderPanel('VIEWER');
-    expect(screen.getByText(/マーカー 0/).closest('p')).toHaveTextContent('下辺の高さ 0.05 m');
+    expect(screen.getByLabelText('マーカー 0 の位置')).toHaveTextContent('下辺の高さ0.05 m');
   });
 
   test('MAP-064 管理者が下辺の高さを 0.20 m に直したら、中心の高さ 0.325 m にして運行管理システムに頼む', async () => {

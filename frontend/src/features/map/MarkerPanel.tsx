@@ -1,15 +1,17 @@
 // 地図・地点の画面の「マーカー」の欄（spec/map/marker-editing.feature）。
 // だれでも一覧を見られる（MAP-072）。管理者だけが、足す・直す・消す（MAP-062〜066・071）。消す前に確かめを求める（MAP-065・067）。
-// 置く場所は地図を押して選び、向きは向きのボタンとつまみで決める。数で入れるのは、細かく決めたいときだけ（「数値で細かく入れる」の中）。
+// どの値も「名前｜値」の同じ形の行に並べ、数で見せてそのまま直せるようにする。数は、上げ下げの小さいボタンでも変えられる。
+// 地図を押すと置く場所が、向きのボタンを押すと向きが埋まる（近道）。
 // 足している・直している間は、置く姿を地図に描く（onDraft で MapPage に渡し、MapView が描く）。
 // 選んだマーカーの模様を、だれにでも見せる（MAP-091）。管理者は、1つ、または地図ごとにまとめて発行できる（MAP-093・094・098。発行させないのは端末の側だけ）
 // 値の決まり（番号・地図の中・壁から 0.3 m・高さ・向き）は運行管理システムが確かめ、断る文をそのまま出す
 // 高さは、人には黒い四角の下辺の高さで入れさせ、見せる。運行管理システムとは中心の高さでやりとりする（2026-12-10 に決めた）
-import { MARKER_BOTTOM_DEFAULT_M, markerBottomHeightM, markerCenterHeightM } from '@ve-con/domain';
+import { MARKER_BOTTOM_DEFAULT_M, MARKER_BOTTOM_MAX_M, MARKER_BOTTOM_MIN_M, markerBottomHeightM, markerCenterHeightM } from '@ve-con/domain';
+import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import type { Pt } from '../../shared/store/data';
 import { isAdmin, toast } from '../../shared/store/store';
-import { Btn, Card, Field, inputCls } from '../../shared/ui/ui';
+import { Btn, Card, Kv, inputCls } from '../../shared/ui/ui';
 import { cx } from '../../shared/ui/uiUtils';
 import { MarkerPattern } from './MarkerPattern';
 import { downloadMarkerSheets } from './markerSheetDownload';
@@ -41,6 +43,50 @@ const DIRECTIONS = [
   { deg: -90, label: '下', arrow: '↓' },
 ] as const;
 
+/** 選んでいる・選んでいないボタン（貼り方・向きで同じ見た目にする） */
+const pickCls = (on: boolean) => cx('flex-1', on && 'ring-2 ring-amber-500');
+
+/** 1つの値の行：名前と、その値を直すもの */
+function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <>
+      <span className="pt-1.5 text-xs font-bold text-slate-600 dark:text-slate-300">{label}</span>
+      <div className="min-w-0">
+        {children}
+        {hint && <div className="mt-1 text-xs text-slate-500">{hint}</div>}
+      </div>
+    </>
+  );
+}
+
+/** 数の欄と、上げ下げの小さいボタン。wrap のときは、180 度を超えたら -180 度の側へ回す（向き） */
+function Stepper({ label, value, onChange, step, digits, min, max, wrap, unit, prefix }: { label: string; value: string; onChange: (v: string) => void; step: number; digits: number; min?: number; max?: number; wrap?: boolean; unit: string; prefix?: string }) {
+  const bump = (dir: 1 | -1) => {
+    let v = Number(((finite(value) ?? min ?? 0) + dir * step).toFixed(digits));
+    if (wrap) {
+      if (v > 180) v -= 360;
+      if (v < -180) v += 360;
+    }
+    if (min !== undefined) v = Math.max(min, v);
+    if (max !== undefined) v = Math.min(max, v);
+    onChange(String(v));
+  };
+  return (
+    <div className="flex items-center gap-1">
+      {/* x・y の名前の分を、どの行でも空けて、数の欄の左端をそろえる */}
+      <span className="w-3 text-xs text-slate-500">{prefix}</span>
+      <Btn type="button" size="sm" aria-label={`${label}を下げる`} onClick={() => bump(-1)} className="w-8 px-0">
+        −
+      </Btn>
+      <input aria-label={label} className={cx(inputCls, 'min-w-0 flex-1 text-center')} value={value} onChange={(e) => onChange(e.target.value)} inputMode="decimal" />
+      <Btn type="button" size="sm" aria-label={`${label}を上げる`} onClick={() => bump(1)} className="w-8 px-0">
+        ＋
+      </Btn>
+      <span className="w-5 text-xs text-slate-500">{unit}</span>
+    </div>
+  );
+}
+
 export function MarkerPanel(props: {
   mapId: string;
   book: MarkerBook | null;
@@ -63,11 +109,13 @@ export function MarkerPanel(props: {
   const [added, setAdded] = useState<number | null>(null);
   const selected = book?.markers.find((m) => m.id === sel) ?? null;
 
-  // 地図で選んだ位置を欄に入れ、地図を替えたら編集をやめる。
+  // 地図で選んだ位置を欄に入れ、地図を替えたら編集をやめる。選ぶマーカーが変わったら、消す確かめを閉じる。
   // effect ではなく、描くときに前の値と比べて合わせる（React の「props が変わったら状態を合わせる」の形。MapView と同じ）
-  const [seen, setSeen] = useState({ picked, mapId });
-  if (seen.picked !== picked || seen.mapId !== mapId) {
-    setSeen({ picked, mapId });
+  const [seen, setSeen] = useState({ picked, mapId, sel });
+  if (seen.picked !== picked || seen.mapId !== mapId || seen.sel !== sel) {
+    setSeen({ picked, mapId, sel });
+    // 地図で選び直した・選ぶのをやめたときは、消す確かめを閉じる
+    if (seen.sel !== sel) setConfirming(false);
     if (picked && seen.picked !== picked && mode !== 'view') setForm((f) => ({ ...f, x: String(picked.x), y: String(picked.y) }));
     if (seen.mapId !== mapId) {
       setMode('view');
@@ -123,7 +171,7 @@ export function MarkerPanel(props: {
   };
 
   const set = (k: keyof Form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const setYaw = (deg: number) => setForm((f) => ({ ...f, yawDeg: String(deg) }));
+  const setV = (k: keyof Form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
   const yawWord = form.mount === 'wall' ? '表が向いている向き' : '上辺が向いている向き';
 
   return (
@@ -157,6 +205,8 @@ export function MarkerPanel(props: {
         )
       }
       bodyClass="overflow-auto"
+      // マーカーが多くても、ほかの欄（地点）を押しつぶさないよう、右の列の 6 割までにする
+      className="max-h-[60%]"
     >
       {props.error && <p className="px-4 py-2.5 text-sm text-red-600">{props.error}</p>}
 
@@ -169,72 +219,48 @@ export function MarkerPanel(props: {
             void save();
           }}
         >
-          <div className="grid grid-cols-2 gap-2">
-            <Field label="番号（0〜49）">
+          <div className="grid grid-cols-[5.5rem_1fr] gap-x-3 gap-y-3">
+            <Row label="番号" hint="0〜49">
               <input aria-label="番号" className={inputCls} value={form.id} onChange={set('id')} disabled={mode === 'edit'} inputMode="numeric" />
-            </Field>
-            <Field label="貼り方">
-              <select aria-label="貼り方" className={inputCls} value={form.mount} onChange={set('mount')}>
-                <option value="wall">壁</option>
-                <option value="floor">床</option>
-              </select>
-            </Field>
-          </div>
-
-          {/* 置く場所：地図を押して選ぶ（選んでいる間は、地図に置く姿が出る） */}
-          <div role="status" aria-label="置く場所" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm dark:border-amber-700 dark:bg-amber-950">
-            {draftX === undefined || draftY === undefined ? (
-              <b className="text-amber-800 dark:text-amber-200">地図を押して、置く場所を選んでください</b>
-            ) : (
-              <>
-                <b>
-                  置く場所 ({draftX}, {draftY})
-                </b>
-                <span className="block text-xs text-slate-500">地図を押すと、置き直せます</span>
-              </>
-            )}
-          </div>
-
-          {/* 向き：ボタンで大まかに選び、つまみで合わせる */}
-          <div>
-            <p className="mb-1 flex items-baseline gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
-              向き（{yawWord}）
-              <span aria-label="今の向き" className="text-sm text-amber-700 dark:text-amber-300">
-                {draftYaw === undefined ? 'まだ選んでいません' : `${draftYaw} 度`}
-              </span>
-            </p>
-            <div className="mb-2 flex gap-1">
-              {DIRECTIONS.map((d) => (
-                <Btn key={d.deg} type="button" size="sm" aria-label={`向きを${d.label}にする`} onClick={() => setYaw(d.deg)} className={cx('flex-1', draftYaw === d.deg && 'ring-2 ring-amber-500')}>
-                  {d.arrow} {d.label}
-                </Btn>
-              ))}
-            </div>
-            <input type="range" aria-label="向きの調整" min={-180} max={180} step={5} value={draftYaw ?? 0} onChange={(e) => setYaw(Number(e.target.value))} className="w-full accent-amber-500" />
-          </div>
-
-          {/* 細かく決めたいときだけ、数で入れる */}
-          <details className="rounded-md border border-slate-200 dark:border-slate-700">
-            <summary className="cursor-pointer px-3 py-2 text-xs font-bold text-slate-600 dark:text-slate-300">数値で細かく入れる</summary>
-            <div className="space-y-2 px-3 pb-3">
-              <div className="grid grid-cols-2 gap-2">
-                <Field label="x [m]">
-                  <input aria-label="x" className={inputCls} value={form.x} onChange={set('x')} />
-                </Field>
-                <Field label="y [m]">
-                  <input aria-label="y" className={inputCls} value={form.y} onChange={set('y')} />
-                </Field>
+            </Row>
+            <Row label="貼り方">
+              <div role="group" aria-label="貼り方" className="flex gap-1">
+                {(['wall', 'floor'] as const).map((m) => (
+                  <Btn key={m} type="button" size="sm" aria-pressed={form.mount === m} onClick={() => setForm((f) => ({ ...f, mount: m }))} className={pickCls(form.mount === m)}>
+                    {MOUNT_TEXT[m]}
+                  </Btn>
+                ))}
               </div>
-              {form.mount === 'wall' && (
-                <Field label="下辺の高さ（床から黒い四角の下辺まで）[m]">
-                  <input aria-label="下辺の高さ" className={inputCls} value={form.bottomM} onChange={set('bottomM')} />
-                </Field>
-              )}
-              <Field label={`向き（${yawWord}）[度]`} hint="右が 0、上が 90、左が 180（-180〜180）">
-                <input aria-label="向き" className={inputCls} value={form.yawDeg} onChange={set('yawDeg')} />
-              </Field>
-            </div>
-          </details>
+            </Row>
+            <Row
+              label="置く場所"
+              hint={
+                <span role="status" aria-label="置く場所の選び方" className={cx(draftX === undefined || draftY === undefined ? 'font-bold text-amber-700 dark:text-amber-300' : '')}>
+                  {draftX === undefined || draftY === undefined ? '地図を押して、置く場所を選んでください' : '地図を押しても、置き直せます'}
+                </span>
+              }
+            >
+              <div className="space-y-1">
+                <Stepper label="x" prefix="x" value={form.x} onChange={setV('x')} step={0.1} digits={2} unit="m" />
+                <Stepper label="y" prefix="y" value={form.y} onChange={setV('y')} step={0.1} digits={2} unit="m" />
+              </div>
+            </Row>
+            {form.mount === 'wall' && (
+              <Row label="下辺の高さ" hint="床から黒い四角の下辺まで">
+                <Stepper label="下辺の高さ" value={form.bottomM} onChange={setV('bottomM')} step={0.05} digits={3} min={MARKER_BOTTOM_MIN_M} max={MARKER_BOTTOM_MAX_M} unit="m" />
+              </Row>
+            )}
+            <Row label="向き" hint={`${yawWord}。右が 0、上が 90、左が 180、下が -90`}>
+              <div className="mb-1 flex gap-1">
+                {DIRECTIONS.map((d) => (
+                  <Btn key={d.deg} type="button" size="sm" aria-label={`向きを${d.label}にする`} aria-pressed={draftYaw === d.deg} onClick={() => setV('yawDeg')(String(d.deg))} className={pickCls(draftYaw === d.deg)}>
+                    {d.arrow} {d.label}
+                  </Btn>
+                ))}
+              </div>
+              <Stepper label="向き" value={form.yawDeg} onChange={setV('yawDeg')} step={5} digits={0} wrap unit="度" />
+            </Row>
+          </div>
 
           {err && (
             <p role="alert" className="text-sm text-red-600">
@@ -254,10 +280,17 @@ export function MarkerPanel(props: {
         <>
           {selected && (
             <div className="border-b border-slate-200 p-4 dark:border-slate-700">
-              <p className="text-sm">
-                <b>マーカー {selected.id}</b>（{MOUNT_TEXT[selected.mount]}）({selected.x}, {selected.y})
-                {selected.heightM != null && `・下辺の高さ ${markerBottomHeightM(selected.heightM)} m`}・向き {selected.yawDeg} 度
-              </p>
+              <p className="mb-2 text-sm font-bold">マーカー {selected.id}</p>
+              <div aria-label={`マーカー ${selected.id} の位置`}>
+                <Kv
+                  rows={[
+                    ['貼り方', MOUNT_TEXT[selected.mount]],
+                    ['置く場所', `x ${selected.x} m・y ${selected.y} m`],
+                    ...(selected.heightM != null ? [['下辺の高さ', `${markerBottomHeightM(selected.heightM)} m`] as [string, string]] : []),
+                    ['向き', `${selected.yawDeg} 度`],
+                  ]}
+                />
+              </div>
               <div className="mt-2 flex items-end gap-3">
                 <MarkerPattern id={selected.id} />
                 {admin && (
@@ -307,23 +340,26 @@ export function MarkerPanel(props: {
             </div>
           )}
           {book?.markers.length === 0 && <p className="px-4 py-2.5 text-sm text-slate-500">この地図にはマーカーがありません</p>}
-          {book?.markers.map((m) => (
-            <button
-              type="button"
-              key={m.id}
-              onClick={() => {
-                setSel(sel === m.id ? null : m.id);
-                setConfirming(false);
-                if (m.id !== added) setAdded(null);
-              }}
-              className={cx('block w-full border-b border-slate-100 px-4 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800', sel === m.id && 'bg-violet-50 dark:bg-violet-950')}
-            >
-              <b>M{m.id}</b> <span className="text-sm text-slate-500">{MOUNT_TEXT[m.mount]}</span>
-              <span className="ml-2 text-xs text-slate-500">
-                ({m.x}, {m.y}) 向き {m.yawDeg} 度
-              </span>
-            </button>
-          ))}
+          {/* 一覧は 5 行分の高さまで。それより多いときは、一覧の中でスクロールする */}
+          <div aria-label="マーカーの一覧" className="max-h-[12.5rem] overflow-y-auto">
+            {book?.markers.map((m) => (
+              <button
+                type="button"
+                key={m.id}
+                onClick={() => {
+                  setSel(sel === m.id ? null : m.id);
+                  setConfirming(false);
+                  if (m.id !== added) setAdded(null);
+                }}
+                className={cx('block w-full border-b border-slate-100 px-4 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800', sel === m.id && 'bg-violet-50 dark:bg-violet-950')}
+              >
+                <b className="text-sm">マーカー {m.id}</b> <span className="text-sm text-slate-500">{MOUNT_TEXT[m.mount]}</span>
+                <span className="ml-2 text-xs text-slate-500">
+                  x {m.x}・y {m.y}・向き {m.yawDeg} 度
+                </span>
+              </button>
+            ))}
+          </div>
         </>
       )}
     </Card>

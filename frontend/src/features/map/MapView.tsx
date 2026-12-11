@@ -102,6 +102,8 @@ type Props = {
   markers?: { id: number; mount: 'wall' | 'floor'; x: number; y: number; yawDeg: number }[];
   markerSel?: number | null;
   onMarkerClick?: (id: number) => void;
+  /** マーカーを選んでいるときに、地図のマーカー以外（何もない所・地点・車両）を押したら呼ぶ（選ぶのをやめる）。ドラッグで地図を動かしたときは呼ばない */
+  onMarkerBlur?: () => void;
   /** 渡したときは、地図を押すと、その位置を返す（マーカーを置く位置を選ぶ） */
   onPickPoint?: (p: Pt) => void;
   /** 足している・直している途中のマーカー。置く姿を琥珀色で描き、置く場所を選んでいる間はカーソルの位置にも薄く描く */
@@ -110,7 +112,7 @@ type Props = {
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
-export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel, onMarkerClick, onPickPoint, markerDraft }: Props) {
+export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel, onMarkerClick, onMarkerBlur, onPickPoint, markerDraft }: Props) {
   const s = useStore();
   const ref = useRef<SVGSVGElement>(null);
   const mm = mapKey === 'wp' ? null : s.mapMode;
@@ -127,6 +129,8 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel,
     setView(START);
   }
   const pan = useRef<{ px: number; py: number; v: View; scale: number } | null>(null);
+  // 何もない所を押した位置（離したときに、ほとんど動いていなければ、マーカーを選ぶのをやめる）
+  const blankDown = useRef<{ px: number; py: number } | null>(null);
   // 置く場所を選んでいる間の、カーソルの地図上の位置（置く姿を薄く描く）
   const [hover, setHover] = useState<Pt | null>(null);
   const zoomed = view.w < FULL.w - 0.5;
@@ -172,11 +176,13 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel,
     const t = e.target as Element;
     const mk = t.closest('[data-marker]')?.getAttribute('data-marker');
     if (mk && onMarkerClick) return onMarkerClick(Number(mk));
+    if (markerSel != null && (t.closest('[data-vid]') || t.closest('[data-wp]'))) onMarkerBlur?.();
     const vid = t.closest('[data-vid]')?.getAttribute('data-vid');
     if (vid) return togglePop({ kind: 'veh', id: vid, x: e.clientX, y: e.clientY });
     const wn = t.closest('[data-wp]')?.getAttribute('data-wp');
     if (wn) return onWpClick ? onWpClick(wn) : togglePop({ kind: 'wp', id: wn, x: e.clientX, y: e.clientY });
     closePop();
+    if (markerSel != null) blankDown.current = { px: e.clientX, py: e.clientY };
     // 何もない所を押したら、ドラッグで地図を動かす（拡大しているときだけ）
     if (zoomed) {
       pan.current = { px: e.clientX, py: e.clientY, v: view, scale: ref.current!.getScreenCTM()!.a };
@@ -197,8 +203,11 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel,
       setHover({ x: round2(w.x), y: round2(w.y) });
     }
   };
-  const onUp = () => {
+  const onUp = (e: PointerEvent) => {
     pan.current = null;
+    const b = blankDown.current;
+    blankDown.current = null;
+    if (b && Math.hypot(e.clientX - b.px, e.clientY - b.py) < 5) onMarkerBlur?.();
   };
   const ghost = onPickPoint && markerDraft && hover ? hover : null;
 
@@ -218,7 +227,10 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel,
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
-        onPointerCancel={onUp}
+        onPointerCancel={() => {
+          pan.current = null;
+          blankDown.current = null;
+        }}
         onPointerLeave={() => setHover(null)}
       >
         <defs>
