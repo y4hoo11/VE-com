@@ -8,6 +8,8 @@ Wi-Fi が切れても PC1 が固まっても、ここで止まる。
 - さらにハンドルを切っているときだけ、切っている側の「斜め前」（後退なら斜め後ろ）に範囲を足し、
   そこに物があれば止める（円弧の帯の少し外にある物に、車の角が当たらないように。2026-12-09 から）
 - 止まった状態が長く続いたら Web に「BLOCKED」と知らせる（障害物がどけば自動で再開）
+- 止まる距離には、LiDAR で測った「物までの距離が縮む速さ」（実際に近づく速さ）から計算した分も足す
+  （余裕 + 速さ × 遅れ + 速さ² / (2 × ブレーキの減速)。速さの換算 gain_mps が外れていても効くように。2026-12-11 から）
 - 人が手で操縦しているとき（manual）だけ: 障害物で止まったあと、同じ向きにアクセルを creep_after_s 秒
   押し続けたら、ゆっくり（creep_speed）だけ進ませる（狭い所から抜け出すため。2026-12-09 から）。
   それでも物まで creep_min_distance を切ったら止める。Nav2 の自動運転では使わない
@@ -17,6 +19,7 @@ Wi-Fi が切れても PC1 が固まっても、ここで止まる。
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -82,6 +85,7 @@ class SafetyResult:
     reason: str = ""
     clearance: float = 5.0
     events: list[dict] = field(default_factory=list)   # Web に通知する emergency
+    approach: float = 0.0                              # LiDAR で測った、物に近づく速さ [m/s]
 
 
 class SafetyGuard:
@@ -112,6 +116,12 @@ class SafetyGuard:
         # 減速しても、これより弱いスロットルにはしない（モーターが回らなくなり「回る→止まる」を繰り返すため。
         # RobotCore が speed_model の min_speed から計算して入れる。0 なら下限なし）。2026-12-10 から
         self.min_thr = float(cfg.get("min_throttle", 0.0))
+        # 実際に近づく速さ（LiDAR の距離の縮み方）で、止まる距離を延ばす（approach_window_s が 0 なら使わない）
+        self.approach_window = float(cfg.get("approach_window_s", 0.5))   # この秒数の間の縮み方で速さを出す
+        self.approach_latency = float(cfg.get("approach_latency_s", 0.25))  # 気づいてからブレーキが効くまでの遅れ [s]
+        self.brake_decel = float(cfg.get("brake_decel", 1.5))             # ブレーキの減速 [m/s²]（ブレーキの実験で合わせる）
+        self._appr: deque[tuple[float, float]] = deque()                  # (LiDAR の時刻, 進む先の距離)
+        self._appr_dir = 0
         self._creep_since: float | None = None    # 障害物で止まって、同じ向きに押し続けはじめた時刻
         self._creep_dir = 0
         self._creep_clear: float | None = None
@@ -137,6 +147,30 @@ class SafetyGuard:
         self.estop_latched = False
         self.estop_reason = ""
         self.estop_code = ""
+
+    def approach_speed(self, scan_time: float, clearance: float, direction: int) -> float:
+        """進む先の物までの距離が、1 秒あたりどれだけ縮んでいるか（= 実際に近づく速さ [m/s]）。
+        LiDAR の新しいデータが来たときだけ記録する。向きが変わった・物が急に現れた（距離が 0.3m 以上とんだ）ときは数え直し"""
+        if self.approach_window <= 0.0:
+            return 0.0
+        if direction != self._appr_dir:
+            self._appr.clear()
+            self._appr_dir = direction
+        if clearance >= 4.9:                      # 進む先に何も見えない
+            self._appr.clear()
+            return 0.0
+        if not self._appr or scan_time > self._appr[-1][0] + 1e-6:
+            if self._appr and abs(clearance - self._appr[-1][1]) > 0.3:
+                self._appr.clear()
+            self._appr.append((scan_time, clearance))
+        while self._appr and scan_time - self._appr[0][0] > self.approach_window:
+            self._appr.popleft()
+        if len(self._appr) < 2:
+            return 0.0
+        (t0, c0), (t1, c1) = self._appr[0], self._appr[-1]
+        if t1 - t0 < 0.2:
+            return 0.0
+        return max(0.0, min(3.0, (c0 - c1) / (t1 - t0)))
 
     def _creep_reset(self) -> None:
         self._creep_since = None
@@ -192,6 +226,7 @@ class SafetyGuard:
 
         if self.estop_latched:
             self._creep_reset()
+            self._appr.clear()
             return self._finish(SafetyResult(0.0, 0.0, ESTOP, self.estop_reason), now)
 
         # PC1 からの指令が途切れた
@@ -221,6 +256,7 @@ class SafetyGuard:
 
         if abs(throttle) < 0.01:
             self._creep_reset()
+            self._appr.clear()
             return self._finish(SafetyResult(steer, 0.0, CLEAR, events=events), now)
 
         reverse = throttle < 0
@@ -230,6 +266,13 @@ class SafetyGuard:
         k_curve = 1.0 - (1.0 - self.curve_scale) * abs(steer)
         stop_d = (self.stop_d + self.speed_gain * abs(throttle)) * k_curve
         slow_d = (self.slow_d + self.speed_gain * abs(throttle)) * k_curve
+        # 実際に近づく速さから、止まるのに要る距離（遅れの間に進む分 + ブレーキで止まるまでの分）を足す
+        appr = self.approach_speed(scan_time, clearance, -1 if reverse else 1)
+        if appr > 0.0:
+            need = self.stop_d * k_curve + appr * self.approach_latency + appr * appr / (2.0 * max(0.1, self.brake_decel))
+            if need > stop_d:
+                slow_d = max(slow_d, need + (self.slow_d - self.stop_d) * k_curve)
+                stop_d = need
         side = "後方" if reverse else "前方"
         corner = corner_zone_hit(points, steer, reverse, self.half_length, self.body_half_width, self.corner_ahead,
                                  self.corner_side, self.corner_min_steer, self.corner_full_steer)
@@ -238,8 +281,11 @@ class SafetyGuard:
             where = ("左" if turn > 0 else "右") + ("斜め後ろ" if reverse else "斜め前")
             return self._finish(self._blocked(now, steer, throttle, manual, min(clearance, dist), f"{where}に障害物 {dist:.2f}m",
                                               min(clearance, dist), events), now)
+        speed_note = f"（近づく速さ {appr:.2f}m/s）" if appr >= 0.05 else ""
         if clearance <= stop_d:
-            res = self._blocked(now, steer, throttle, manual, clearance, f"{side}障害物 {clearance:.2f}m", clearance, events)
+            res = self._blocked(now, steer, throttle, manual, clearance, f"{side}障害物 {clearance:.2f}m{speed_note}",
+                                clearance, events)
+            res.approach = appr
             return self._finish(res, now)
         self._creep_track(now, throttle, manual, False)
         if clearance < slow_d:
@@ -247,10 +293,11 @@ class SafetyGuard:
             k = max(0.4, min(1.0, (clearance - stop_d) / span))
             # もともと一番遅い速さなら、それ以上は弱めない（弱めるとモーターが止まってしまう）
             slowed = max(abs(throttle) * k, min(abs(throttle), self.min_thr))
-            res = SafetyResult(steer, math.copysign(slowed, throttle), SLOW, f"{side}障害物で減速 {clearance:.2f}m",
+            res = SafetyResult(steer, math.copysign(slowed, throttle), SLOW, f"{side}障害物で減速 {clearance:.2f}m{speed_note}",
                                clearance, events)
         else:
             res = SafetyResult(steer, throttle, CLEAR, "", clearance, events)
+        res.approach = appr
         return self._finish(res, now)
 
     def _finish(self, res: SafetyResult, now: float) -> SafetyResult:

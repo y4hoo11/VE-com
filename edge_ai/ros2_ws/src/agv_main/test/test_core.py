@@ -233,6 +233,20 @@ class TestSafety(unittest.TestCase):
             self.assertEqual(states[-1], CREEP, keys)
             self.assertEqual(math.copysign(1, d.throttle), sign, keys)
 
+    def test_reverse_scale(self):
+        """後退は前進の reverse_scale（0.65）の速さ。いちばん遅い速さの引き上げより後でかける"""
+        sm = SpeedModel({"deadband": 0.06, "gain_mps": 2.4, "min_speed": 0.08, "reverse_scale": 0.65})
+        fwd = sm.drive_thr(0.10)
+        rev = sm.drive_thr(-0.10)
+        self.assertAlmostEqual(fwd, sm.speed_to_thr(0.10))                     # 前進は変わらない
+        self.assertAlmostEqual(sm.thr_to_speed(rev), -0.65 * sm.thr_to_speed(fwd))   # 後退は 65% の速さ
+        self.assertAlmostEqual(rev, -0.087, places=3)
+        self.assertAlmostEqual(SpeedModel({}).drive_thr(-0.2), SpeedModel({}).speed_to_thr(-0.2))   # 書かなければ今まで通り
+        conv = CmdVelConverter({"wheelbase": 0.257, "max_steer_deg": 25.0}, sm)
+        self.assertAlmostEqual(conv.convert(-0.10, 0.0)[1], rev)
+        # ふつうの後退の強さ = ゆっくり進む強さ（robot.yaml と同じ値）
+        self.assertAlmostEqual(abs(rev), ROBOT_DEFAULTS["safety"]["creep_throttle"], places=3)
+
     def test_creep_throttle_setting(self):
         """creep_throttle を書けばその強さ、0 なら creep_speed から計算した強さで、ゆっくり進む"""
         c = copy.deepcopy(ROBOT_DEFAULTS)
@@ -261,6 +275,54 @@ class TestSafety(unittest.TestCase):
         self.assertEqual(fast.state, SLOW)
         self.assertLess(fast.throttle, 0.5)                           # 速いときは今まで通り弱める
         self.assertGreater(fast.throttle, min_thr)
+
+    def approach(self, g, start, speed, until, thr=0.1, dt_scan=0.13):
+        """物に speed [m/s] で近づいていく（LiDAR は 0.13 秒ごと、判断は 0.05 秒ごと）。最後の結果を返す"""
+        c, t_scan, r = start, self.now, None
+        while c > until:
+            self.now += 0.05
+            if self.now - t_scan >= dt_scan:
+                t_scan = self.now
+                c -= speed * dt_scan
+            r = g.evaluate(self.now, 0.0, thr, self.now, np.array([[0.21 + c, 0.0]]), t_scan)
+        return r, c
+
+    def test_approach_speed_extends_stop_distance(self):
+        """実際に速く近づいているなら、スロットルが小さくても早めに止まる（gain_mps が外れていても効く）"""
+        g = SafetyGuard(guard_cfg())
+        r, c = self.approach(g, 2.0, 1.0, 0.70)        # 1.0 m/s で近づく。0.70m の時点
+        self.assertGreater(r.approach, 0.8)
+        self.assertLess(r.approach, 1.2)
+        self.assertEqual((r.state, r.throttle), (HOLD, 0.0))   # 0.22 + 1.0×0.25 + 1.0²/3 = 0.80m 以内なので止まる
+        self.assertIn("近づく速さ", r.reason)
+        c2 = guard_cfg()
+        c2["approach_window_s"] = 0.0                  # 使わないと、スロットル 0.1 だけで決めるので止まらない
+        g2 = SafetyGuard(c2)
+        r2, _ = self.approach(g2, 2.0, 1.0, 0.70)
+        self.assertNotEqual(r2.state, HOLD)
+
+    def test_approach_speed_slow_or_still(self):
+        """ゆっくり近づく・止まっている物なら、今まで通りの距離"""
+        g = SafetyGuard(guard_cfg())
+        r, _ = self.approach(g, 1.0, 0.05, 0.40)
+        self.assertLess(r.approach, 0.1)
+        self.assertNotEqual(r.state, HOLD)              # 0.40m は今までの止まる距離（0.255m）より遠い
+        g = SafetyGuard(guard_cfg())
+        for _ in range(20):
+            self.now += 0.05
+            r = g.evaluate(self.now, 0.0, 0.1, self.now, np.array([[0.21 + 0.5, 0.0]]), self.now)
+        self.assertEqual(r.approach, 0.0)
+
+    def test_approach_ignores_sudden_object(self):
+        """物が急に現れた（距離がとんだ）ときは、大きな速さと間違えない"""
+        g = SafetyGuard(guard_cfg())
+        for i in range(10):
+            self.now += 0.13
+            g.evaluate(self.now, 0.0, 0.1, self.now, np.array([[0.21 + 3.0, 0.0]]), self.now)
+        self.now += 0.13
+        r = g.evaluate(self.now, 0.0, 0.1, self.now, np.array([[0.21 + 0.6, 0.0]]), self.now)
+        self.assertEqual(r.approach, 0.0)
+        self.assertNotEqual(r.state, HOLD)
 
     def test_curve_scale_shortens_distance(self):
         # まっすぐ: 停止距離 0.22+0.35*0.3=0.325 → 0.30 先の物で止まる

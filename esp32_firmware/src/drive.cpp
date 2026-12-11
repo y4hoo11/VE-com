@@ -173,17 +173,31 @@ void Drive::update(uint32_t nowMs, int steerPm, int thrPm) {
   //   後退中は、前進側の信号を出すと前に飛び出すので何もしない。
   //   ブレーキの強さは max_thr（前進の上限）とは別（20%・40% では弱くて惰性が残ったため）。最大 800‰。
   //   ※ thr_invert が逆だとブレーキが前進になるので、浮かせて「W を離すとタイヤがすぐ止まる」ことを必ず確かめる
-  if (cur > 0) lastFwdMs_ = nowMs;
+  //   速く走っていたら（止まる直前の前進のスロットルが大きければ）、強さを brake_max_pm、長さを brake_max_ms まで上げる
+  //   （2026-12-11。前進で障害物の手前で止まりきれなかったため）
+  if (cur > 0) {
+    lastFwdMs_ = nowMs;
+    lastFwdThr_ = cur;
+  }
   if (target != 0) stopBraking_ = false;  // また走れの指示が来たらすぐやめる
   if (target == 0 && !stopBraking_ && lastFwdMs_ != 0 && nowMs - lastFwdMs_ <= 100 && P.stop_brake_ms > 0 &&
       P.stop_brake_pm > 0) {
     stopBraking_ = true;
     stopSince_ = nowMs;
     lastFwdMs_ = 0;  // 1 回の停止で 1 回だけ
+    // 速さに合わせた強さ・長さ（k: 0 = ゆっくり〜 1000 = 速い）
+    const int base = min((int)P.stop_brake_pm, 800);
+    const int full = max(2, (int)P.brake_full_thr);
+    const int lo = full / 2;
+    const long k = constrain((long)(lastFwdThr_ - lo) * 1000 / (full - lo), 0L, 1000L);
+    const int maxPm = max(base, min((int)P.brake_max_pm, 1000));
+    const int maxMs = max((int)P.stop_brake_ms, (int)P.brake_max_ms);
+    brakePm_ = base + (int)((long)(maxPm - base) * k / 1000);
+    brakeMs_ = (uint32_t)(P.stop_brake_ms + (long)(maxMs - P.stop_brake_ms) * k / 1000);
   }
   if (stopBraking_) {
-    if (nowMs - stopSince_ < (uint32_t)P.stop_brake_ms) {
-      out = -min((int)P.stop_brake_pm, 800);
+    if (nowMs - stopSince_ < brakeMs_) {
+      out = -brakePm_;
     } else {
       stopBraking_ = false;
     }
