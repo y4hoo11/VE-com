@@ -5,7 +5,7 @@
 // ロックを取る順番（11.1）：**いつも 車両 → タスク**。割り当て・取り消し・状態の手動の変更は、この順番でロックする（デッドロックを避けるため）。
 // 状態を書き換えるときは、**今の状態が from のときだけ**書き換える（changeStatusIf・assignIfPending・updateIf）。書き換えなかったら false（null）。
 // 車両からの進捗はロックしない。「終わっていないときだけ」書く（reportProgressIfUnfinished）
-import type { PlanTask, PlanVehicle, Point, TaskPhase, TaskStatus, VehicleStatus } from '@ve-con/domain';
+import type { OperatingHours, PlanTask, PlanVehicle, Point, TaskPhase, TaskStatus, VehicleStatus } from '@ve-con/domain';
 import type { UnitOfWork } from '../../shared/application/unitOfWork';
 
 export type { Clock } from '../../shared/application/clock';
@@ -232,6 +232,8 @@ export interface DispatchSettings {
   batteryThresholds(): Promise<{ battMin: number; battWarn: number }>;
   /** 全車両が使っている地図 */
   activeMapId(): Promise<string>;
+  /** 設定「稼働時間帯」。幅の外はタスクを割り当てない（SETTINGS-105） */
+  operatingHours(): Promise<OperatingHours>;
 }
 
 /** ほかのコンテキストがメモリに持っている車両の状態（docs/architecture.md の 11.1 の表） */

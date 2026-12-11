@@ -1,7 +1,7 @@
 // settings/application/settingsQueries.ts
 // 設定の値を読む（画面の GET /api/settings と、ほかのコンテキストの問い合わせ口）と、申請の一覧・処理中の申請の要約。
 // ほかのコンテキスト（運行管理：自動割り当ての ON/OFF・電池のしきい値・使う地図、地図：使う地図）は、main/ から関数で受け取る
-import { SETTING_ITEMS, activeMapId, loginHours, autoDispatchEnabled, opsSettings, orderChangeRequests, seesAllChangeRequests, settingValues, type ChangeRequestStatus, type OpsSettings, type SettingKey } from '@ve-con/domain';
+import { SETTING_ITEMS, activeMapId, loginHours, operatingHoursOf, type OperatingHours, autoDispatchEnabled, opsSettings, orderChangeRequests, seesAllChangeRequests, settingValues, type ChangeRequestStatus, type OpsSettings, type SettingKey } from '@ve-con/domain';
 import type { Actor, ChangeRequestRecord, ChangeRequests, SettingChange, SettingChanges, SettingsStore } from './ports';
 
 /** 申請の一覧で返す、終わった申請と直接の変更の記録の最大の件数（処理中の申請は、ほかに全部返す） */
@@ -29,6 +29,10 @@ export function makeSettingsQueries(deps: { store: SettingsStore & SettingChange
     },
     async activeMapId(): Promise<string> {
       return activeMapId(await store.readStored());
+    },
+    /** 設定「稼働時間帯」（配車が、割り当てる前に読む。SETTINGS-105） */
+    async operatingHours(): Promise<OperatingHours> {
+      return operatingHoursOf((await store.readStored()).hours);
     },
     /** 設定「ログインが有効な時間」[時間]（認証が、ログインのたびに読む） */
     async loginHours(): Promise<number> {

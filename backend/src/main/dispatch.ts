@@ -52,6 +52,7 @@ function createDispatch() {
     autoDispatchEnabled: () => settingsContext.queries.autoDispatchEnabled(),
     ops: () => settingsContext.queries.ops(),
     activeMapId: () => settingsContext.queries.activeMapId(),
+    operatingHours: () => settingsContext.queries.operatingHours(),
   });
   const waypoints = makeWaypoints((mapId, name) => map.waypoints.find(mapId, name));
   const commands = new MqttVehicleCommands(mqttClient);
@@ -82,7 +83,7 @@ function createDispatch() {
   // ---- ユースケース ----
   const assignTask = makeAssignTask({ uow, commands, vehicleLog, logger });
   const runAutoDispatch = makeRunAutoDispatch({ reader, settings, conditions: vehicleConditions, waypoints, commands, vehicleLog, clock, logger, assignTask });
-  const assignTaskManually = makeAssignTaskManually({ reader, settings, conditions: vehicleConditions, assignTask });
+  const assignTaskManually = makeAssignTaskManually({ reader, settings, conditions: vehicleConditions, assignTask, clock });
   const createTask = makeCreateTask({ uow, reader, settings, waypoints });
   const reissueTask = makeReissueTask({ uow, reader });
   const systemStop = {

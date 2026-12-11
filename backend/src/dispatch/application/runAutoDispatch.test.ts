@@ -104,3 +104,16 @@ test('割り当てたあと車両の記録に失敗しても、割り当ての�
   expect(w.commands).toEqual([{ vehicleId: 'A', command: 'TASK_ASSIGN', taskId: 'X' }]);
   expect(w.errors).toHaveLength(1);
 });
+
+test('稼働時間帯の外では割り当てず、待ちの理由に稼働時間帯を入れる（SETTINGS-105）', async () => {
+  const { w, run } = setup();
+  w.operatingHours = { allDay: false, start: 8 * 60, end: 18 * 60, text: '08:00〜18:00' };
+  w.clock.now = () => new Date(2026, 11, 2, 18, 30);
+  w.add(vehicleRecord({ id: 'A' }), taskRecord({ id: 'X' }));
+  const r = await run();
+  expect(r).toMatchObject({ enabled: true, assigned: 0, waiting: new Map([['X', { code: 'OUTSIDE_OPERATING_HOURS', hours: '08:00〜18:00' }]]) });
+  expect(w.tasks.get('X')!.status).toBe('PENDING');
+
+  w.clock.now = () => new Date(2026, 11, 2, 8, 0);
+  expect(await run()).toMatchObject({ assigned: 1 });
+});
