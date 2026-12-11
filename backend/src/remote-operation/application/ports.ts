@@ -38,6 +38,8 @@ export interface RemoteCommands {
 /** 異常停止中でも立て直しの操作（現在地の設定・手動操縦）を許すか（安全のコンテキスト。main/ で渡す） */
 export interface EmergencyRecovery {
   allowsRecovery(vehicleId: string): Promise<boolean>;
+  /** 解除待ちの緊急停止があるか（車両の知らせの前でも） */
+  hasLatched(vehicleId: string): boolean;
 }
 
 /** 車両の記録に残す出来事（文は remote-operation/wording.ts） */

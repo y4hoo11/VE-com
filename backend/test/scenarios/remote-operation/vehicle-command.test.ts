@@ -125,3 +125,68 @@ test('REMOTE-079 使用する地図に無い地点への「地点へ移動」は
   expect(world.vehicles.commandsFor(id)).toEqual([]);
   expect(await testDb().vehicleLog.count({ where: { vehicleId: id } })).toBe(0);
 });
+
+const REFUSED_IN_EMERGENCY = { ok: false, error: '異常中の車両には送れません。先に緊急状態を解除してください' };
+
+// 運行管理システムから緊急停止をかける（車両からの異常停止中の知らせは、まだ届いていない）
+async function webEstop(vehicleId: string) {
+  const other = await world.openScreen(await world.api.loginAs('OPERATOR', '止める人'));
+  expect(await other.emit('manual_emergency_stop', { vehicleId })).toEqual({ ok: true });
+  await world.vehicles.waitForCommand(vehicleId, (c) => c.action === 'EMERGENCY_STOP');
+}
+
+test.each([
+  ['Web から緊急停止', 'web'],
+  ['自己位置を見失っただけ', 'LOCALIZATION_LOST'],
+  ['解除待ちの緊急停止がある', 'pending'],
+] as const)('REMOTE-077 異常停止中の車両にも、一時停止を送り、車両の記録に残す（%s）', async (_label, how) => {
+  const id = `C-pause-${how}`;
+  await givenVehicle({ id, status: how === 'pending' ? VehicleStatus.IDLE : VehicleStatus.RUNNING });
+  if (how === 'web' || how === 'pending') await webEstop(id);
+  if (how === 'web') await world.vehicles.emergency(id, { code: 'WEB_ESTOP', reason: 'Web から緊急停止されました' });
+  if (how === 'LOCALIZATION_LOST') await world.vehicles.emergency(id, { code: how, reason: how });
+  if (how !== 'pending') await eventually(async () => expect((await testDb().vehicle.findUnique({ where: { id } }))?.status).toBe(VehicleStatus.ERROR));
+  else expect((await testDb().vehicle.findUnique({ where: { id } }))?.status).toBe(VehicleStatus.IDLE);
+
+  const operator = await world.api.loginAs('OPERATOR');
+  const screen = await world.openScreen(operator);
+  expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'PAUSE' })).toEqual({ ok: true });
+  expect(await world.vehicles.waitForCommand(id, (c) => c.action === 'PAUSE')).toEqual({ action: 'PAUSE' });
+  await eventually(async () => {
+    const logs = await testDb().vehicleLog.findMany({ where: { vehicleId: id, message: { startsWith: '一時停止' } } });
+    expect(logs.map((l) => ({ level: l.logLevel, message: l.message }))).toEqual([
+      { level: LogLevel.INFO, message: `一時停止を指示しました（操作: ${operator.user!.username}）` },
+    ]);
+  });
+});
+
+test('REMOTE-003 異常停止中の車両には、再開を送らない', async () => {
+  const id = 'C-resume-error';
+  await givenVehicle({ id, status: VehicleStatus.ERROR });
+  const screen = await world.openScreen(await world.api.loginAs('OPERATOR'));
+  expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'RESUME' })).toEqual(REFUSED_IN_EMERGENCY);
+  expect(world.vehicles.commandsFor(id)).toEqual([]);
+  expect(await testDb().vehicleLog.count({ where: { vehicleId: id } })).toBe(0);
+});
+
+test('REMOTE-058 緊急停止をかけた直後で、車両の知らせの前でも、地点へ移動を断る', async () => {
+  const id = 'C-goto-pending';
+  await givenVehicle({ id });
+  await webEstop(id);
+  const before = await testDb().vehicleLog.count({ where: { vehicleId: id } });
+  const screen = await world.openScreen(await world.api.loginAs('OPERATOR'));
+  expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'GOTO', target: 'Dock-B' })).toEqual(REFUSED_IN_EMERGENCY);
+  expect(world.vehicles.commandsFor(id).filter((c) => c.type === 'GOTO')).toEqual([]);
+  expect(await testDb().vehicleLog.count({ where: { vehicleId: id } })).toBe(before);
+});
+
+test('REMOTE-068 緊急停止をかけた直後で、車両の知らせの前でも、手動操縦を断る', async () => {
+  const id = 'C-drive-pending';
+  await givenVehicle({ id });
+  await webEstop(id);
+  const before = await testDb().vehicleLog.count({ where: { vehicleId: id } });
+  const screen = await world.openScreen(await world.api.loginAs('OPERATOR'));
+  expect(await screen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: false, error: '異常中の車両は操縦できません。先に緊急状態を解除してください' });
+  expect(world.vehicles.commandsFor(id).filter((c) => c.action === 'MANUAL_DRIVE')).toEqual([]);
+  expect(await testDb().vehicleLog.count({ where: { vehicleId: id } })).toBe(before);
+});
