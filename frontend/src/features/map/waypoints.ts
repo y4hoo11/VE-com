@@ -15,6 +15,18 @@ export interface WaypointBook {
   waypoints: WaypointItem[];
 }
 
+/** 足している・直している途中の地点（WaypointPanel が MapPage に知らせ、MapView が置く姿を琥珀色で描く） */
+export interface WaypointDraft {
+  /** 直している地点の、直す前の名前（地図では、元の位置を薄く描く）。足しているときは無い */
+  editingName?: string;
+  /** 欄に書いた名前（地図の印に添える） */
+  name: string;
+  x?: number;
+  y?: number;
+  thetaDeg?: number;
+  charger: boolean;
+}
+
 /** 運行管理システムが画面に送る知らせ（waypoints:changed） */
 export interface WaypointsChanged {
   mapId: string;

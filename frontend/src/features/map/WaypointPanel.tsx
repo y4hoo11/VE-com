@@ -1,13 +1,13 @@
 // 地図・地点の画面の「地点」の欄（spec/map/waypoint-editing.feature）。
 // だれでも一覧を見られる。管理者だけが、足す・動かす・名前と別名と充電の印を変える・消す（MAP-043〜046・051）。消す前に確かめを求める（MAP-045・059）。
 // 地点が無い地図では、見る人の役割で文を変えて示す（MAP-041）。車両がまだ地点の一覧を受け取れないことを、直す管理者に示す（MAP-102）。
-// 地図を押すと置く場所が埋まる。値の決まり（名前・別名の重なり、通れる場所か、タスクが使っているか）は運行管理システムが確かめ、断る文をそのまま出す
-import { useState } from 'react';
+// 地図を押すと置く場所が埋まる。足している・直している間は、置く姿を地図に描く（onDraft で MapPage に渡し、MapView が描く。MarkerPanel と同じ形）。値の決まり（名前・別名の重なり、通れる場所か、タスクが使っているか）は運行管理システムが確かめ、断る文をそのまま出す
+import { useEffect, useState } from 'react';
 import type { Pt } from '../../shared/store/data';
 import { isAdmin, toast, useStore } from '../../shared/store/store';
 import { Btn, Card, Kv, inputCls, Tag } from '../../shared/ui/ui';
 import { cx } from '../../shared/ui/uiUtils';
-import { addWaypoint, noWaypointsText, removeWaypoint, updateWaypoint, VEHICLE_NOT_READY_TEXT, waypointError, type WaypointBook, type WaypointItem } from './waypoints';
+import { addWaypoint, noWaypointsText, removeWaypoint, updateWaypoint, VEHICLE_NOT_READY_TEXT, waypointError, type WaypointBook, type WaypointDraft, type WaypointItem } from './waypoints';
 
 type Form = { name: string; aliases: string; x: string; y: string; thetaDeg: string; charger: boolean };
 
@@ -15,6 +15,11 @@ const toForm = (w: WaypointItem): Form => ({ name: w.name, aliases: w.aliases.jo
 const EMPTY: Form = { name: '', aliases: '', x: '', y: '', thetaDeg: '', charger: false };
 // 空の欄は「決めていない」として送る（向きは 0 度になる。位置は運行管理システムが断る）
 const num = (v: string): number | undefined => (v.trim() === '' ? undefined : Number(v));
+// 地図に描ける数か（空や数でない欄は描かない）
+const finite = (v: string): number | undefined => {
+  const n = num(v);
+  return n !== undefined && Number.isFinite(n) ? n : undefined;
+};
 const fromForm = (f: Form): Partial<WaypointItem> => ({
   name: f.name,
   aliases: f.aliases.split(/[、,]/).map((a) => a.trim()).filter((a) => a !== ''),
@@ -35,11 +40,11 @@ export function WaypointPanel(props: {
   setSel: (name: string | null) => void;
   /** 地図を押して選んだ位置（足している・直している間だけ、地図が位置を返す） */
   picked: Pt | null;
-  /** 足している・直している間か（地図を押すと置く場所を選ぶ） */
-  onEditing: (editing: boolean) => void;
+  /** 足している・直している途中の地点（足している・直している間だけ。地図を押すと置く場所を選び、置く姿を描く）。やめたら null */
+  onDraft: (draft: WaypointDraft | null) => void;
 }) {
   const s = useStore();
-  const { mapId, book, sel, setSel, picked, onEditing } = props;
+  const { mapId, book, sel, setSel, picked, onDraft } = props;
   const admin = isAdmin();
   const [mode, setMode] = useState<'view' | 'add' | 'edit'>('view');
   const [form, setForm] = useState<Form>(EMPTY);
@@ -55,7 +60,6 @@ export function WaypointPanel(props: {
     if (picked && seen.picked !== picked && mode !== 'view') setForm((f) => ({ ...f, x: String(picked.x), y: String(picked.y) }));
     if (seen.mapId !== mapId) {
       setMode('view');
-      onEditing(false);
       setConfirming(false);
       setErr(null);
     }
@@ -66,13 +70,21 @@ export function WaypointPanel(props: {
     setMode(m);
     setErr(null);
     setConfirming(false);
-    onEditing(true);
   };
   const close = () => {
     setMode('view');
     setErr(null);
-    onEditing(false);
   };
+
+  // 置く姿を地図に描くため、途中の地点を MapPage に知らせる（親の状態を合わせるだけなので effect にする）
+  const editingName = mode === 'edit' ? (sel ?? undefined) : undefined;
+  const draftX = finite(form.x);
+  const draftY = finite(form.y);
+  const draftTheta = finite(form.thetaDeg);
+  useEffect(() => {
+    onDraft(mode === 'view' ? null : { editingName, name: form.name.trim(), x: draftX, y: draftY, thetaDeg: draftTheta, charger: form.charger });
+  }, [mode, editingName, form.name, draftX, draftY, draftTheta, form.charger, onDraft]);
+  useEffect(() => () => onDraft(null), [onDraft]);
   const save = async () => {
     if (!book) return;
     try {
