@@ -44,7 +44,7 @@ from tf2_ros import Buffer, TransformListener
 
 from .mission import MissionLogic
 from .nav_client import Nav2Client
-from .waypoints import MapWaypoints, Pose2D, WaypointBook, parse_pose
+from .waypoints import BAD, SAME, MapWaypoints, Pose2D, WaypointBook, parse_pose
 
 from agv_main.ros_utils import EVENTS, LATCHED, PER_MAP_LATCHED, declare_tree, json_msg, parse_json, quat_to_yaw  # 同じワークスペースの小物
 
@@ -222,9 +222,11 @@ class MissionManager(Node):
             self._global_localize()
 
     def _on_waypoints(self, msg: String) -> None:
-        map_id = self.map_waypoints.receive(parse_json(msg))
-        if map_id is None:
-            self.get_logger().warn("地点の一覧の形が正しくないか、前より古いので使いません")
+        got, map_id = self.map_waypoints.receive(parse_json(msg))
+        if got == BAD:
+            self.get_logger().warn(f"地図 {map_id or '?'} の地点の一覧の形が正しくないので、使いません")
+            return
+        if got == SAME:   # つなぎ直したときに届き直した同じ版
             return
         if map_id != self.map_id:   # 使っていない地図は覚えておき、その地図に切り替えたときに使う（MAP-055）
             self.get_logger().info(f"地図 {map_id} の地点の一覧を受け取りました（切り替えたときに使います）")
@@ -429,8 +431,11 @@ class MissionManager(Node):
                 self._map_want = None
                 self._map_status("FAILED", map_id, "Nav2 の地図サーバー（map_server/load_map）が使えません")
             return
-        if not self.amcl_seen and now - self._map_want_since < 30.0:
-            return   # 起動直後: Nav2（AMCL）が動き出すまで待つ（起動しきる前の地図サーバーは読み直しに失敗することがある）
+        # 起動直後: Nav2（AMCL）が動き出すまで待つ（起動しきる前の地図サーバーは読み直しに失敗することがある）。
+        # 現在地を決められていない（その地図に Home が無い）ときは、AMCL は推定を始めないので、AMCL が起動していれば待たない
+        amcl_up = self.amcl_seen or (self._initial_pose is None and self.count_subscribers("initialpose") > 0)
+        if not amcl_up and now - self._map_want_since < 30.0:
+            return
         path = self._map_file(map_id)
         self._map_loading = True
         self.get_logger().info(f"地図を読み直します: {path}")

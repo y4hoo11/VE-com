@@ -55,6 +55,8 @@ def markers_from_dict(data: dict) -> dict[int, MarkerDef]:
     """{"markers": [...]}（markers.yaml と、運行管理システムから届くマーカーの位置の一覧は同じ形）→ id ごとの定義"""
     out: dict[int, MarkerDef] = {}
     for m in data.get("markers", []) or []:
+        if not isinstance(m, dict):
+            raise ValueError(f"マーカーの形が正しくありません: {m!r}")
         mount = str(m.get("mount", "wall")).lower()
         if mount == "floor":
             ang = float(m.get("rotation_deg", 0.0))
@@ -78,21 +80,22 @@ class MapMarkers:
         self._file_map = file_map
         self._received: dict[str, tuple[int, dict[int, MarkerDef]]] = {}
 
-    def receive(self, data: dict) -> str | None:
-        """届いた一覧を覚える。覚えた地図の名前を返す（形がおかしい・前より古いときは None）"""
+    def receive(self, data: dict) -> tuple[str, str]:
+        """届いた一覧を覚える。("new"・"same"・"bad", 地図の名前) を返す。
+        同じ版（つなぎ直したときに届き直したもの）は入れ替え直さない。版が前より小さくても受け取る（DB を作り直すと 1 から数え直す）"""
         map_id = str(data.get("mapId") or "").strip()
         if not map_id or not isinstance(data.get("markers"), list):
-            return None
+            return "bad", map_id
         try:
             markers = markers_from_dict(data)
             revision = int(data.get("revision") or 0)
         except (KeyError, TypeError, ValueError):
-            return None
+            return "bad", map_id
         old = self._received.get(map_id)
-        if old is not None and revision < old[0]:
-            return None
+        if old is not None and revision == old[0]:
+            return "same", map_id
         self._received[map_id] = (revision, markers)
-        return map_id
+        return "new", map_id
 
     def for_map(self, map_id: str | None) -> dict[int, MarkerDef]:
         if not map_id:

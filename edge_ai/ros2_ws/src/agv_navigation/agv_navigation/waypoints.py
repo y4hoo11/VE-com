@@ -72,12 +72,25 @@ class WaypointBook:
 
 
 def _parse_items(data: dict) -> list[Waypoint]:
-    return [Waypoint(
-        name=str(w["name"]), x=float(w["x"]), y=float(w["y"]),
-        theta=math.radians(float(w.get("theta_deg", 0.0))),
-        charger=bool(w.get("charger", False)),
-        aliases=[str(a) for a in (w.get("aliases") or [])],
-    ) for w in (data.get("waypoints", []) or [])]
+    """形がおかしい（項目が辞書でない・別名が並びでない）ときは ValueError"""
+    out = []
+    for w in (data.get("waypoints", []) or []):
+        if not isinstance(w, dict):
+            raise ValueError(f"地点の形が正しくありません: {w!r}")
+        aliases = w.get("aliases") or []
+        if not isinstance(aliases, list):
+            raise ValueError(f"地点 {w.get('name')} の別名が並びではありません: {aliases!r}")
+        out.append(Waypoint(
+            name=str(w["name"]), x=float(w["x"]), y=float(w["y"]),
+            theta=math.radians(float(w.get("theta_deg", 0.0))),
+            charger=bool(w.get("charger", False)),
+            aliases=[str(a) for a in aliases],
+        ))
+    return out
+
+
+# 届いた一覧を覚えたかどうか（receive の返り値）
+NEW, SAME, BAD = "new", "same", "bad"
 
 
 class MapWaypoints:
@@ -94,22 +107,24 @@ class MapWaypoints:
         self._received: dict[str, tuple[int, WaypointBook]] = {}
         self._waiting: set[str] = set()
 
-    def receive(self, data: dict) -> str | None:
-        """届いた一覧を覚える。覚えた地図の名前を返す（形がおかしい・前より古いときは None）"""
+    def receive(self, data: dict) -> tuple[str, str]:
+        """届いた一覧を覚える。(NEW・SAME・BAD, 地図の名前) を返す。
+        同じ版（つなぎ直したときに届き直したもの）は入れ替え直さない（SAME）。
+        版が前より小さくても受け取る（運行管理システムの DB を作り直すと、版は 1 から数え直す）"""
         map_id = str(data.get("mapId") or "").strip()
         if not map_id or not isinstance(data.get("waypoints"), list):
-            return None
+            return BAD, map_id
         try:
             book = WaypointBook.from_dict(data)
             revision = int(data.get("revision") or 0)
         except (KeyError, TypeError, ValueError):
-            return None
+            return BAD, map_id
         old = self._received.get(map_id)
-        if old is not None and revision < old[0]:
-            return None
+        if old is not None and revision == old[0]:
+            return SAME, map_id
         self._received[map_id] = (revision, book)
         self._waiting.add(map_id)
-        return map_id
+        return NEW, map_id
 
     def book_for(self, map_id: str) -> tuple[WaypointBook, str]:
         """その地図の地点と、どこから取ったか（ログ用）。入れ替え待ちは消す"""

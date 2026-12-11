@@ -307,13 +307,17 @@ def test_届いていない地図は_demo_map_だけファイルのマーカー�
     assert mm.for_map(None) == {}
 
 
-def test_届いた一覧はファイルより優先し_古い版や形のおかしい一覧は使わない():
+def test_届いた一覧はファイルより優先し_形のおかしい一覧は使わない():
     mm = MapMarkers(load_markers(MARKERS))
-    assert mm.receive({**WAREHOUSE_A, "mapId": "demo_map"}) == "demo_map"
+    assert mm.receive({**WAREHOUSE_A, "mapId": "demo_map"}) == ("new", "demo_map")
     assert mm.for_map("demo_map")[1].x == -13.5
-    assert mm.receive({**WAREHOUSE_A, "mapId": "demo_map", "revision": 1, "markers": []}) is None
-    assert mm.receive({"mapId": "demo_map", "markers": [{"id": 5}]}) is None
+    assert mm.receive({**WAREHOUSE_A, "mapId": "demo_map"}) == ("same", "demo_map")   # つなぎ直して届き直した同じ版
+    for bad in ([{"id": 5}], [None], ["0"]):
+        assert mm.receive({"mapId": "demo_map", "revision": 9, "markers": bad})[0] == "bad"
     assert sorted(mm.for_map("demo_map")) == [0, 1]
+    # 版が小さくても受け取る（DB を作り直すと 1 から数え直す）
+    assert mm.receive({"mapId": "demo_map", "revision": 1, "markers": []}) == ("new", "demo_map")
+    assert mm.for_map("demo_map") == {}
 
 
 # MAP-075（走っている途中でもすぐ入れ替え、次に見つけたときから使う）

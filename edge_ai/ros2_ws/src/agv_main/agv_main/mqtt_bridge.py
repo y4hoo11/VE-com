@@ -137,9 +137,12 @@ class MqttBridge(Node):
                 self.get_logger().info(f"使う地図: {payload['mapId']}")
                 self.pub_map.publish(json_msg({"mapId": str(payload["mapId"])}))
             return
-        for prefix, pub, what in ((WAYPOINTS_PREFIX, self.pub_waypoints, "地点"), (MARKERS_PREFIX, self.pub_markers, "マーカーの位置")):
+        for prefix, pub, what, key in ((WAYPOINTS_PREFIX, self.pub_waypoints, "地点", "waypoints"),
+                                       (MARKERS_PREFIX, self.pub_markers, "マーカーの位置", "markers")):
             if topic.startswith(prefix):   # 地図ごとの一覧（全車両共通・retain）。地図の名前はトピックのものを使う
                 map_id = topic[len(prefix):]
+                if not isinstance(payload.get(key), list):   # retain を消すための空の送信など
+                    return
                 self.get_logger().info(f"地図 {map_id} の{what}の一覧を受け取りました")
                 pub.publish(json_msg({**payload, "mapId": map_id}))
                 return

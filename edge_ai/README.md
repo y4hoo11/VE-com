@@ -154,7 +154,7 @@ bash edge_ai/scripts/start_robot.sh stop
 | 速度（スロットル→m/s） | `ros2 run teleop_twist_keyboard teleop_twist_keyboard` で一定速度で走らせ、進んだ距離 ÷ 時間を測る | `robot.yaml` の `speed_model.gain_mps` |
 | 最大舵角 | ハンドルいっぱいで円を描き、半径 R を測る → 舵角 = atan(0.257 / R) | `robot.yaml` の `vehicle.max_steer_deg` と `nav2_params.yaml` の `minimum_turning_radius` |
 | ステア中立・ESC | `ros2 run agv_main esp32_console`（serial_bridge を止めてから） | ESP32 の NVS（`save`） |
-| マーカー | `ros2 run agv_vision make_markers --size-mm 250` で印刷し、貼った位置を測る | `agv_vision/config/markers.yaml` |
+| マーカー | `ros2 run agv_vision make_markers --size-mm 250` で印刷し、貼った位置を測る。位置は運行管理システムの地図の画面で登録すると、車両に届く | 地図の画面（`agv_vision/config/markers.yaml` は demo_map の見本で、ほかの地図には使わない） |
 | カメラの歪み | `ros2 run agv_vision grab_frames` で撮って `ros2 run agv_vision calibrate_camera ...` | `agv_main/config/camera_calib.yaml` |
 | 地点 | 地図を変えたら `ros2 run agv_navigation check_waypoints`。運行管理システムの地図の画面で直した地点は、車両に届く | `agv_navigation/config/waypoints/<地図名>.yaml`（`config/waypoints.yaml` はテスト用の見本で、車両は使わない） |
 

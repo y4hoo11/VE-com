@@ -391,13 +391,30 @@ class TestMapWaypoints(unittest.TestCase):
         wa, _ = self.mw.book_for("warehouse_a")
         self.assertNotEqual((wa.find("Dock-A").x, wa.find("Dock-A").y), (0.5, 2.0))
 
-    def test_older_or_broken_list_is_ignored(self):
+    def test_broken_list_is_ignored_without_crashing(self):
         self.mw.receive(_sent("warehouse_a", [("Dock-C", 3.0, 1.5)], revision=5))
-        self.assertIsNone(self.mw.receive(_sent("warehouse_a", [("Dock-D", 1.0, 1.0)], revision=4)))
-        self.assertIsNone(self.mw.receive({"mapId": "warehouse_a", "waypoints": [{"name": "X"}]}))
-        self.assertIsNone(self.mw.receive({"waypoints": []}))
+        for bad in ({"mapId": "warehouse_a", "waypoints": [{"name": "X"}]},
+                    {"mapId": "warehouse_a", "waypoints": [None]},
+                    {"mapId": "warehouse_a", "waypoints": ["Home"]},
+                    {"mapId": "warehouse_a", "waypoints": [{"name": "X", "x": 0, "y": 0, "aliases": "入荷口A"}]},
+                    {"waypoints": []}):
+            self.assertEqual(self.mw.receive(bad)[0], "bad")
         book, _ = self.mw.book_for("warehouse_a")
         self.assertEqual(self.names(book), ["Dock-C"])
+
+    def test_same_revision_again_is_not_swapped_again(self):
+        # つなぎ直すと、同じ版が届き直す。入れ替え待ちにしない
+        self.mw.receive(_sent("warehouse_a", [("Dock-C", 3.0, 1.5)], revision=5))
+        self.mw.book_for("warehouse_a")
+        self.assertEqual(self.mw.receive(_sent("warehouse_a", [("Dock-C", 3.0, 1.5)], revision=5))[0], "same")
+        self.assertFalse(self.mw.waiting("warehouse_a"))
+
+    def test_smaller_revision_is_used(self):
+        # 運行管理システムの DB を作り直すと、版は 1 から数え直す
+        self.mw.receive(_sent("warehouse_a", [("Dock-C", 3.0, 1.5)], revision=5))
+        self.assertEqual(self.mw.receive(_sent("warehouse_a", [("Dock-D", 1.0, 1.0)], revision=1))[0], "new")
+        book, _ = self.mw.book_for("warehouse_a")
+        self.assertEqual(self.names(book), ["Dock-D"])
 
     def test_home_from_received_list_gives_start_pose(self):
         # demo_map でも、管理者が地図の画面で Home を足せば、届いた一覧の Home から始められる
@@ -411,6 +428,10 @@ class TestCheckWaypoints(unittest.TestCase):
     def test_demo_map_ok(self):
         self.assertEqual(check_waypoints.main(["--map", str(ROOT / "maps" / "demo_map.yaml"),
                                                "--waypoints", str(WAYPOINTS)]), 0)
+
+    def test_map_without_own_file_does_not_use_common_file(self):
+        # 車両と同じく、共通の waypoints.yaml（見本）には逃げない
+        self.assertEqual(check_waypoints.main(["--map", str(ROOT / "maps" / "demo_map.yaml")]), 1)
 
 
 if __name__ == "__main__":

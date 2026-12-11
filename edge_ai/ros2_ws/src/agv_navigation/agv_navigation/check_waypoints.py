@@ -60,14 +60,17 @@ def reachable(free: np.ndarray, start: tuple[int, int]) -> np.ndarray:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--map", default=_share("maps", "demo_map.yaml"))
-    ap.add_argument("--waypoints", default="", help="空なら config/waypoints/<地図名>.yaml、無ければ config/waypoints.yaml")
+    ap.add_argument("--waypoints", default="", help="空なら config/waypoints/<地図名>.yaml（共通の config/waypoints.yaml は見本なので使わない）")
     ap.add_argument("--clearance", type=float, default=0.15,
                     help="壁からこれだけ離れていれば通れるとみなす [m]（車幅の半分 + 余裕）")
     a = ap.parse_args(argv)
 
     if not a.waypoints:
         per_map = _share("config", "waypoints", os.path.splitext(os.path.basename(a.map))[0] + ".yaml")
-        a.waypoints = per_map if os.path.isfile(per_map) else _share("config", "waypoints.yaml")
+        if not os.path.isfile(per_map):
+            print(f"この地図のための地点のファイルがありません: {per_map}（車両も、この地図には地点が無いものとして動く）")
+            return 1
+        a.waypoints = per_map
     m = SimMap(a.map)
     wps = WaypointBook(a.waypoints)
     print(f"地点ファイル: {a.waypoints}")

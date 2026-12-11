@@ -233,10 +233,10 @@ class MarkerLocalizer(Node):
 
     def _on_markers(self, msg: String) -> None:
         """届いたマーカーの位置の一覧。使っている地図のものなら、走っている途中でもすぐ入れ替える（MAP-075）"""
-        map_id = self.map_markers.receive(parse_json(msg))
-        if map_id is None:
-            self.get_logger().warn("マーカーの位置の一覧の形が正しくないか、前より古いので使いません")
-        elif map_id == self.map_id:
+        got, map_id = self.map_markers.receive(parse_json(msg))
+        if got == "bad":
+            self.get_logger().warn(f"地図 {map_id or '?'} のマーカーの位置の一覧の形が正しくないので、使いません")
+        elif got == "new" and map_id == self.map_id:
             self._use_markers()
 
     def _on_state(self, msg: String) -> None:
