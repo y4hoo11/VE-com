@@ -205,6 +205,8 @@ export function MarkerPanel(props: {
         )
       }
       bodyClass="overflow-auto"
+      // マーカーが多くても、ほかの欄（地点）を押しつぶさないよう、右の列の 6 割までにする
+      className="max-h-[60%]"
     >
       {props.error && <p className="px-4 py-2.5 text-sm text-red-600">{props.error}</p>}
 
@@ -338,23 +340,26 @@ export function MarkerPanel(props: {
             </div>
           )}
           {book?.markers.length === 0 && <p className="px-4 py-2.5 text-sm text-slate-500">この地図にはマーカーがありません</p>}
-          {book?.markers.map((m) => (
-            <button
-              type="button"
-              key={m.id}
-              onClick={() => {
-                setSel(sel === m.id ? null : m.id);
-                setConfirming(false);
-                if (m.id !== added) setAdded(null);
-              }}
-              className={cx('block w-full border-b border-slate-100 px-4 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800', sel === m.id && 'bg-violet-50 dark:bg-violet-950')}
-            >
-              <b className="text-sm">マーカー {m.id}</b> <span className="text-sm text-slate-500">{MOUNT_TEXT[m.mount]}</span>
-              <span className="ml-2 text-xs text-slate-500">
-                x {m.x}・y {m.y}・向き {m.yawDeg} 度
-              </span>
-            </button>
-          ))}
+          {/* 一覧は 5 行分の高さまで。それより多いときは、一覧の中でスクロールする */}
+          <div aria-label="マーカーの一覧" className="max-h-[12.5rem] overflow-y-auto">
+            {book?.markers.map((m) => (
+              <button
+                type="button"
+                key={m.id}
+                onClick={() => {
+                  setSel(sel === m.id ? null : m.id);
+                  setConfirming(false);
+                  if (m.id !== added) setAdded(null);
+                }}
+                className={cx('block w-full border-b border-slate-100 px-4 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800', sel === m.id && 'bg-violet-50 dark:bg-violet-950')}
+              >
+                <b className="text-sm">マーカー {m.id}</b> <span className="text-sm text-slate-500">{MOUNT_TEXT[m.mount]}</span>
+                <span className="ml-2 text-xs text-slate-500">
+                  x {m.x}・y {m.y}・向き {m.yawDeg} 度
+                </span>
+              </button>
+            ))}
+          </div>
         </>
       )}
     </Card>
