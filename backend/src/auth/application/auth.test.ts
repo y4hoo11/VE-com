@@ -33,7 +33,7 @@ function setup(opts: { driving?: boolean; admins?: string[] } = {}) {
     replaceSession: (id) => calls.push(`replace:${id}`),
     disconnectUser: (id) => calls.push(`disconnect:${id}`),
   };
-  const login = makeLogin({ users, passwords, tokens, sessions, notifier, isUserDriving: () => !!opts.driving });
+  const login = makeLogin({ users, passwords, tokens, sessions, notifier, isUserDriving: () => !!opts.driving, loginHours: async () => 12 });
   const authenticate = makeAuthenticate({ users, tokens, sessions });
   return { login, authenticate, checkPassword: makeCheckPassword({ users, passwords }), manage: makeManageUsers({ users, passwords, notifier }), calls };
 }

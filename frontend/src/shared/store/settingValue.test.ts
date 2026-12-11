@@ -4,10 +4,10 @@ import { valueError } from './settingValue';
 // 全項目の今の値（どれも既定値）
 const DEFAULTS: Record<string, string> = {
   logRetention: '90',
+  loginHours: '12',
   battWarn: '30',
   battMin: '20',
   hours: '終日',
-  waypoints: '現在の登録地点',
   maxSpeed: '0.40',
   obstacle: '0.45',
   keepout: '未設定',
