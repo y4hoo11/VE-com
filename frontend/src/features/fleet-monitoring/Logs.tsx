@@ -1,6 +1,7 @@
 // 記録：絞り込みつきのログ一覧（サーバーで絞り込み・ページ送り）。行をクリックするとドロワーで詳細
 import { useEffect, useRef, useState } from 'react';
-import { LEVEL_JA, type Level, type Log } from '../../shared/store/data';
+import { LEVEL_JA, type Level, type Log, type Role } from '../../shared/store/data';
+import { EXPORT_MAX, exportFileName, exportNotices, exportRows, toCsv } from './logExport';
 import { api } from '../../shared/api/api';
 import { keepLogs, openLog, toast, toLog, useStore, type ApiLog } from '../../shared/store/store';
 import { Btn, Card, inputCls, LvChip } from '../../shared/ui/ui';
@@ -8,7 +9,6 @@ import { cx } from '../../shared/ui/uiUtils';
 
 const PAGE_SIZE = 100;
 const CSV_CHUNK = 1000; // CSV 出力で1回に取る件数（API の上限）
-const CSV_MAX = 100_000; // CSV 出力の上限（ブラウザが重くならないように）
 
 type Period = 'hour' | 'day' | 'week' | 'custom' | 'all';
 type Filter = { vid: string; lv: Record<Level, boolean>; period: Period; from: string; to: string; q: string };
@@ -114,13 +114,17 @@ export function Logs() {
     setExporting(true);
     try {
       const all: Log[] = [];
-      for (let off = 0; off < Math.min(total, CSV_MAX); off += CSV_CHUNK) {
+      for (let off = 0; off < Math.min(total, EXPORT_MAX); off += CSV_CHUNK) {
         const r = await fetchLogs(params, off, CSV_CHUNK);
         all.push(...r.list);
         if (r.list.length < CSV_CHUNK) break;
       }
-      downloadCsv(all, s.vehicles);
-      if (total > CSV_MAX) toast(`件数が多いため、新しい順に ${CSV_MAX.toLocaleString()} 件までを出力しました`, 'warn');
+      const written = all.slice(0, EXPORT_MAX);
+      if (!written.length) return toast('出力するログがありません', 'warn');
+      downloadCsv(written, s.vehicles, s.user.role);
+      const notices = exportNotices(written.length, total);
+      toast(notices.ok, 'ok');
+      if (notices.warn) toast(notices.warn, 'warn');
     } catch (e) {
       console.error('CSV 出力に失敗しました:', e);
       toast('CSV 出力のためのログの取得に失敗しました', 'error');
@@ -227,28 +231,13 @@ export function Logs() {
   );
 }
 
-// 条件に合うログを CSV で保存する（Excel で開けるよう BOM 付き UTF-8）
-function downloadCsv(list: Log[], vehicles: { id: string; name: string }[]) {
-  if (!list.length) return toast('出力するログがありません', 'warn');
-  const q = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = [
-    ['日時', '分類', '車両ID', '車両名', 'メッセージ', '詳細'],
-    ...list.map((l) => [
-      new Date(l.at).toLocaleString('ja-JP'),
-      l.level,
-      l.vid ?? '',
-      vehicles.find((v) => v.id === l.vid)?.name ?? '',
-      l.message,
-      l.details ? JSON.stringify(l.details) : '',
-    ]),
-  ];
-  const csv = '﻿' + rows.map((r) => r.map(q).join(',')).join('\r\n');
+// 条件に合う車両の記録を、表計算のファイルとして保存する（中身は logExport.ts）
+function downloadCsv(list: Log[], vehicles: { id: string; name: string }[], role: Role) {
+  const csv = toCsv(exportRows(list, vehicles, role));
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const a = document.createElement('a');
-  const d = new Date();
   a.href = url;
-  a.download = `ve-con_logs_${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.csv`;
+  a.download = exportFileName(new Date());
   a.click();
   URL.revokeObjectURL(url);
-  toast(`${list.length.toLocaleString()}件のログを CSV で保存しました`, 'ok');
 }
