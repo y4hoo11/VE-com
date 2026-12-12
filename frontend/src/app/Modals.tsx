@@ -131,8 +131,9 @@ const toLocalInput = (ts: number | null) => {
 function TaskFormModal({ mode, taskId }: { mode: 'create' | 'edit'; taskId?: string }) {
   const t = taskId ? task(taskId) : undefined;
   const [title, setTitle] = useState(t?.title ?? '');
-  const [start, setStart] = useState(t?.start ?? 'Dock-A');
-  const [target, setTarget] = useState(t?.target ?? 'Station-1');
+  // 作り始めは出発地・目的地を空にして選ばせる（DISPATCH-174。管理者が地点を消せるので決め打ちしない）
+  const [start, setStart] = useState(t?.start ?? '');
+  const [target, setTarget] = useState(t?.target ?? '');
   const [priority, setPriority] = useState(t?.priority ?? 3);
   const [sched, setSched] = useState(toLocalInput(t?.scheduledAt ?? null));
   const [autoAssign, setAutoAssign] = useState(t?.autoAssign ?? true);
@@ -146,6 +147,8 @@ function TaskFormModal({ mode, taskId }: { mode: 'create' | 'edit'; taskId?: str
   const submit = async () => {
     if (busy) return;
     if (!title.trim()) return setError('タイトルを入力してください');
+    if (!start) return setError('出発地を選んでください'); // DISPATCH-192
+    if (!target) return setError('目的地を選んでください');
     if (start === target) return setError('出発地と目的地が同じです');
     const d = { title: title.trim(), start, target, priority, scheduledAt: sched ? new Date(sched).getTime() : null, autoAssign };
     if (mode === 'edit' && taskId) {
@@ -167,11 +170,16 @@ function TaskFormModal({ mode, taskId }: { mode: 'create' | 'edit'; taskId?: str
     }
   };
 
-  const wpOpts = WAYPOINTS.map((w) => (
-    <option key={w.name} value={w.name}>
-      {w.name}（{w.label}）
-    </option>
-  ));
+  const wpOpts = [
+    <option key="" value="" disabled>
+      選んでください
+    </option>,
+    ...WAYPOINTS.map((w) => (
+      <option key={w.name} value={w.name}>
+        {w.name}（{w.label}）
+      </option>
+    )),
+  ];
 
   return (
     <Frame
