@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react';
 import { isRecoverableEmergencyCode } from '@ve-con/domain';
 import { isAxiosError } from 'axios';
 import { api } from '../api/api';
-import { emitWithAck, socket } from '../api/socket';
+import { emitWithAck, socket, type SocketAck } from '../api/socket';
 import { demoOn, resetDemo, setDemoEnabled, setDemoUser } from '../api/demo'; // 【仮】デモモード
 import { DEFAULT_MAP_ID, hasMap, MAP_IDS, setActiveMap, setMapWaypoints, type ServerWaypoint } from './map';
 import {
@@ -898,9 +898,12 @@ export function closePop() {
 export async function estop(id: string) {
   const v = veh(id);
   if (!v || !v.online || v.status === 'ERROR') return;
-  const res = await emitWithAck('manual_emergency_stop', { vehicleId: id });
-  if (res.ok) toast(`${v.name} に緊急停止を送信しました`, 'warn');
-  else toast(`${v.name} の緊急停止: ${res.error}`, 'error');
+  const show = (res: SocketAck) => {
+    if (res.ok) toast(`${v.name} に緊急停止を送信しました`, 'warn');
+    else toast(`${v.name} の緊急停止: ${res.error}`, 'error');
+  };
+  // 5 秒を過ぎて届いた返事も示す。「応答がありません」のままにしない（SAFETY-059）
+  show(await emitWithAck('manual_emergency_stop', { vehicleId: id }, { onLateAck: show }));
 }
 
 // 全車停止：止められる車両すべてに緊急停止を送る
