@@ -3,6 +3,9 @@
 //   - 直せるのは管理者だけ（役割の確かめは main/routes.ts。MAP-051）。サインは求めない
 //   - 地点は DB に持つ。まだ一度も直していない地図は、地点のファイルの中身を使い、初めて直すときに DB に写す（2026-12-11 に決めた）
 //   - 地点を引くのは同期（運行管理の自動割り当てなど）なので、DB の中身はここで覚えておき、書いたら覚え直す
+//   - 起動のときに DB を読めなければ、読めるまで地点のファイルの地点を使う。読み直しは入口の waypointReloadWatcher.ts が 5 秒ごとにし、
+//     管理者が地点を見る・直すときも、まだ読めていなければ先に読み直す（MAP-103・104）
+//   - 読み直しは、全部読めてから入れ替える（読めなければ今の地点を残す）。読んでいるあいだに直した地図は、読んだ古い中身で上書きしない（MAP-105）
 //   - 値の決まりは domain の map/waypointRules.ts（MAP-047・048・049・050・056・061）
 //   - 画面が読んだときの版の番号を受け取り、版が変わっていたら断る。別の地点を直していても断る（MAP-057）
 //   - 直したら、記録に残し（store が同じトランザクションで）、画面に知らせ、その地図の地点の一覧を全車両に送る（MAP-052）
@@ -40,6 +43,41 @@ export function makeWaypointEditing(deps: {
   const { store, files, grids, publisher, notifier } = deps;
   /** DB に持っている地図の地点（load で読み、書いたら入れ替える） */
   const saved = new Map<string, WaypointBook>();
+  /** 一度でも DB を読めたか */
+  let loaded = false;
+  /** 読んでいる途中の読み直し（同時に頼まれたら、同じものを待つ） */
+  let loading: Promise<void> | null = null;
+  /** 直すたびに 1 増える番号と、地図ごとの最後に直したときの番号（読み直しのあいだに直した地図を見分ける） */
+  let writes = 0;
+  const writtenAt = new Map<string, number>();
+
+  /** DB の地点を全部読み、読めてから入れ替える。読んでいるあいだに直した地図は、今の中身を残す（MAP-105） */
+  async function readAll(): Promise<void> {
+    const startedAt = writes;
+    const books = await store.readAll();
+    const read = new Map(books.map((b) => [b.mapId, b]));
+    const changedSinceStart = (mapId: string) => (writtenAt.get(mapId) ?? 0) > startedAt;
+    for (const mapId of new Set([...saved.keys(), ...read.keys()])) {
+      if (changedSinceStart(mapId)) continue;
+      const b = read.get(mapId);
+      if (b) saved.set(mapId, b);
+      else saved.delete(mapId);
+    }
+    loaded = true;
+  }
+
+  function load(): Promise<void> {
+    loading ??= readAll().finally(() => {
+      loading = null;
+    });
+    return loading;
+  }
+
+  /** まだ DB を読めていなければ、先に読み直す。読めなければ、地点のファイルの地点のまま進める（MAP-104） */
+  async function ensureLoaded(): Promise<void> {
+    if (loaded) return;
+    await load().catch(() => undefined);
+  }
 
   /** 今の地点。DB に無ければ、その地図のための地点のファイルから写したもの（版 0。共通のファイルは使わない。MAP-021） */
   function book(mapId: string): { book: WaypointBook; imported: Waypoint[] } {
@@ -51,6 +89,7 @@ export function makeWaypointEditing(deps: {
 
   async function current(mapId: string, revision: unknown): Promise<{ book: WaypointBook; imported: Waypoint[] } | { refused: WaypointEditRefusal }> {
     if (!grids.grid(mapId)) return { refused: { refusal: 'MAP_NOT_FOUND' } };
+    await ensureLoaded();
     const now = book(mapId);
     if (!isRevision(revision) || revision !== now.book.revision) return { refused: { refusal: 'STALE' } };
     return now;
@@ -66,24 +105,27 @@ export function makeWaypointEditing(deps: {
     const written = await store.write(mapId, now.book.revision, change, now.imported);
     if (written.kind === 'stale') return { kind: 'refused', refusal: 'STALE' };
     saved.set(mapId, written.book);
+    writtenAt.set(mapId, ++writes);
     notifier.changed({ mapId, action: change.action, name: change.name, newName: change.after?.name ?? null, revision: written.book.revision, byUserId: change.by.userId, byName: change.by.name });
     publisher.publish(written.book);
     return { kind: 'done', book: written.book };
   }
 
   return {
-    /** DB に持っている地点を覚える（起動のとき） */
-    async load(): Promise<void> {
-      saved.clear();
-      for (const b of await store.readAll()) saved.set(b.mapId, b);
-    },
+    /** DB に持っている地点を読み、覚え直す（起動のときと、読めるまでの読み直し）。読めなければ例外にし、今の地点は残す */
+    load,
+
+    /** 一度でも DB の地点を読めたか（読み直しの見回りが、読めたらやめるのに使う） */
+    isLoaded: (): boolean => loaded,
 
     /** 地点を引く口（運行管理・遠隔操作が同期で使う） */
     source: { list: (mapId: string): Waypoint[] => saved.get(mapId)?.waypoints ?? files.list(mapId) } satisfies WaypointSource,
 
     /** その地図の地点（だれでも見られる）。地図が無ければ null */
-    list(mapId: string): WaypointBook | null {
-      return grids.grid(mapId) ? book(mapId).book : null;
+    async list(mapId: string): Promise<WaypointBook | null> {
+      if (!grids.grid(mapId)) return null;
+      await ensureLoaded();
+      return book(mapId).book;
     },
 
     /** 足す（MAP-043・046・048・049・050・056） */

@@ -34,8 +34,8 @@ export function makeWaypointHttpHandlers(editing: WaypointEditing) {
 
   return {
     list: (req: Request, res: Response) =>
-      guard(req, res, 'list', () => {
-        const book = editing.list(String(req.params.mapId));
+      guard(req, res, 'list', async () => {
+        const book = await editing.list(String(req.params.mapId));
         if (!book) return res.status(404).json({ error: waypointRefusal({ refusal: 'MAP_NOT_FOUND' }).error });
         res.json(book);
       }),
