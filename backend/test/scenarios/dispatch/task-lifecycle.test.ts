@@ -155,20 +155,23 @@ test.each(unknownRows.map((r, i) => ({ ...r, i })))(
   },
 );
 
-// @未確認：今の動きを固定する
 test('DISPATCH-076 担当でない車両から届いた進捗は無視し、タスクは変わらない', async () => {
+  // Given タスクXは車両Aに割り当てられている
   await givenVehicle({ id: 'A076' });
   await givenVehicle({ id: 'B076' });
-  await givenTask({ id: 'X076', status: TaskStatus.ASSIGNED, assignedVehicleId: 'A076' });
+  const given = await givenTask({ id: 'X076', status: TaskStatus.ASSIGNED, assignedVehicleId: 'A076' });
 
+  // When 車両Bから、タスクXの進捗が届く
   await world.vehicles.publish('B076', 'task', { taskId: 'X076', status: 'IN_PROGRESS', phase: 'TO_START', progress: 10, message: '' });
 
-  // 開発者向けの記録に警告が残ったことで、進捗を処理し終わったと分かる
+  // Then 開発者向けの記録に TASK_PROGRESS_IGNORED（warn。車両B・タスクX 付き）が残る（残ったことで、進捗を処理し終わったと分かる）
   await eventually(() =>
     expect(world.devLog.records()).toContainEqual(expect.objectContaining({ level: 'warn', event: 'TASK_PROGRESS_IGNORED', vehicleId: 'B076', taskId: 'X076' })),
   );
-  expect(await testDb().task.findUniqueOrThrow({ where: { id: 'X076' } })).toMatchObject({ status: TaskStatus.ASSIGNED, assignedVehicleId: 'A076' });
+  // 無視し、タスクXは変わらない（履歴も車両の記録も増えない）
+  expect(await testDb().task.findUniqueOrThrow({ where: { id: 'X076' } })).toEqual(given);
   expect(await testDb().taskHistory.count({ where: { taskId: 'X076' } })).toBe(0);
+  expect(await testDb().vehicleLog.count({ where: { vehicleId: { in: ['A076', 'B076'] } } })).toBe(0);
 });
 
 // ---- 手で終えたら、取り消しと同じく中止の命令を送る（DISPATCH-103〜107）----
