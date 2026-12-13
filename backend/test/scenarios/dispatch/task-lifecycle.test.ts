@@ -287,3 +287,133 @@ test('DISPATCH-107 手で終えてから 5000 ミリ秒のうちに届いた実�
   expect(await logsOf('A107-early')).toEqual(logsBefore);
   expect(world.vehicles.commandsFor('A107-early').filter((c) => c.action === 'EMERGENCY_STOP')).toEqual([]);
 }, 10000);
+
+// ---- 手動の割り当てと、閲覧者の権限（DISPATCH-050・052・054・055・056）----
+const ERROR_FORBIDDEN = 'この操作を行う権限がありません';
+
+/** 車両に届いた割り当ての命令（届いていない命令が無いように、先に流し切ってから読む） */
+async function assignCommandsFor(operator: ApiClient, vehicleId: string) {
+  await world.flushCommands(operator);
+  return world.vehicles.commandsFor(vehicleId).filter((c) => c.type === 'TASK_ASSIGN');
+}
+
+test('DISPATCH-050 割り当て待ちのタスクを、選んだ車両に割り当てる', async () => {
+  await givenSetting('ops.batt_min', String(BATT_MIN_PCT));
+  const operator = await world.api.loginAs('OPERATOR');
+  // Given タスクXが割り当て待ちである。車両A（待機中、電池80%）はタスクを持っていない
+  await givenTask({ id: 'X050', title: 'タスクX', startLocation: 'Dock-A', targetLocation: 'Dock-B' });
+  await givenVehicle({ id: 'A050', status: VehicleStatus.IDLE, batteryLevel: 80 });
+
+  // When オペレーターがタスクXを車両Aに割り当てる
+  const res = await operator.post('/tasks/assign', { taskId: 'X050', vehicleId: 'A050' });
+  expect(res.status).toBe(200);
+
+  // Then タスクXの状態は割り当て済みになり、担当は車両Aになる
+  expect(await testDb().task.findUniqueOrThrow({ where: { id: 'X050' } })).toMatchObject({ status: TaskStatus.ASSIGNED, assignedVehicleId: 'A050' });
+  // 車両Aの状態は作業中になる
+  expect((await testDb().vehicle.findUniqueOrThrow({ where: { id: 'A050' } })).status).toBe(VehicleStatus.RUNNING);
+  // 車両Aに割り当ての命令が送られる
+  expect(await world.vehicles.waitForCommand('A050', (c) => c.type === 'TASK_ASSIGN')).toEqual({
+    type: 'TASK_ASSIGN',
+    taskId: 'X050',
+    taskTitle: 'タスクX',
+    startLocation: 'Dock-A',
+    targetLocation: 'Dock-B',
+  });
+  // タスクの履歴に「割り当て: 車両 [車両A] にタスクが配車されました」が残る
+  const histories = await testDb().taskHistory.findMany({ where: { taskId: 'X050' }, orderBy: { id: 'asc' } });
+  expect(histories.map((h) => ({ status: h.status, note: h.note }))).toEqual([{ status: TaskStatus.ASSIGNED, note: '割り当て: 車両 [A050] にタスクが配車されました' }]);
+});
+
+test.each([TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED])(
+  'DISPATCH-052 %s のタスクを割り当てようとしたら、断り、タスクは変わらない',
+  async (status) => {
+    const operator = await world.api.loginAs('OPERATOR');
+    // Given タスクXが <状態> である（担当は車両B）。割り当てる先の車両Aは、割り当てられる状態
+    const vehicleA = `A052-${status}`;
+    const vehicleB = `B052-${status}`;
+    const taskX = `X052-${status}`;
+    await givenVehicle({ id: vehicleA });
+    await givenVehicle({ id: vehicleB, status: status === TaskStatus.IN_PROGRESS ? VehicleStatus.RUNNING : VehicleStatus.IDLE });
+    await givenTask({ id: taskX, title: 'タスクX', status, assignedVehicleId: vehicleB });
+
+    // When オペレーターがタスクXを車両Aに割り当てる
+    const res = await operator.post('/tasks/assign', { taskId: taskX, vehicleId: vehicleA });
+
+    // Then 「このタスクは割り当て待ちではありません」と断られ、何も変わらない
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'このタスクは割り当て待ちではありません' });
+    expect(await testDb().task.findUniqueOrThrow({ where: { id: taskX } })).toMatchObject({ status, assignedVehicleId: vehicleB });
+    expect(await testDb().taskHistory.count({ where: { taskId: taskX } })).toBe(0);
+    expect((await testDb().vehicle.findUniqueOrThrow({ where: { id: vehicleA } })).status).toBe(VehicleStatus.IDLE);
+    expect(await assignCommandsFor(operator, vehicleA)).toEqual([]);
+  },
+);
+
+test('DISPATCH-054 存在しないタスクを割り当てようとしたら、「タスクが見つかりません」と断る', async () => {
+  const operator = await world.api.loginAs('OPERATOR');
+  // Given 車両Aは登録済みである
+  await givenVehicle({ id: 'A054' });
+
+  // When オペレーターが、存在しない ID のタスクを車両Aに割り当てる
+  const res = await operator.post('/tasks/assign', { taskId: 'no-such-task-054', vehicleId: 'A054' });
+
+  // Then 「タスクが見つかりません」と返る
+  expect(res.status).toBe(404);
+  expect(res.body).toEqual({ error: 'タスクが見つかりません' });
+  expect((await testDb().vehicle.findUniqueOrThrow({ where: { id: 'A054' } })).status).toBe(VehicleStatus.IDLE);
+  expect(await assignCommandsFor(operator, 'A054')).toEqual([]);
+});
+
+test('DISPATCH-056 存在しない車両に割り当てようとしたら、「車両が見つかりません」と断る', async () => {
+  const operator = await world.api.loginAs('OPERATOR');
+  // Given タスクXが割り当て待ちである
+  await givenTask({ id: 'X056', title: 'タスクX' });
+
+  // When オペレーターがタスクXを、存在しない ID の車両に割り当てる
+  const res = await operator.post('/tasks/assign', { taskId: 'X056', vehicleId: 'no-such-vehicle-056' });
+
+  // Then 「車両が見つかりません」と返る
+  expect(res.status).toBe(404);
+  expect(res.body).toEqual({ error: '車両が見つかりません' });
+  expect(await testDb().task.findUniqueOrThrow({ where: { id: 'X056' } })).toMatchObject({ status: TaskStatus.PENDING, assignedVehicleId: null });
+  expect(await testDb().taskHistory.count({ where: { taskId: 'X056' } })).toBe(0);
+});
+
+// 断られたあと、タスクと車両が操作の前と同じであることを確かめる。
+// 「状態を変える」は、オペレーターなら通る移り方（実行中 → 完了。DISPATCH-103）で頼む。通っていれば車両に中止の命令が届く
+test.each([
+  { op: 'タスクを作る', key: 'create', send: (viewer: ApiClient) => viewer.post('/tasks', { title: 'タスク055', startLocation: 'Dock-A', targetLocation: 'Dock-B' }) },
+  { op: 'タスクを割り当てる', key: 'assign', send: (viewer: ApiClient) => viewer.post('/tasks/assign', { taskId: 'X055-assign', vehicleId: 'A055-assign' }) },
+  { op: 'タスクの状態を変える', key: 'status', send: (viewer: ApiClient) => viewer.patch('/tasks/X055-status', { status: TaskStatus.COMPLETED }) },
+  { op: 'タスクの内容を変える', key: 'edit', send: (viewer: ApiClient) => viewer.patch('/tasks/X055-edit', { title: '書き換えたタイトル' }) },
+])('DISPATCH-055 閲覧者が「$op」の操作をしたら、断り、何も変わらない', async ({ key, send }) => {
+  const vehicleId = `A055-${key}`;
+  const taskId = `X055-${key}`;
+  const inProgress = key === 'status';
+  await givenVehicle({ id: vehicleId, status: inProgress ? VehicleStatus.RUNNING : VehicleStatus.IDLE });
+  if (key !== 'create') {
+    await givenTask({
+      id: taskId,
+      title: 'タスクX',
+      ...(inProgress ? { status: TaskStatus.IN_PROGRESS, assignedVehicleId: vehicleId, startedAt: new Date() } : {}),
+    });
+  }
+  const tasksBefore = await testDb().task.findMany({ orderBy: { id: 'asc' } });
+  const vehicleBefore = await testDb().vehicle.findUniqueOrThrow({ where: { id: vehicleId } });
+  // Given ログインしているのは閲覧者である
+  const viewer = await world.api.loginAs('VIEWER');
+
+  // When 閲覧者が「<操作>」の操作をする
+  const res = await send(viewer);
+
+  // Then 「この操作を行う権限がありません」と断られる。タスクも車両も変わらない
+  expect(res.status).toBe(403);
+  expect(res.body).toEqual({ error: ERROR_FORBIDDEN });
+  expect(await testDb().task.findMany({ orderBy: { id: 'asc' } })).toEqual(tasksBefore);
+  expect(await testDb().taskHistory.count({ where: { taskId } })).toBe(0);
+  expect((await testDb().vehicle.findUniqueOrThrow({ where: { id: vehicleId } })).status).toBe(vehicleBefore.status);
+  const operator = await world.api.loginAs('OPERATOR');
+  await world.flushCommands(operator);
+  expect(world.vehicles.commandsFor(vehicleId)).toEqual([]);
+});
