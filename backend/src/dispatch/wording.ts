@@ -74,7 +74,7 @@ export function waitingText(r: AutoWaitingReason): string {
     case 'NO_FREE_VEHICLE':
       return '空いている車両がありません';
     case 'BROKER_DISCONNECTED':
-      return 'MQTTブローカーにつながっていないため待っています';
+      return '車両との通信網につながっていないため待っています';
     case 'REPLANNING':
       return '割り当てを決め直しています';
     case 'ASSIGN_FAILED':
