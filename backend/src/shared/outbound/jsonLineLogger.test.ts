@@ -324,14 +324,14 @@ test('DB につながらないことが続くあいだは、多くても1分に1
   expect(notices()).toHaveLength(2);
 });
 
-test('起動のときに地点を読めなかったこと（DB_UNREACHABLE）と、安全の失敗は、スタックを省いた1行で出す', () => {
+test('安全の失敗は、スタックを省いた1行で出す。起動のときに地点を読めなかったこと（DB_UNREACHABLE）は、ほかと同じく1件ずつは出さない', () => {
   const sink = makeSink();
   sink.startFiles(dir);
   sink.logger('shared').error({ event: 'DB_UNREACHABLE', msg: '起動のとき、DB の地点を読めなかった', err: unreachable() });
   sink.logger('safety').error({ event: 'SOCKET_REQUEST_FAILED', msg: '緊急停止の処理が失敗した', userId: 'u1', vehicleId: 'AGV-01', err: unreachable() });
 
   const lines = errOut.filter((l) => !l.includes('ERROR DB につながらない'));
-  expect(lines).toEqual([expect.stringMatching(/ERROR shared DB_UNREACHABLE 起動のとき、DB の地点を読めなかった$/), expect.stringMatching(/ERROR safety SOCKET_REQUEST_FAILED AGV-01 user:u1 緊急停止の処理が失敗した$/)]);
+  expect(lines).toEqual([expect.stringMatching(/ERROR safety SOCKET_REQUEST_FAILED AGV-01 user:u1 緊急停止の処理が失敗した$/)]);
   expect(notices()).toHaveLength(1);
 });
 
