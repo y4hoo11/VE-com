@@ -7,6 +7,9 @@
 //   - 同じ失敗（例外の付いた記録）の繰り返しはまとめる：最初の1件は全部書き、続くあいだは1分ごとに「何回・いつからいつまで」の1行だけ書く。
 //     1分間1回も起きなければまとめるのをやめ、次はまた最初の1件として書く（DB が止まったときに、定期報告の失敗などでファイルが埋まらないように）。
 //     例外の付いていない記録（緊急停止・命令を送ったこと・状態の変化など）は、まとめずに毎回書く。止まるときは、まとめた分を書いてから止まる
+//   - DB につながらないあいだの失敗は、標準出力でだけ短くする（ファイルには全部書く）。1件ずつは出さず「DB につながらない」の知らせを
+//     多くても1分に1行出す。DB_UNREACHABLE と safety の記録は、スタックを省いた1行で出す。まとめた行は、ファイルにだけ書く。
+//     ファイルに書けないとき・書き始める前は、短くしない（DB が起動する前に起動すると、ターミナルが埋まるため）
 //   - 日付が替わって、その日の最初の記録をファイルに書いたら onNewDay で知らせる（main がここで保存期間を過ぎたファイルを消す。SETTINGS-118）。
 //     消すためのタイマーは持たない（ずっと動かし続けても、日付が替わった直後に1日1回だけ走る）
 import fs from 'node:fs';
@@ -102,6 +105,17 @@ export function toReadableLine(record: LogRecord): string {
 /** 同じ記録の繰り返しをまとめる幅 [ms] */
 export const REPEAT_WINDOW_MS = 60_000;
 
+/** DB につながらないあいだの知らせを、続くあいだに出す間 [ms] */
+export const DB_DOWN_NOTICE_MS = 60_000;
+
+/** 待てば直る DB の失敗（DB のサーバーに届かない・起動や停止の途中）。パスワードの間違いなどは入れない */
+const DB_DOWN = /Can't reach database server|the database system is (starting up|shutting down|not yet accepting connections)/;
+
+/** DB につながらないことによる失敗か */
+export function isDbDown(record: LogRecord): boolean {
+  return record.err !== undefined && DB_DOWN.test(record.err.message);
+}
+
 /** 同じ失敗か：重さ・コンテキスト・出来事の種類・車両・タスク・利用者・msg・例外の文・detail が全部同じもの */
 function repeatKey(record: LogRecord): string {
   let detail: string;
@@ -140,6 +154,8 @@ export class LogSink {
   private lastDate: string | null = null;
   private newDayListener: (() => void) | null = null;
   private readonly repeats = new Map<string, Repeat>();
+  /** DB につながらないことを最後に標準出力へ知らせた時刻 */
+  private dbDownNoticeAt: Date | null = null;
   private readonly now: () => Date;
   private readonly out: (line: string) => void;
   private readonly errOut: (line: string) => void;
@@ -206,6 +222,8 @@ export class LogSink {
         repeat.lastAt = now;
         repeat.pending++;
         repeat.pendingFrom ??= now;
+        // 続くあいだも、DB につながらないことは1分に1行知らせる
+        if (this.dir && !this.failing && isDbDown(record)) this.noticeDbDown(now);
         return;
       }
       this.repeats.set(key, { first: record, lastAt: now, pending: 0, pendingFrom: null });
@@ -236,7 +254,7 @@ export class LogSink {
           // 例外は、名前と文とコードだけ（スタックは最初の1件にある）
           ...(err ? { err: { ...(err.name !== undefined ? { name: err.name } : {}), message: err.message, ...(err.code !== undefined ? { code: err.code } : {}) } } : {}),
           detail: { ...detail, repeated: r.pending, from, to },
-        });
+        }, true);
         r.pending = 0;
         r.pendingFrom = null;
       } else if (now.getTime() - r.lastAt.getTime() >= REPEAT_WINDOW_MS) {
@@ -245,16 +263,42 @@ export class LogSink {
     }
   }
 
-  private emit(record: LogRecord) {
-    (record.level === 'info' ? this.out : this.errOut)(toReadableLine(record));
-    if (!this.dir) return;
+  /** summary は、同じ記録をまとめた行 */
+  private emit(record: LogRecord, summary = false) {
     const date = record.time.slice(0, 10); // 時刻はその場所の時刻で書いているので、頭の10文字がその場所の日付
+    const written = this.dir !== null && this.append(this.fileOf(date), toJsonLine(record));
+    this.print(record, written, summary);
     // 書けなければ、日付は覚えない（次の記録で、もう一度その日の最初の記録として扱う）
-    if (!this.append(path.join(this.dir, `${FILE_PREFIX}${date}${FILE_SUFFIX}`), toJsonLine(record))) return;
+    if (!written) return;
     if (date !== this.lastDate) {
       this.lastDate = date;
       this.newDayListener?.();
     }
+  }
+
+  /** 標準出力へ書く。DB につながらないあいだの失敗は、ファイルに書けたときだけ短くする */
+  private print(record: LogRecord, written: boolean, summary: boolean) {
+    const write = record.level === 'info' ? this.out : this.errOut;
+    if (!written || !isDbDown(record)) {
+      write(toReadableLine(record));
+      return;
+    }
+    if (summary) return; // DB がつながったあとに遅れて出て、まだ切れているように見えるので、ファイルにだけ書く
+    // 地点を読めなかった（DB がつながっても読み直さない）ことと、安全の失敗は、隠さずに1行で出す
+    if (record.event === 'DB_UNREACHABLE' || record.context === 'safety') write(toReadableLine({ ...record, err: undefined }));
+    this.noticeDbDown(this.now());
+  }
+
+  /** 「DB につながらない」を標準出力へ知らせる。続くあいだは、多くても1分に1行 */
+  private noticeDbDown(now: Date) {
+    if (this.dbDownNoticeAt && now.getTime() - this.dbDownNoticeAt.getTime() < DB_DOWN_NOTICE_MS) return;
+    this.dbDownNoticeAt = now;
+    const file = this.dir ? this.fileOf(localDate(now)) : '';
+    this.errOut(`${localIso(now).slice(11, 23)} ERROR DB につながらない（Docker の postgres が起動しているか確かめる。詳しい記録: ${file}）`);
+  }
+
+  private fileOf(date: string): string {
+    return path.join(this.dir ?? '', `${FILE_PREFIX}${date}${FILE_SUFFIX}`);
   }
 
   /** days 日より前の日付のファイルを消し、消したファイルの名前を返す（今日を含めて days 日分を残す） */

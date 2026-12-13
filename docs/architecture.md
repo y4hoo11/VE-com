@@ -298,7 +298,7 @@ export interface Logger {
 
 #### DB につながらないあいだの標準出力
 
-（2026-12-12 の案。まだ実装していない）
+（2026-12-13 に人間が決めた。`shared/outbound/jsonLineLogger.ts`）
 
 DB が起動する前に運行管理システムを起動すると、見回りや地図の読み込みが、それぞれスタック付きで同じ原因の失敗を書く。ターミナルが埋まり、ほかの記録が読めなくなるので、標準出力でだけ短くする。**ファイルには、今までどおり全部をスタック付きで書く。**
 
@@ -321,7 +321,7 @@ DB が起動する前に運行管理システムを起動すると、見回り�
 
 ```text
 17:44:08.066 ERROR shared DB_UNREACHABLE 起動のとき、DB の地点を読めなかった
-17:44:08.069 ERROR DB につながらない（Docker の postgres が起動しているか確かめる。詳しい記録: backend/logs/backend-2026-12-12.jsonl）
+17:44:08.069 ERROR DB につながらない（Docker の postgres が起動しているか確かめる。詳しい記録: C:\…\backend\logs\backend-2026-12-12.jsonl）
 17:44:08.084 INFO shared SERVER_STARTED 配車サーバが起動した（URL: http://localhost:3001、API: http://localhost:3001/api） {"port":3001}
 ```
 

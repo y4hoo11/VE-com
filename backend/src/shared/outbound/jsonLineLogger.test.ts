@@ -293,3 +293,78 @@ test('その日の最初の記録をファイルに書けなかったら、次�
   sink.logger('shared').info({ event: 'SERVER_STARTED', msg: '2' });
   expect(called).toBe(1);
 });
+
+// ---- DB につながらないあいだの標準出力 ----
+
+const unreachable = () => new Error("Invalid `prisma.task.findMany()` invocation:\n\nCan't reach database server at `localhost:5432`");
+const startingUp = () => new Error('Error querying the database: FATAL: the database system is starting up');
+const notices = () => errOut.filter((l) => l.includes('ERROR DB につながらない'));
+
+test('DB につながらないあいだの失敗は、標準出力には1件ずつ出さず、「DB につながらない」を1行出す。ファイルには全部書く', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  sink.logger('dispatch').error({ event: 'AUTO_ASSIGN_FAILED', msg: '自動割り当ての見回りが失敗した', err: unreachable() });
+  sink.logger('fleet-monitoring').error({ event: 'OFFLINE_CHECK_FAILED', msg: '通信断の見回りが失敗した', err: startingUp() });
+
+  expect(errOut).toHaveLength(1);
+  expect(notices()[0]).toContain(path.join(dir, 'backend-2026-12-08.jsonl'));
+  const lines = readLines('backend-2026-12-08.jsonl');
+  expect(lines.map((l) => l.event)).toEqual(['AUTO_ASSIGN_FAILED', 'OFFLINE_CHECK_FAILED']);
+  expect(lines[0].err.stack).toBeDefined();
+});
+
+test('DB につながらないことが続くあいだは、多くても1分に1行だけ知らせる（同じ記録をまとめて数えているあいだも）', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  const log = sink.logger('dispatch');
+  for (let i = 0; i < 120; i++) {
+    log.error({ event: 'TASK_ACK_CHECK_FAILED', msg: '命令の受け取りの見回りに失敗した', err: unreachable() });
+    advance(1000);
+  }
+  expect(notices()).toHaveLength(2);
+});
+
+test('起動のときに地点を読めなかったこと（DB_UNREACHABLE）と、安全の失敗は、スタックを省いた1行で出す', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  sink.logger('shared').error({ event: 'DB_UNREACHABLE', msg: '起動のとき、DB の地点を読めなかった', err: unreachable() });
+  sink.logger('safety').error({ event: 'SOCKET_REQUEST_FAILED', msg: '緊急停止の処理が失敗した', userId: 'u1', vehicleId: 'AGV-01', err: unreachable() });
+
+  const lines = errOut.filter((l) => !l.includes('ERROR DB につながらない'));
+  expect(lines).toEqual([expect.stringMatching(/ERROR shared DB_UNREACHABLE 起動のとき、DB の地点を読めなかった$/), expect.stringMatching(/ERROR safety SOCKET_REQUEST_FAILED AGV-01 user:u1 緊急停止の処理が失敗した$/)]);
+  expect(notices()).toHaveLength(1);
+});
+
+test('DB につながらないことによる失敗をまとめた行は、ファイルにだけ書く', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  const log = sink.logger('dispatch');
+  log.error({ event: 'AUTO_ASSIGN_FAILED', msg: '自動割り当ての見回りが失敗した', err: unreachable() });
+  log.error({ event: 'AUTO_ASSIGN_FAILED', msg: '自動割り当ての見回りが失敗した', err: unreachable() });
+  advance(60_000);
+  sink.flushRepeats();
+
+  expect(errOut).toHaveLength(1);
+  expect(readLines('backend-2026-12-08.jsonl')[1].detail).toMatchObject({ repeated: 1 });
+});
+
+test('待っても直らない DB の失敗（パスワードの間違いなど）は、今までどおり全部を標準出力に出す', () => {
+  const sink = makeSink();
+  sink.startFiles(dir);
+  sink.logger('dispatch').error({ event: 'AUTO_ASSIGN_FAILED', msg: '自動割り当ての見回りが失敗した', err: new Error('Authentication failed against database server at `localhost`') });
+
+  expect(errOut).toHaveLength(1);
+  expect(errOut[0]).toContain('Authentication failed');
+  expect(notices()).toHaveLength(0);
+});
+
+test('ファイルに書き始める前や、ファイルに書けないときは、DB につながらない失敗も短くせずに標準出力へ出す', () => {
+  const sink = makeSink();
+  sink.logger('dispatch').error({ event: 'AUTO_ASSIGN_FAILED', msg: '書き始める前', err: unreachable() });
+  sink.startFiles(dir);
+  fs.mkdirSync(path.join(dir, 'backend-2026-12-08.jsonl')); // 同じ名前のフォルダがあると書けない
+  sink.logger('dispatch').error({ event: 'AUTO_ASSIGN_FAILED', msg: '書けないとき', err: unreachable() });
+
+  expect(errOut.filter((l) => l.includes("Can't reach database server"))).toHaveLength(2);
+  expect(notices()).toHaveLength(0);
+});
