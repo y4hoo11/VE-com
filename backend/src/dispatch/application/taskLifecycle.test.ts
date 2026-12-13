@@ -83,19 +83,19 @@ const updateSetup = () => {
 test('手で完了にすると、車両 → タスクの順にロックし、終了日時を入れ、作業中の車両を待機中に戻す', async () => {
   const { w, update } = updateSetup();
   w.add(vehicleRecord({ id: 'A', status: 'RUNNING' }), taskRecord({ id: 'X', status: 'IN_PROGRESS', assignedVehicleId: 'A' }));
-  const r = await update({ taskId: 'X', content: {}, nextStatus: 'COMPLETED', actorId: 'u1' });
+  const r = await update({ taskId: 'X', content: {}, nextStatus: 'COMPLETED', actorName: 'オペ' });
   if (r.kind !== 'done') throw new Error(r.kind);
   expect(w.locks).toEqual(['vehicle:A', 'task:X']);
   expect(r.task).toMatchObject({ status: 'COMPLETED', completedAt: NOW });
   expect(w.vehicles.get('A')!.status).toBe('IDLE');
-  expect(w.histories.map((h) => h.event)).toEqual([{ kind: 'STATUS_CHANGED', from: 'IN_PROGRESS', to: 'COMPLETED', actorId: 'u1' }]);
+  expect(w.histories.map((h) => h.event)).toEqual([{ kind: 'STATUS_CHANGED', from: 'IN_PROGRESS', to: 'COMPLETED', actorName: 'オペ' }]);
   expect(eventTypes(r.events)).toEqual(['TasksChanged', 'VehicleStatusChanged', 'TaskUpdated']);
 });
 
 test('手で完了にしても、異常停止中の車両の状態は変えない（DISPATCH-103）', async () => {
   const { w, update } = updateSetup();
   w.add(vehicleRecord({ id: 'A', status: 'ERROR' }), taskRecord({ id: 'X', status: 'IN_PROGRESS', assignedVehicleId: 'A' }));
-  const r = await update({ taskId: 'X', content: {}, nextStatus: 'COMPLETED', actorId: 'u1' });
+  const r = await update({ taskId: 'X', content: {}, nextStatus: 'COMPLETED', actorName: 'オペ' });
   if (r.kind !== 'done') throw new Error(r.kind);
   expect(w.vehicles.get('A')!.status).toBe('ERROR');
   expect(eventTypes(r.events)).toEqual(['TasksChanged', 'TaskUpdated']);
@@ -104,7 +104,7 @@ test('手で完了にしても、異常停止中の車両の状態は変えな�
 test('手で実行中にすると、始めた日時を入れる。車両はそのまま', async () => {
   const { w, update } = updateSetup();
   w.add(vehicleRecord({ id: 'A', status: 'RUNNING' }), taskRecord({ id: 'X', status: 'ASSIGNED', assignedVehicleId: 'A' }));
-  const r = await update({ taskId: 'X', content: {}, nextStatus: 'IN_PROGRESS', actorId: 'u1' });
+  const r = await update({ taskId: 'X', content: {}, nextStatus: 'IN_PROGRESS', actorName: 'オペ' });
   expect(r).toMatchObject({ kind: 'done', task: { status: 'IN_PROGRESS', startedAt: NOW } });
   expect(w.vehicles.get('A')!.status).toBe('RUNNING');
 });
@@ -112,7 +112,7 @@ test('手で実行中にすると、始めた日時を入れる。車両はそ�
 test('ほかのタスクを受け持っている車両は、手で終わらせても待機中に戻さない', async () => {
   const { w, update } = updateSetup();
   w.add(vehicleRecord({ id: 'A', status: 'RUNNING' }), taskRecord({ id: 'X', status: 'IN_PROGRESS', assignedVehicleId: 'A' }), taskRecord({ id: 'Y', status: 'ASSIGNED', assignedVehicleId: 'A' }));
-  const r = await update({ taskId: 'X', content: {}, nextStatus: 'FAILED', actorId: 'u1' });
+  const r = await update({ taskId: 'X', content: {}, nextStatus: 'FAILED', actorName: 'オペ' });
   if (r.kind !== 'done') throw new Error(r.kind);
   expect(w.vehicles.get('A')!.status).toBe('RUNNING');
   expect(eventTypes(r.events)).toEqual(['TasksChanged', 'TaskUpdated']);
@@ -121,17 +121,17 @@ test('ほかのタスクを受け持っている車両は、手で終わらせ�
 test('割り当て待ちの内容を編集すると、優先度を丸め、変えた項目を履歴に残す', async () => {
   const { w, update } = updateSetup();
   w.add(taskRecord({ id: 'X' }));
-  const r = await update({ taskId: 'X', content: { title: '新', priority: 0 }, actorId: 'u1' });
+  const r = await update({ taskId: 'X', content: { title: '新', priority: 0 }, actorName: 'オペ' });
   expect(r).toMatchObject({ kind: 'done', task: { title: '新', priority: 1 } });
-  expect(w.histories.map((h) => h.event)).toEqual([{ kind: 'EDITED', fields: ['title', 'priority'], actorId: 'u1' }]);
+  expect(w.histories.map((h) => h.event)).toEqual([{ kind: 'EDITED', fields: ['title', 'priority'], actorName: 'オペ' }]);
 });
 
 test('編集できない・変えられない遷移・無いタスクは、何も書かずに断る', async () => {
   const { w, update } = updateSetup();
   w.add(taskRecord({ id: 'X', status: 'ASSIGNED', assignedVehicleId: null }), taskRecord({ id: 'P' }));
-  expect(await update({ taskId: 'X', content: { title: '新' }, actorId: 'u1' })).toEqual({ kind: 'rejected', code: 'TASK_NOT_EDITABLE' });
-  expect(await update({ taskId: 'P', content: {}, nextStatus: 'COMPLETED', actorId: 'u1' })).toEqual({ kind: 'rejected', code: 'BAD_TRANSITION', from: 'PENDING', to: 'COMPLETED' });
-  expect(await update({ taskId: 'none', content: {}, nextStatus: 'COMPLETED', actorId: 'u1' })).toEqual({ kind: 'not_found' });
+  expect(await update({ taskId: 'X', content: { title: '新' }, actorName: 'オペ' })).toEqual({ kind: 'rejected', code: 'TASK_NOT_EDITABLE' });
+  expect(await update({ taskId: 'P', content: {}, nextStatus: 'COMPLETED', actorName: 'オペ' })).toEqual({ kind: 'rejected', code: 'BAD_TRANSITION', from: 'PENDING', to: 'COMPLETED' });
+  expect(await update({ taskId: 'none', content: {}, nextStatus: 'COMPLETED', actorName: 'オペ' })).toEqual({ kind: 'not_found' });
   expect(w.histories).toEqual([]);
 });
 
@@ -139,7 +139,7 @@ test('ロックする前に担当が変わっていたら、その車両をロ�
   const { w, update } = updateSetup();
   w.add(vehicleRecord({ id: 'A', status: 'RUNNING' }), vehicleRecord({ id: 'B', status: 'RUNNING' }), taskRecord({ id: 'X', status: 'IN_PROGRESS', assignedVehicleId: 'A' }));
   w.beforeTx = () => w.tasks.set('X', { ...w.tasks.get('X')!, assignedVehicleId: 'B' });
-  const r = await update({ taskId: 'X', content: {}, nextStatus: 'COMPLETED', actorId: 'u1' });
+  const r = await update({ taskId: 'X', content: {}, nextStatus: 'COMPLETED', actorName: 'オペ' });
   expect(r.kind).toBe('done');
   expect(w.locks).toEqual(['vehicle:A', 'task:X', 'vehicle:B', 'task:X']);
   expect(w.vehicles.get('B')!.status).toBe('IDLE');
@@ -153,7 +153,7 @@ test('担当の車両が変わり続けたら、5回で諦めて例外にする�
     const t = w.tasks.get('X')!;
     w.tasks.set('X', { ...t, assignedVehicleId: t.assignedVehicleId === 'A' ? 'B' : 'A' });
   };
-  await expect(update({ taskId: 'X', content: {}, nextStatus: 'COMPLETED', actorId: 'u1' })).rejects.toThrow('変わり続けた');
+  await expect(update({ taskId: 'X', content: {}, nextStatus: 'COMPLETED', actorName: 'オペ' })).rejects.toThrow('変わり続けた');
   expect(w.locks.filter((l) => l.startsWith('vehicle:'))).toHaveLength(5);
   expect(w.histories).toEqual([]);
 });

@@ -117,7 +117,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
       try {
         const taskId = getStringParam(req.params.id);
         if (!taskId) return res.status(400).json({ error: TASK_ID_REQUIRED });
-        const { title, priority, startLocation, targetLocation, scheduledAt, status, userId, autoAssign } = req.body ?? {};
+        const { title, priority, startLocation, targetLocation, scheduledAt, status, autoAssign } = req.body ?? {};
 
         // 内容の変更項目（指定されたものだけ更新する。並びは履歴に残す順）
         const content: TaskContent = {};
@@ -151,8 +151,9 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         }
         if (Object.keys(content).length === 0 && !nextStatus) return res.status(400).json({ error: '更新する項目がありません' });
 
-        const actorId = req.user?.id || getStringParam(userId) || '不明';
-        const result = await deps.updateTask({ taskId, content, nextStatus, actorId });
+        // 操作した人の名前（履歴に残す。DISPATCH-101・110）。この API はログインが要るので、ログインしている人の名前
+        const actorName = req.user?.username || '不明';
+        const result = await deps.updateTask({ taskId, content, nextStatus, actorName });
         if (result.kind === 'done') deps.events.publish(result.events);
         send(res, presentUpdateTask(result));
       } catch (error) {
