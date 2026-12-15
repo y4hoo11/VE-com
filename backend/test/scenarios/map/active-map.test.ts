@@ -81,6 +81,8 @@ test('MAP-001 運行管理システムは、車両との通信網につながっ
   // Given 使用する地図は demo_map である（backend を立てる前に DB を空にしたので、一度も保存されていない。MAP-031）
   // When 起動したとき、運行管理システムが車両との通信網につながる
   // Then 運行管理システムは、全車両に「使用する地図は demo_map」と送る
+  //   テストの道具（support/backend.ts）は、2 秒たっても地図が届かなければ、同じ送り方でもう一度送らせる。
+  //   そのため、このテストだけでは「つながったときに送った」と見分けられない。起動の前後のつながり方の違いは、activeMapPublishing.test.ts が確かめる
   expect(mapsAtStartup).toContainEqual({ mapId: 'demo_map', retained: false });
 });
 
@@ -100,8 +102,10 @@ test('MAP-085 地図を送ったあとでつながった車両にも、使用す
   // And 運行管理システムは、全車両に「使用する地図は demo_map」と送り終えている
   await cutBackendConnection();
   await eventually(() => expect(sentMaps()).toEqual(['demo_map']), RECONNECT_TIMEOUT_MS);
-  // And AGV-01 は、そのとき車両との通信網につながっていなかった
+  // And AGV-01 は、そのとき車両との通信網につながっていなかった（Background の「AGV-01 が登録されている」も入れる）
+  await givenVehicle({ id: 'AGV-01' });
   // When AGV-01 が車両との通信網につながる
+  //   使用する地図は全車両で共通のトピック（agv/config/map）で届くので、AGV-01 の代わりに、まだつないでいない車両の代わりをつなぐ
   const agv01 = await FakeVehicles.connect();
   try {
     // Then AGV-01 に「使用する地図は demo_map」が届く（ブローカーが覚えていた分）
@@ -126,6 +130,8 @@ test.each(['申請が承認されて', '管理者が直接変えて'] as const)(
       const submitted = await operator.post<{ id: string }>('/change-requests', { key: 'map', value: 'warehouse_a', reason: '倉庫Aで走らせる', effect: '倉庫Aの地点を使える' });
       expect(submitted.status).toBe(201);
       expect((await admin.post(`/change-requests/${submitted.body.id}/review`, { decision: 'APPROVE', comment: '' })).status).toBe(200);
+      // 承認しただけでは、まだ送らない（印の命令が届いたら、それより前に送った地図も届いている。support/flush.ts）
+      await world.flushCommands(operator);
       expect(sentMaps()).toEqual([]);
       expect((await admin.post(`/change-requests/${submitted.body.id}/apply`, { signature: TEST_PASSWORD })).status).toBe(200);
     } else {
