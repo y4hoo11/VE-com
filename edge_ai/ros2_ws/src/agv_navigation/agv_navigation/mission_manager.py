@@ -46,6 +46,9 @@ from .mission import MissionLogic
 from .nav_client import Nav2Client
 from .waypoints import BAD, SAME, MapWaypoints, Pose2D, WaypointBook, parse_pose
 
+# 地点名を座標に直す命令。届いたら、入れ替え待ちの地点の一覧に先に入れ替える（MAP-106）
+ORDERS_WITH_PLACE_NAMES = ("TASK_ASSIGN", "GOTO", "RETURN_HOME", "SET_POSE")
+
 from agv_main.ros_utils import EVENTS, LATCHED, PER_MAP_LATCHED, declare_tree, json_msg, parse_json, quat_to_yaw  # 同じワークスペースの小物
 
 DEFAULTS = {
@@ -211,6 +214,11 @@ class MissionManager(Node):
         if d.get("action") == "SET_MAP":
             self.request_map(str(d.get("mapId") or ""))
             return
+        if d.get("type") in ORDERS_WITH_PLACE_NAMES or d.get("action") in ORDERS_WITH_PLACE_NAMES:
+            got = self.map_waypoints.swap_before_order(self.map_id)   # 先に入れ替えてから地点名を引く（MAP-106）
+            if got is not None:
+                self._wp_pending_said = False
+                self._use_waypoints(*got)
         if d.get("action") == "EMERGENCY_STOP":
             self.estop_cmd = True
         elif d.get("action") == "CLEAR_EMERGENCY":

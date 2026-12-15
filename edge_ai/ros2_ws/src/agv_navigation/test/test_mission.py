@@ -380,6 +380,17 @@ class TestMapWaypoints(unittest.TestCase):
         book, _ = self.mw.swap_if_stopped("warehouse_a", busy=False)
         self.assertIsNotNone(book.find("Dock-C"))
 
+    def test_order_with_place_name_swaps_first_even_when_busy(self):
+        # MAP-106（地点への移動の途中に、地点名を使う命令が届く）
+        self.mw.book_for("warehouse_a")
+        self.mw.receive(_sent("warehouse_a", [("Home", 0, 0), ("Dock-A", 1, 1), ("Dock-C", 3.0, 1.5)]))
+        self.assertIsNone(self.mw.swap_if_stopped("warehouse_a", busy=True))
+        book, _ = self.mw.swap_before_order("warehouse_a")
+        dock_c = book.find("Dock-C")
+        self.assertEqual((dock_c.x, dock_c.y), (3.0, 1.5))
+        self.assertFalse(self.mw.waiting("warehouse_a"))
+        self.assertIsNone(self.mw.swap_before_order("warehouse_a"))   # 入れ替え待ちが無ければ、何もしない
+
     def test_list_for_other_map_is_kept_and_used_after_switching(self):
         # MAP-055
         self.mw.book_for("warehouse_a")

@@ -98,7 +98,8 @@ class MapWaypoints:
 
     運行管理システムから届いた一覧（agv/config/waypoints/<地図名>）があればそれを、無ければ地図のための地点のファイル
     （config/waypoints/<地図名>.yaml）を使う。どちらも無い地図には、地点は無い（運行管理システムの MAP-021 と同じ）。
-    届いた一覧は地図ごとに覚え、使っている地図のものは「入れ替え待ち」にする。入れ替えるのは止まってから（MAP-054）。
+    届いた一覧は地図ごとに覚え、使っている地図のものは「入れ替え待ち」にする。入れ替えるのは止まってから（MAP-054）か、
+    地点名を使う命令が届いたとき（MAP-106。状態遷移表は spec/map/states/vehicle-waypoints.md）。
     """
 
     def __init__(self, file_for):
@@ -139,6 +140,14 @@ class MapWaypoints:
     def waiting(self, map_id: str) -> bool:
         """使っている地図に、まだ入れ替えていない一覧が届いているか"""
         return map_id in self._waiting
+
+    def swap_before_order(self, map_id: str) -> tuple[WaypointBook, str] | None:
+        """地点名を使う命令が届いたとき、入れ替え待ちの一覧があれば、仕事の途中でも入れ替える地点を返す（MAP-106）。
+        運行管理システムは新しい一覧で地点を確かめてから命令を送るので、車両も同じ一覧で地点名を引く。
+        今している仕事の行き先は、もう座標に直してあるので変わらない"""
+        if not self.waiting(map_id):
+            return None
+        return self.book_for(map_id)
 
     def swap_if_stopped(self, map_id: str, busy: bool) -> tuple[WaypointBook, str] | None:
         """使っている地図の一覧が届いていて、車両が止まっていれば、入れ替える地点を返す。仕事の途中なら None（MAP-053・054）"""
