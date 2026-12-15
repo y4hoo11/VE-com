@@ -3,7 +3,8 @@
 // 外の窓口（画面の Socket.IO・MQTT・DB）だけを通す（docs/architecture.md の 16.1）
 //
 // 書いていないもの：
-//   - 車両との通信網につながっていないときの返事（REMOTE-007「命令がまだ車両に届いていません」）… テストの中でブローカーとの接続だけを切る手段が無い
+//   - 車両との通信網につながっていないときの返事（REMOTE-007「命令がまだ車両に届いていません」）… テストの中でブローカーとの接続だけを切る手段が無い。
+//     単体テスト（src/remote-operation/application/remoteOperation.test.ts）で確かめる
 import { expect, test } from 'vitest';
 import { LogLevel, TaskStatus, VehicleStatus } from '@prisma/client';
 import { eventually, givenTask, givenVehicle, setupScenario, testDb } from '../../support';
@@ -189,4 +190,31 @@ test('REMOTE-068 緊急停止をかけた直後で、車両の知らせの前で
   expect(await screen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: false, error: '異常中の車両は操縦できません。先に緊急状態を解除してください' });
   expect(world.vehicles.commandsFor(id).filter((c) => c.action === 'MANUAL_DRIVE')).toEqual([]);
   expect(await testDb().vehicleLog.count({ where: { vehicleId: id } })).toBe(before);
+});
+
+// 車両の記録を保存できないときを起こす：テスト用の DB に、この車両の記録の書き込みだけを断るトリガーを置く
+// （運行管理システムの外で起きる DB の失敗の代わり。中の部品は差し替えない。DISPATCH-026 と同じやり方）
+test('REMOTE-053 車両の記録を書けなかったら、命令を送らずに「命令を送れませんでした」と返す', async () => {
+  const id = 'AGV-01-log-fails';
+  await givenVehicle({ id, status: VehicleStatus.IDLE });
+  const tanaka = await world.api.loginAs('OPERATOR', 'tanaka');
+  const screen = await world.openScreen(tanaka);
+  const db = testDb();
+  await db.$executeRawUnsafe(`
+    CREATE OR REPLACE FUNCTION scenario_fail_vehicle_log() RETURNS trigger AS $$
+    BEGIN
+      IF NEW.vehicle_id = '${id}' THEN RAISE EXCEPTION 'シナリオのテスト: 記録の保存先が応答しない'; END IF;
+      RETURN NEW;
+    END $$ LANGUAGE plpgsql`);
+  await db.$executeRawUnsafe('CREATE TRIGGER scenario_fail_vehicle_log BEFORE INSERT ON vehicle_logs FOR EACH ROW EXECUTE FUNCTION scenario_fail_vehicle_log()');
+  try {
+    expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'RETURN_HOME' })).toEqual({ ok: false, error: '命令を送れませんでした' });
+    await world.flushCommands(tanaka);
+    // 前のテストの命令が遅れて届くことがあるので、この車両の分だけを見る（16.1）
+    expect(world.vehicles.commandsFor(id)).toEqual([]);
+    expect(await db.vehicleLog.count({ where: { vehicleId: id } })).toBe(0);
+  } finally {
+    await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS scenario_fail_vehicle_log ON vehicle_logs');
+    await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS scenario_fail_vehicle_log()');
+  }
 });
