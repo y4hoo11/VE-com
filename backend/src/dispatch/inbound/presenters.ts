@@ -9,7 +9,7 @@ import type { ReissueTaskResult } from '../application/reissueTask';
 import type { AutoWaitingReason } from '../application/runAutoDispatch';
 import type { TaskView } from '../application/ports';
 import type { UpdateTaskResult } from '../application/updateTask';
-import { cannotAssignText, newTaskRejectionText, taskRejectionText, waitingText } from '../wording';
+import { cannotAssignText, newTaskRejectionText, outsideOperatingHoursText, taskRejectionText, waitingText } from '../wording';
 
 export interface HttpResponse {
   status: number;
@@ -67,6 +67,8 @@ export function presentAssignTaskManually(result: AssignTaskManuallyResult): Htt
       return { status: 404, body: { error: VEHICLE_NOT_FOUND } };
     case 'task_not_pending':
       return { status: 409, body: { error: TASK_NOT_PENDING } };
+    case 'outside_operating_hours':
+      return { status: 409, body: { error: outsideOperatingHoursText(result.hours) } };
     case 'blocked':
       return { status: 409, body: { error: cannotAssignText(result.blocker) } };
     case 'conflict':

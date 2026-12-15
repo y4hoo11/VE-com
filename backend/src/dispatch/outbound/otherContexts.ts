@@ -1,9 +1,10 @@
 // dispatch/outbound/otherContexts.ts
 // ほかのコンテキストが持っているものを、運行管理のポートの形で読む口。
 //   - VehicleConditions … 手動操縦中（遠隔操作）、解除が必要な緊急停止（安全）、タスクでない移動の途中（車両の状態監視）
-//   - DispatchSettings … 自動割り当ての ON/OFF・電池のしきい値・使う地図（設定と承認）
+//   - DispatchSettings … 自動割り当ての ON/OFF・電池のしきい値・使う地図・稼働時間帯（設定と承認）
 //   - Waypoints … 地点名 → 座標（地図）
 // 相手の問い合わせ口は main/dispatch.ts から関数で渡す（運行管理から、そのコンテキストを import しない）
+import type { OperatingHours } from '@ve-con/domain';
 import type { DispatchSettings, VehicleConditions, Waypoints } from '../application/ports';
 
 export function makeVehicleConditions(q: {
@@ -24,6 +25,7 @@ export function makeDispatchSettings(q: {
   autoDispatchEnabled: () => Promise<boolean>;
   ops: () => Promise<{ battMin: number; battWarn: number }>;
   activeMapId: () => Promise<string>;
+  operatingHours: () => Promise<OperatingHours>;
 }): DispatchSettings {
   return {
     autoDispatchEnabled: q.autoDispatchEnabled,
@@ -32,6 +34,7 @@ export function makeDispatchSettings(q: {
       return { battMin, battWarn };
     },
     activeMapId: q.activeMapId,
+    operatingHours: q.operatingHours,
   };
 }
 

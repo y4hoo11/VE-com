@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react';
 import { isRecoverableEmergencyCode } from '@ve-con/domain';
 import { isAxiosError } from 'axios';
 import { api } from '../api/api';
-import { emitWithAck, socket } from '../api/socket';
+import { emitWithAck, socket, type SocketAck } from '../api/socket';
 import { demoOn, resetDemo, setDemoEnabled, setDemoUser } from '../api/demo'; // 【仮】デモモード
 import { DEFAULT_MAP_ID, hasMap, MAP_IDS, setActiveMap, setMapWaypoints, type ServerWaypoint } from './map';
 import {
@@ -898,9 +898,12 @@ export function closePop() {
 export async function estop(id: string) {
   const v = veh(id);
   if (!v || !v.online || v.status === 'ERROR') return;
-  const res = await emitWithAck('manual_emergency_stop', { vehicleId: id });
-  if (res.ok) toast(`${v.name} に緊急停止を送信しました`, 'warn');
-  else toast(`${v.name} の緊急停止: ${res.error}`, 'error');
+  const show = (res: SocketAck) => {
+    if (res.ok) toast(`${v.name} に緊急停止を送信しました`, 'warn');
+    else toast(`${v.name} の緊急停止: ${res.error}`, 'error');
+  };
+  // 5 秒を過ぎて届いた返事も示す。「応答がありません」のままにしない（SAFETY-059）
+  show(await emitWithAck('manual_emergency_stop', { vehicleId: id }, { onLateAck: show }));
 }
 
 // 全車停止：止められる車両すべてに緊急停止を送る
@@ -1117,7 +1120,8 @@ export async function reissueTask(tid: string) {
   }
 }
 
-// 割り当て候補（モーダルで使う）。選べない車両には理由を付ける
+// 割り当て候補（モーダルで使う）。選べない車両には理由を付ける（DISPATCH-189）。
+// おすすめは自動割り当て（DISPATCH-001）とそろえ、出発地からの直線距離が一番近い車両、同じなら電池の多い方（DISPATCH-160）
 export function candidates(tid: string) {
   const t = task(tid);
   const s = wpByName(t?.start);
@@ -1125,13 +1129,16 @@ export function candidates(tid: string) {
     let ng: string | null = null;
     if (!v.online) ng = '通信断';
     else if (v.status === 'ERROR') ng = '異常停止中';
-    else if (v.taskId) ng = 'ほかのタスクの担当中';
+    else if (v.taskId) ng = 'ほかのタスクを担当中';
     else if (v.mode === 'GOTO') ng = '移動中';
-    else if ((v.battery ?? 0) < S.ops.battMin) ng = `電池残量が「割り当てない電池残量」（${S.ops.battMin}%）未満`;
-    const dist = s ? Math.abs(v.x - s.x) + Math.abs(v.y - s.y) : null;
+    else if ((v.battery ?? 0) < S.ops.battMin) ng = `電池が少ない（${S.ops.battMin}% 未満）`;
+    const dist = s ? Math.hypot(v.x - s.x, v.y - s.y) : null;
     return { v, ng, dist };
   });
-  const rec = list.filter((c) => !c.ng).sort((a, b) => (a.dist ?? 0) - (b.dist ?? 0))[0]?.v.id ?? null;
+  const rec =
+    list
+      .filter((c) => !c.ng)
+      .sort((a, b) => (a.dist ?? 0) - (b.dist ?? 0) || (b.v.battery ?? 0) - (a.v.battery ?? 0))[0]?.v.id ?? null;
   return { list, rec };
 }
 

@@ -85,6 +85,8 @@ VE-con/
   （1 ピクセル = 5cm。黒 = 壁、白 = 走れる所）。テープで区切っただけの区画なら、そのテープの位置を「壁」として描く
   ※ LiDAR は床のテープは見えません。自己位置推定には実際に立っている物（壁・棚・柱・段ボール等）が必要です。
   何も無い広い場所なら、区画の周りに低い板や段ボールを並べてください
+- **Excel で描く**: 部屋の形を Excel のマス（1マス 50 cm）に塗って描き、`map/excel_to_map.py` で地図にする。
+  描き方と作り方は `map/README.md`（例は `map/admin_b1.xlsx`）
 - **LiDAR で地図を作る（SLAM）**: リポジトリの ROS 2（`edge_ai/`, Dockerfile の slam_toolbox）で作れます。
   作った `.pgm` / `.yaml` を `edge_ai/ros2_ws/src/agv_navigation/maps/` に置き、`map:=` で指定すれば使えます
 
