@@ -120,6 +120,11 @@ export interface Recipients {
   everyoneExcept(userId: string): Promise<string[]>;
 }
 
+/** 画面で示せる地図の一覧（地図のファイル）を見る口。「使用する地図」は、この一覧にある地図だけにする（SETTINGS-119） */
+export interface KnownMaps {
+  has(mapId: string): boolean;
+}
+
 /** サイン（自分のパスワードを入れ直すこと）を確かめる口（利用者のパスワードは認証が持つ） */
 export interface Signatures {
   /** その利用者のパスワードと合うか */

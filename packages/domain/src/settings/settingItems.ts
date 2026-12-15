@@ -29,6 +29,7 @@ export const SETTING_ITEMS = {
   loginHours: { label: 'ログインが有効な時間', rank: 1, def: String(LOGIN_HOURS_DEFAULT), num: { min: 1, max: 72, int: true } },
   battWarn: { label: 'バッテリー警告のしきい値', rank: 2, def: '30', num: { min: 10, max: 50, int: true } },
   battMin: { label: '割り当てない残量（充電に戻る基準）', rank: 2, def: '20', num: { min: 10, max: 50, int: true } },
+  // 「終日」か「08:00〜18:00」のような時刻の幅。幅の外はタスクを割り当てない（SETTINGS-105・106。読み方は settings/operatingHours.ts）
   hours: { label: '稼働時間帯（走行を許可する時間）', rank: 2, def: '終日' },
   // m/s。車両の自律走行の速さ（VCTRL-060）にそろえた（spec/settings/setting-values.feature の冒頭。前は km/h で既定 5・範囲 1〜6）
   maxSpeed: { label: '最高速度', rank: 3, def: '0.40', num: { min: 0.12, max: 0.5, digits: 2 } },

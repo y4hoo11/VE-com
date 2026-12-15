@@ -3,7 +3,7 @@
 //   決め方 … domain の planAssignments（優先度の高い順、予定日時が来たものだけ、直線距離で一番近い車両）
 //   ON/OFF … 設定「自動割り当て」（既定は OFF）。タスクごとに外すこともできる（autoAssign）
 // いつ走らせるか（見回りのタイマー、きっかけ、同時に2つ走らせない排他）は、入口の dispatch/inbound/autoDispatchScheduler.ts が決める
-import { planAssignments, vehicleBlocker, type PlanContext, type PlanVehicle, type PlanWaitingReason } from '@ve-con/domain';
+import { isWithinOperatingHours, planAssignments, vehicleBlocker, type PlanContext, type PlanVehicle, type PlanWaitingReason } from '@ve-con/domain';
 import type { AssignTask } from './assignTask';
 import type { DispatchEvent } from './events';
 import type { Clock, DispatchReader, DispatchSettings, Logger, VehicleCommands, VehicleConditions, VehicleLog, Waypoints } from './ports';
@@ -14,6 +14,7 @@ export const HEARTBEAT_MAX_AGE_MS = 3000;
 /** 割り当てなかったタスクの理由。決め方（domain）が決めるものと、このユースケースが決めるもの */
 export type AutoWaitingReason =
   | PlanWaitingReason
+  | { code: 'OUTSIDE_OPERATING_HOURS'; hours: string } // 設定「稼働時間帯」の外なので待つ（SETTINGS-105。hours は「08:00〜18:00」）
   | { code: 'BROKER_DISCONNECTED' } // 車両との通信網につながっていないので待つ（割り当ての命令が届かないため）
   | { code: 'REPLANNING' } // 手動の割り当て・取り消しと同時だった。次の回で決め直す
   | { code: 'ASSIGN_FAILED' }; // 書き込みに失敗した（開発者向けの記録を見る）
@@ -54,6 +55,9 @@ export function makeRunAutoDispatch(deps: RunAutoDispatchDeps): RunAutoDispatch 
 
     const tasks = await reader.pendingAutoAssignTasks();
     if (tasks.length === 0) return idle(true);
+    // 稼働時間帯の外では割り当てない。実行中のタスクは止めない（SETTINGS-105・106）
+    const hours = await settings.operatingHours();
+    if (!hours.allDay && !isWithinOperatingHours(hours, clock.now())) return idle(true, new Map(tasks.map((t) => [t.id, { code: 'OUTSIDE_OPERATING_HOURS', hours: hours.text }])));
     // ブローカーにつながっていないと割り当ての命令が車両に届かないので、割り当てない
     if (!commands.isConnected()) return idle(true, new Map(tasks.map((t) => [t.id, { code: 'BROKER_DISCONNECTED' }])));
 
