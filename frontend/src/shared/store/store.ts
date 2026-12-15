@@ -170,9 +170,9 @@ const loadPrefs = (): Partial<Prefs> => {
 };
 const prefs = loadPrefs();
 
-// 【仮】デモモード（前回オンにしたままなら、そのまま始める）
-const demoAtStart = prefs.demo === true;
-if (demoAtStart) setDemoEnabled(true);
+// 【仮】デモモード。前回デモのまま閉じても、次に開いたときはデモにせず、実機の様子で始める（SAFETY-043）。
+// デモの車両を止めて、実機を止めたつもりにならないようにするため
+const demoAtStart = false;
 
 // 実サーバーとの接続状態。デモ中は画面に出さないが、デモをやめたときに戻すために覚えておく
 const real = { server: false, mqtt: true };
