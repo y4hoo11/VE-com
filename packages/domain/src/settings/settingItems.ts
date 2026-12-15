@@ -85,6 +85,24 @@ export function loginHours(stored: StoredSettings): number {
   return Number.isInteger(n) && n >= min && n <= max ? n : LOGIN_HOURS_DEFAULT;
 }
 
+/** 全車両に送る走行の設定（SETTINGS-064・108） */
+export interface DrivingLimits {
+  /** 最高速度 [m/s]。車両は自律走行でこれを超えない */
+  maxSpeed: number;
+  /** 障害物検知で減速・停止を始める距離 [m] */
+  obstacleDistance: number;
+}
+
+/** 走行の設定を読む（保存されていない・数でない・範囲に合わない値は既定値。車両に範囲の外の値を送らないため） */
+export function drivingLimits(stored: StoredSettings): DrivingLimits {
+  const read = (k: 'maxSpeed' | 'obstacle') => {
+    const { def, num } = SETTING_ITEMS[k];
+    const n = Number(stored[k]);
+    return stored[k] !== undefined && stored[k] !== '' && Number.isFinite(n) && n >= num.min && n <= num.max ? n : Number(def);
+  };
+  return { maxSpeed: read('maxSpeed'), obstacleDistance: read('obstacle') };
+}
+
 /** 全車両が使う地図（保存されていない・空なら既定の地図） */
 export const activeMapId = (stored: StoredSettings): string => stored.map || DEFAULT_MAP_ID;
 

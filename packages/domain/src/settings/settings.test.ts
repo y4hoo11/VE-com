@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import {
   activeMapId,
   autoDispatchEnabled,
+  drivingLimits,
   isSettingKey,
   loginHours,
   opsSettings,
@@ -46,6 +47,13 @@ describe('設定項目と今の値', () => {
     expect(activeMapId({ map: 'warehouse_a' })).toBe('warehouse_a');
     expect(autoDispatchEnabled({})).toBe(false);
     expect(autoDispatchEnabled({ autoDispatch: 'ON' })).toBe(true);
+  });
+  test('全車両に送る走行の設定（最高速度・障害物の距離）は数で読み、保存されていない・数でない・範囲の外は既定値', () => {
+    expect(drivingLimits({})).toEqual({ maxSpeed: 0.4, obstacleDistance: 0.45 });
+    expect(drivingLimits({ maxSpeed: '0.30', obstacle: '0.60' })).toEqual({ maxSpeed: 0.3, obstacleDistance: 0.6 });
+    expect(drivingLimits({ maxSpeed: '0.12', obstacle: '2' })).toEqual({ maxSpeed: 0.12, obstacleDistance: 2 });
+    expect(drivingLimits({ maxSpeed: '0.51', obstacle: '0.1' })).toEqual({ maxSpeed: 0.4, obstacleDistance: 0.45 });
+    expect(drivingLimits({ maxSpeed: '速い', obstacle: '' })).toEqual({ maxSpeed: 0.4, obstacleDistance: 0.45 });
   });
   test('ログインが有効な時間は整数の時間で読み、保存されていない・範囲に合わない値は既定の 12 時間', () => {
     expect(loginHours({})).toBe(12);

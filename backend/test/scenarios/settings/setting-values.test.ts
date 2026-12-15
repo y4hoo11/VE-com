@@ -2,10 +2,11 @@
 //
 // Background の管理者 kanri_a は、テストごとに作ってログインする。設定はどれも既定値なので入れない。
 // 端末の側で断ること（SETTINGS-065）は、frontend のテスト（shared/store/settingValue.test.ts）が確かめる。
-// 書いていないもの（@ready のまま）：SETTINGS-064・108・109（作り直してから）
+// 書いていないもの（@ready のまま）：SETTINGS-109（作り直してから）。
+// SETTINGS-064・108 は、運行管理システムが全車両に送るところまでを確かめる（車両が効かせるのは edge_ai のテスト。実機での確かめが残るので @ready のまま）
 import { expect, test } from 'vitest';
-import { LogLevel, TaskStatus } from '@prisma/client';
-import { eventually, givenSetting, givenTask, givenVehicle, setupScenario, testDb, TEST_PASSWORD, type ApiClient, type ApiResponse } from '../../support';
+import { ChangeRequestStatus, LogLevel, ReviewDecision, TaskStatus } from '@prisma/client';
+import { eventually, FakeVehicles, givenSetting, givenTask, givenVehicle, setupScenario, testDb, TEST_PASSWORD, type ApiClient, type ApiResponse } from '../../support';
 
 const world = setupScenario();
 
@@ -156,6 +157,80 @@ test('SETTINGS-104 「ログインが有効な時間」は L1 で、変えた値
   // このあとログインした人は、1 時間で有効でなくなる
   const etsuran = await world.api.loginAs('VIEWER', 'etsuran');
   expect(tokenSeconds(etsuran)).toBe(60 * 60);
+});
+
+/**
+ * L3 の項目 key を value にする申請を、管理者 kanri_b・kanri_c が承認した変更待ちの形で DB に作り、kanri_b がサインを付けて反映する。
+ * 申請したのは Background の kanri_a
+ */
+async function applyL3(kanri_a: ApiClient, key: 'maxSpeed' | 'obstacle', label: string, from: string, value: string) {
+  const kanri_b = await world.api.loginAs('ADMIN', 'kanri_b');
+  const kanri_c = await world.api.loginAs('ADMIN', 'kanri_c');
+  const r = await testDb().settingChangeRequest.create({
+    data: {
+      settingKey: key,
+      settingLabel: label,
+      rank: 3,
+      currentValue: from,
+      requestedValue: value,
+      reason: '運用を見直すため',
+      effect: '接触の危険が減る',
+      safetyRule: '変えたあと1週間は様子を見る',
+      pledgedAt: new Date(),
+      pledges: PLEDGES,
+      status: ChangeRequestStatus.APPROVED,
+      requestedByUserId: kanri_a.user!.id,
+      requestedByName: 'kanri_a',
+    },
+  });
+  for (const by of [kanri_b, kanri_c]) {
+    await testDb().settingChangeReview.create({ data: { requestId: r.id, userId: by.user!.id, reviewerName: by.user!.username, decision: ReviewDecision.APPROVE } });
+  }
+  return kanri_b.post(`/change-requests/${r.id}/apply`, { signature: TEST_PASSWORD });
+}
+
+/** あとから車両との通信網につながった車両の代わりに、つなぎ直して、覚えられていた走行の設定を受け取る */
+async function drivingForLateVehicle() {
+  const late = await FakeVehicles.connect();
+  try {
+    return await late.waitForDriving((d) => d.retained);
+  } finally {
+    await late.close();
+  }
+}
+
+// 「車両は、自律走行で 0.30 m/s を超えて走らない」は車両の側（edge_ai の agv_navigation/test/test_speed_limit.py）が確かめる。実機での確かめは残っている（@実機）
+test('SETTINGS-064 「最高速度」が 0.40 から 0.30 m/s に変わったら、全車両に送る（あとからつながった車両も受け取る）', async () => {
+  const kanri_a = await world.api.loginAs('ADMIN', 'kanri_a');
+  expect(await valueOf(kanri_a, 'maxSpeed')).toBe('0.40');
+
+  const res = await applyL3(kanri_a, 'maxSpeed', '最高速度', '0.40', '0.30');
+
+  expect(res.status).toBe(200);
+  expect(await valueOf(kanri_a, 'maxSpeed')).toBe('0.30');
+  // 全車両に、最高速度は 0.30 m/s だと知らせる（障害物の距離は既定の 0.45 m のまま）
+  expect(await world.vehicles.waitForDriving((d) => !d.retained && d.maxSpeed === 0.3)).toEqual({ maxSpeed: 0.3, obstacleDistance: 0.45, retained: false });
+  expect(await drivingForLateVehicle()).toEqual({ maxSpeed: 0.3, obstacleDistance: 0.45, retained: true });
+});
+
+// 「車両は、障害物まで 0.60 m になったら、減速・停止を始める」は車両の側（edge_ai の agv_main/test/test_core.py）が確かめる。実機での確かめは残っている（@実機）
+test('SETTINGS-108 「障害物検知で減速・停止を始める距離」が 0.45 から 0.60 m に変わったら、全車両に送る（あとからつながった車両も受け取る）', async () => {
+  const kanri_a = await world.api.loginAs('ADMIN', 'kanri_a');
+  expect(await valueOf(kanri_a, 'obstacle')).toBe('0.45');
+
+  const res = await applyL3(kanri_a, 'obstacle', '障害物検知で減速・停止を始める距離', '0.45', '0.60');
+
+  expect(res.status).toBe(200);
+  expect(await world.vehicles.waitForDriving((d) => !d.retained && d.obstacleDistance === 0.6)).toEqual({ maxSpeed: 0.4, obstacleDistance: 0.6, retained: false });
+  expect(await drivingForLateVehicle()).toEqual({ maxSpeed: 0.4, obstacleDistance: 0.6, retained: true });
+});
+
+test('走行に関係しない項目（バッテリー警告）が変わっても、走行の設定（最高速度・障害物の距離）は送り直さない', async () => {
+  const kanri_a = await world.api.loginAs('ADMIN', 'kanri_a');
+  const res = await kanri_a.post('/settings/direct', { key: 'battWarn', value: '35', signature: TEST_PASSWORD });
+  expect(res.status).toBe(201);
+  await world.flushCommands(await world.api.loginAs('OPERATOR'));
+  expect(world.vehicles.drivings.filter((d) => !d.retained)).toEqual([]);
 });
 
 // =====================================================================
