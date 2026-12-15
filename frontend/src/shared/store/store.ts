@@ -906,9 +906,10 @@ export async function estop(id: string) {
   show(await emitWithAck('manual_emergency_stop', { vehicleId: id }, { onLateAck: show }));
 }
 
-// 全車停止：止められる車両すべてに緊急停止を送る
+// 全車停止：異常停止中でない車両すべてに、1台ずつ緊急停止を送る（SAFETY-011・041）。
+// 通信断の車両も、届くかもしれないので対象に入れる
 export async function stopAll() {
-  const targets = S.vehicles.filter((v) => v.online && v.status !== 'ERROR');
+  const targets = S.vehicles.filter((v) => v.status !== 'ERROR');
   if (!targets.length) return toast('止める対象の車両がありません', 'warn');
   const results = await Promise.all(targets.map((v) => emitWithAck('manual_emergency_stop', { vehicleId: v.id })));
   const ng = results.filter((r) => !r.ok);
