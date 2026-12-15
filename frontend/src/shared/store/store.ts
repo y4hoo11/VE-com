@@ -424,9 +424,15 @@ async function loadVehicles() {
   const res = await api.get<ApiVehicle[]>('/vehicles');
   S.vehicles = res.data.map((a) => toVehicle(a, veh(a.id)));
 }
-async function loadTasks() {
-  const res = await api.get<ApiTask[]>('/tasks', { params: { includeCancelled: true } });
-  S.tasks = res.data.map((a) => toTask(a, task(a.id)));
+// 終わっていないタスクは全部、終わったタスクは終わった日時の新しい順に 100 件まで（運行管理システムが絞る）を読む（DISPATCH-190）
+export async function loadTasks() {
+  // 未完了 → 終わったものの順に読む。同時に読むと、そのあいだに終わったタスクがどちらにも入らないことがある
+  const open = await api.get<ApiTask[]>('/tasks', { params: { view: 'active' } });
+  const done = await api.get<ApiTask[]>('/tasks', { params: { view: 'done' } });
+  // 2つを読むあいだに終わったタスクは両方に入るので、終わったほうを使う
+  const doneIds = new Set(done.data.map((a) => a.id));
+  const all = [...open.data.filter((a) => !doneIds.has(a.id)), ...done.data];
+  S.tasks = all.map((a) => toTask(a, task(a.id)));
 }
 async function loadLogs() {
   const res = await api.get<ApiLog[]>('/logs', { params: { limit: 200 } });
@@ -1077,6 +1083,15 @@ export async function startTask(tid: string, vid: string) {
   }
 }
 
+// 荷物が載っているかもしれない段階（荷積み中は、一部を積んでいるかもしれないので入れる。DISPATCH-157）
+const LOADED_PHASES: readonly Phase[] = ['LOADING', 'TO_TARGET', 'UNLOADING'];
+function mayCarryLoad(t: Task, v: Vehicle | undefined) {
+  if (t.status !== 'IN_PROGRESS') return false;
+  // 段階がまだ届いていない・車両がつながっておらず段階が古いかもしれないときは、念のため促す
+  const phase = v?.online && v.taskId === t.id ? v.phase : null;
+  return phase === null || LOADED_PHASES.includes(phase);
+}
+
 export function askCancel(tid: string) {
   const t = task(tid);
   if (!t) return;
@@ -1088,7 +1103,7 @@ export function askCancel(tid: string) {
     body: running
       ? `${t.no}「${t.title}」を中止します。${v?.name ?? '車両'}に中止の命令を送ります。`
       : `${t.no}「${t.title}」を取り消します。`,
-    detail: running ? ['荷物を積んでいる場合は、車両のところまで行って荷物を確認してください。'] : undefined,
+    detail: mayCarryLoad(t, v) ? ['荷物を積んでいる場合は、車両のところまで行って荷物を確認してください。'] : undefined,
     ok: running ? '中止する' : '取り消す',
     danger: true,
     onOk: () => cancelTask(tid),
