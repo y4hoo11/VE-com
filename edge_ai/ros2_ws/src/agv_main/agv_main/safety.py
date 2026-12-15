@@ -98,6 +98,8 @@ class SafetyGuard:
         self.stop_d = float(cfg.get("stop_distance", 0.22))
         self.speed_gain = float(cfg.get("speed_gain", 0.35))
         self.slow_d = float(cfg.get("slow_distance", 0.55))
+        # 減速を始める距離と止まる距離の差（設定の「障害物の距離」が届いても、この差は保つ。set_obstacle_distance）
+        self._slow_gap = max(0.0, self.slow_d - self.stop_d)
         self.escalate_s = float(cfg.get("block_escalate_s", 15))
         self.require_lidar = bool(cfg.get("require_lidar", True))
         self.lidar_timeout = float(cfg.get("lidar_timeout_s", 0.6))
@@ -137,6 +139,13 @@ class SafetyGuard:
         self._lidar_reported = False
         self._comm_reported = False
         self._last_moving_cmd = 0.0
+
+    def set_obstacle_distance(self, distance: float) -> None:
+        """運行管理システムの設定「障害物検知で減速・停止を始める距離」（SETTINGS-108）を効かせる。
+        止まる距離（stop_distance）をこの値にし、減速を始める距離（slow_distance）は、robot.yaml の2つの差を保って動かす
+        （robot.yaml が 0.45・1.2 なら、0.60 のとき 0.60・1.35）。速さに応じて足す分（speed_gain・近づく速さ）は今まで通り"""
+        self.stop_d = float(distance)
+        self.slow_d = self.stop_d + self._slow_gap
 
     def latch_estop(self, code: str, reason: str) -> None:
         self.estop_latched = True
