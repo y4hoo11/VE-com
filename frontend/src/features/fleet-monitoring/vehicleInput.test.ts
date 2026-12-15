@@ -3,7 +3,7 @@ import { vehicleInputError } from './vehicleInput';
 
 const ok = { name: '5号機', cameraUrl: '', camera2Url: '' };
 const NAME_TEXT = '表示名は1〜50文字で入力してください';
-const CAMERA_TEXT = 'カメラの URL は http:// か https:// で始まる形にしてください';
+const CAMERA_TEXT = 'カメラの映像の場所は http:// か https:// で始まる形にしてください';
 
 describe('FLEET-101: 端末の側で、表示名が空・51文字、カメラの映像の場所の形が違うなら、運行管理システムと同じ文で知らせて登録させない', () => {
   test.each([

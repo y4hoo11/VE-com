@@ -26,7 +26,7 @@ export function fleetLogEntry(event: FleetLogEvent): { level: 'INFO' | 'WARN' | 
 export const VEHICLE_REFUSALS: Record<VehicleRefusal, { status: number; error: string }> = {
   INVALID_ID: { status: 400, error: '車両IDは「AGV-数字2桁」の形にしてください（例: AGV-05）' },
   INVALID_NAME: { status: 400, error: `表示名は1〜${VEHICLE_NAME_MAX}文字で入力してください` },
-  INVALID_CAMERA_URL: { status: 400, error: 'カメラの URL は http:// か https:// で始まる形にしてください' },
+  INVALID_CAMERA_URL: { status: 400, error: 'カメラの映像の場所は http:// か https:// で始まる形にしてください' },
   ALREADY_EXISTS: { status: 409, error: 'その車両IDはすでに登録されています' },
   VEHICLE_NOT_FOUND: { status: 404, error: '車両が見つかりません' },
   HAS_ACTIVE_TASKS: { status: 409, error: '割り当て済み・実行中のタスクがあるため削除できません。先にタスクを中止してください' },

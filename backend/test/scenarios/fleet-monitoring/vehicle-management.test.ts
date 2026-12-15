@@ -144,3 +144,32 @@ test.each([
   expect((await savedVehicle(id)).status).toBe(VehicleStatus.ERROR);
   expect(await logsOf(id)).toEqual([]);
 });
+
+const CAMERA_REFUSAL = 'カメラの映像の場所は http:// か https:// で始まる形にしてください';
+const NAME_REFUSAL = '表示名は1〜50文字で入力してください';
+
+test.each([
+  ['表示名が空', { name: '' }, NAME_REFUSAL, 'AGV-74'],
+  ['表示名が空白3文字「   」', { name: '   ' }, NAME_REFUSAL, 'AGV-75'],
+  ['表示名が51文字', { name: 'あ'.repeat(51) }, NAME_REFUSAL, 'AGV-76'],
+  ['1つ目のカメラの映像の場所が「camera.local」', { name: '5号機', cameraUrl: 'camera.local' }, CAMERA_REFUSAL, 'AGV-77'],
+  ['2つ目のカメラの映像の場所が「http://」で始まる301文字', { name: '5号機', camera2Url: 'http://' + 'a'.repeat(294) }, CAMERA_REFUSAL, 'AGV-78'],
+])('FLEET-062 %s なら、断り、登録しない', async (_label, input, refusal, id) => {
+  const admin = await world.api.loginAs('ADMIN', 'admin');
+
+  expect(await admin.post('/vehicles', { id, ...input })).toEqual({ status: 400, body: { error: refusal } });
+  expect(await testDb().vehicle.findUnique({ where: { id } })).toBeNull();
+});
+
+test.each([
+  ['表示名を入れず、1つ目のカメラの映像の場所だけを「http://agv-pi.local:8090/stream.mjpg」', { cameraUrl: 'http://agv-pi.local:8090/stream.mjpg' }, NAME_REFUSAL, 'AGV-72'],
+  ['表示名「北棟1号機」、1つ目のカメラの映像の場所「camera.local」', { name: '北棟1号機', cameraUrl: 'camera.local' }, CAMERA_REFUSAL, 'AGV-73'],
+])('FLEET-103 %s で変更する頼みは断り、何も変えない', async (_label, input, refusal, id) => {
+  await givenVehicle({ id, name: '1号機' });
+  const admin = await world.api.loginAs('ADMIN', 'admin');
+
+  expect(await admin.patch(`/vehicles/${id}`, input)).toEqual({ status: 400, body: { error: refusal } });
+  const saved = await savedVehicle(id);
+  expect(saved.name).toBe('1号機');
+  expect(saved.cameraUrl).toBeNull();
+});
