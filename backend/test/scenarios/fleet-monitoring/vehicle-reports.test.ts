@@ -92,7 +92,8 @@ test('FLEET-083 自律走行PC が止まったら、車体の安全装置から�
   await givenAgv01({ batteryLevel: 80, lastHeartbeat: new Date(Date.now() - OFFLINE_AFTER_MS * 2) });
 
   // 車体の安全装置からは、状態の入っていない定期報告（電池 70%）が届き続けている
-  const keepSending = setInterval(() => void world.vehicles.telemetry(ID, { battery: 70 }), 200);
+  const sent: Promise<unknown>[] = [];
+  const keepSending = setInterval(() => sent.push(world.vehicles.telemetry(ID, { battery: 70 })), 200);
   try {
     // 見回り（1秒ごと）が走ると、通信断になる
     await eventually(async () => {
@@ -103,6 +104,7 @@ test('FLEET-083 自律走行PC が止まったら、車体の安全装置から�
     });
   } finally {
     clearInterval(keepSending);
+    await Promise.all(sent); // 送りかけのものを、テストが終わる前に送り終える
   }
   await eventually(async () =>
     expect(await testDb().vehicleLog.findMany({ where: { vehicleId: ID }, select: { logLevel: true, message: true } })).toEqual([
