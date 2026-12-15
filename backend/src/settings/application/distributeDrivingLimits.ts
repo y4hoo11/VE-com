@@ -11,14 +11,22 @@ export const DRIVING_LIMIT_KEYS: readonly SettingKey[] = ['maxSpeed', 'obstacle'
 
 export function makeDistributeDrivingLimits(deps: { store: SettingsStore; publisher: DrivingLimitsPublisher; logger: Logger }) {
   const { store, publisher, logger } = deps;
+  // 送った回数。設定を読んでいる間に変更の知らせで新しい値を送ったら、読み終わった古い値は送らない（retain が古い値で上書きされないように）
+  let sent = 0;
   return {
     /** 変わった項目が走行の設定なら、その値で送る */
     publishIfChanged(key: SettingKey, values: StoredSettings) {
-      if (DRIVING_LIMIT_KEYS.includes(key)) publisher.publish(drivingLimits(values));
+      if (!DRIVING_LIMIT_KEYS.includes(key)) return;
+      sent++;
+      publisher.publish(drivingLimits(values));
     },
     async publishFromSettings() {
+      const before = sent;
       try {
-        publisher.publish(drivingLimits(await store.readStored()));
+        const stored = await store.readStored();
+        if (sent !== before) return;
+        sent++;
+        publisher.publish(drivingLimits(stored));
       } catch (e) {
         logger.error({ event: 'DRIVING_LIMITS_READ_FAILED', msg: '最高速度と障害物の距離を設定から読めなかった', err: e });
       }

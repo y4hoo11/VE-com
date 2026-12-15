@@ -56,6 +56,13 @@ def rewrite_nav2_params(src: str, map_yaml: str, bt_xml: str, use_sim_time: bool
     return path
 
 
+def velocity_smoother_limits(src: str) -> dict:
+    """nav2_params.yaml の velocity_smoother の max_velocity・min_velocity（speed_limit が、もとの値として使う）"""
+    with open(src, encoding="utf-8") as f:
+        p = ((yaml.safe_load(f) or {}).get("velocity_smoother") or {}).get("ros__parameters") or {}
+    return {k: [float(v) for v in p[k]] for k in ("max_velocity", "min_velocity") if k in p}
+
+
 def _setup(context, *args, **kwargs):
     share = get_package_share_directory("agv_navigation")
     nav2_share = get_package_share_directory("nav2_bringup")
@@ -97,7 +104,9 @@ def _setup(context, *args, **kwargs):
              parameters=[mission_params, overrides], remappings=TF_REMAP, output="screen"),
         # Web の設定「最高速度」（mqtt_bridge が agv/driving_config に出す）を、Nav2 の速さの上限に効かせる
         Node(package="agv_navigation", executable="speed_limit", name="speed_limit", namespace=ns,
-             parameters=[{"use_sim_time": use_sim_time}], output="screen", respawn=True, respawn_delay=3.0),
+             parameters=[{"use_sim_time": use_sim_time,
+                          **{f"base_{k}": v for k, v in velocity_smoother_limits(params_src).items()}}],
+             output="screen", respawn=True, respawn_delay=3.0),
     ]
     if _truthy(lc("use_mqtt")):
         actions.append(Node(package="agv_main", executable="mqtt_bridge", name="mqtt_bridge", namespace=ns,
