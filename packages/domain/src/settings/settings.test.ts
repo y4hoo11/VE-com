@@ -10,6 +10,7 @@ import {
   SETTING_ITEMS,
 } from './settingItems.js';
 import { checkBatteryOrder, checkSettingValue } from './validation.js';
+import { isWithinOperatingHours, operatingHoursOf, parseOperatingHours, type OperatingHours } from './operatingHours.js';
 import {
   approvalCount,
   approvalsNeeded,
@@ -68,9 +69,9 @@ describe('設定項目と今の値', () => {
 
 describe('値のチェック', () => {
   test('空・長すぎ・地図の名前・ON/OFF', () => {
-    expect(checkSettingValue('hours', '')).toEqual({ ok: false, refusal: { code: 'VALUE_EMPTY' } });
-    expect(checkSettingValue('hours', 'x'.repeat(501))).toEqual({ ok: false, refusal: { code: 'VALUE_TOO_LONG', max: 500 } });
-    expect(checkSettingValue('hours', 'x'.repeat(500))).toEqual({ ok: true });
+    expect(checkSettingValue('keepout', '')).toEqual({ ok: false, refusal: { code: 'VALUE_EMPTY' } });
+    expect(checkSettingValue('keepout', 'x'.repeat(501))).toEqual({ ok: false, refusal: { code: 'VALUE_TOO_LONG', max: 500 } });
+    expect(checkSettingValue('keepout', 'x'.repeat(500))).toEqual({ ok: true });
     expect(checkSettingValue('map', 'a b')).toEqual({ ok: false, refusal: { code: 'INVALID_MAP_ID' } });
     expect(checkSettingValue('autoDispatch', 'on')).toEqual({ ok: false, refusal: { code: 'INVALID_AUTO_DISPATCH' } });
   });
@@ -196,5 +197,33 @@ describe('申請の一覧', () => {
     expect(orderChangeRequests(list).map((r) => r.id)).toEqual(['d', 'b', 'e', 'c', 'a']);
     // 元の配列は変えない
     expect(list.map((r) => r.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+});
+
+describe('稼働時間帯', () => {
+  const at = (h: number, m: number) => new Date(2026, 11, 11, h, m);
+  test('「終日」か「08:00〜18:00」の形だけを受け付け、始まりと終わりが同じ時刻は断る', () => {
+    expect(checkSettingValue('hours', '終日')).toEqual({ ok: true });
+    expect(checkSettingValue('hours', '08:00〜18:00')).toEqual({ ok: true });
+    expect(checkSettingValue('hours', '22:00～06:00')).toEqual({ ok: true });
+    expect(checkSettingValue('hours', '08:00-18:00')).toEqual({ ok: true });
+    expect(checkSettingValue('hours', '8:00〜18:00')).toEqual({ ok: false, refusal: { code: 'INVALID_OPERATING_HOURS' } });
+    expect(checkSettingValue('hours', '08:00〜24:00')).toEqual({ ok: false, refusal: { code: 'INVALID_OPERATING_HOURS' } });
+    expect(checkSettingValue('hours', '朝から夕方まで')).toEqual({ ok: false, refusal: { code: 'INVALID_OPERATING_HOURS' } });
+    expect(checkSettingValue('hours', '08:00〜08:00')).toEqual({ ok: false, refusal: { code: 'SAME_OPERATING_HOURS' } });
+  });
+  test('始まりは中、終わりは外。日付をまたぐ幅も読める', () => {
+    const day = parseOperatingHours('08:00〜18:00');
+    expect(day).toEqual({ allDay: false, start: 480, end: 1080, text: '08:00〜18:00' });
+    const h = day as OperatingHours;
+    expect([at(7, 59), at(8, 0), at(17, 59), at(18, 0)].map((d) => isWithinOperatingHours(h, d))).toEqual([false, true, true, false]);
+    const night = operatingHoursOf('22:00-06:00');
+    expect(night).toMatchObject({ text: '22:00〜06:00' });
+    expect([at(21, 59), at(22, 0), at(5, 59), at(6, 0), at(12, 0)].map((d) => isWithinOperatingHours(night, d))).toEqual([false, true, true, false, false]);
+  });
+  test('保存されていない・形に合わない値は「終日」として読む', () => {
+    expect(operatingHoursOf(undefined)).toEqual({ allDay: true });
+    expect(operatingHoursOf('前の自由文')).toEqual({ allDay: true });
+    expect(isWithinOperatingHours({ allDay: true }, at(3, 0))).toBe(true);
   });
 });
