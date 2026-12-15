@@ -141,18 +141,35 @@ test.each([
   expect(await screen.emit('manual_drive_start', { vehicleId: id })).toEqual(REFUSED_DRIVE);
 });
 
-test('（今の動き）解除で忘れるのはラッチする原因だけ。続いている自動で戻る原因は覚えたまま', async () => {
+// 「解除したと知らせる」ところは、画面のテスト（frontend/src/app/Shell.test.tsx）が確かめる
+test('SAFETY-055 Web からの緊急停止で異常停止中の車両を解除すると、解除の命令を送り、待機中にして、解除したことを記録に残す', async () => {
+  const id = 'S-clear-web';
+  await givenVehicle({ id, status: VehicleStatus.IDLE });
+  await errorBy(id, ['WEB_ESTOP']);
+  const operator = await world.api.loginAs('OPERATOR', 'tanaka');
+  const screen = await world.openScreen(operator);
+  expect((await screen.emit('acknowledge_emergency', { vehicleId: id })).ok).toBe(true);
+  await world.vehicles.waitForCommand(id, (c) => c.action === 'CLEAR_EMERGENCY');
+  expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE);
+  const infos = await testDb().vehicleLog.findMany({ where: { vehicleId: id, logLevel: LogLevel.INFO } });
+  expect(infos.map((l) => l.message)).toEqual([expect.stringMatching(/^緊急状態を解除しました.*操作: tanaka/)]);
+});
+
+test('SAFETY-031 解除で忘れるのは Web からの緊急停止の原因だけ。自己位置を見失ったことの原因は覚えたまま', async () => {
   const id = 'S-clear-latched';
   await givenVehicle({ id, status: VehicleStatus.RUNNING });
-  await errorBy(id, ['LOCALIZATION_LOST', 'ESTOP_BUTTON']);
+  await errorBy(id, ['LOCALIZATION_LOST', 'WEB_ESTOP']);
   const { screen } = await operatorScreen();
   expect((await screen.emit('acknowledge_emergency', { vehicleId: id })).ok).toBe(true);
   expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE);
 
+  // 記録を消し、運行管理システムが記録から原因を読み直せないようにする（覚えている原因だけで決めさせる）
+  await testDb().vehicleLog.deleteMany({ where: { vehicleId: id } });
   // まだ自己位置を見失ったまま：車両は異常停止中を知らせ続ける
   await world.vehicles.telemetry(id, { status: VehicleStatus.ERROR });
   await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.ERROR));
-  // 覚えているのは自動で戻る原因だけなので、現在地の設定を許す
+  // 覚えているのは自動で戻る原因だけ（解除待ちの緊急停止はない）なので、現在地の設定を許す。
+  // 原因を何も覚えていなければ、記録も無いので「原因が分からない」として断る
   expect(await setPose(screen, id)).toEqual({ ok: true });
 });
 
