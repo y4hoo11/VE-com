@@ -7,7 +7,7 @@
   - 世界座標:              地図の x, y と 上向き z
 
   solvePnP で「マーカー → カメラ」の変換 T_cm が分かる。
-  マーカーの世界での位置 T_wm（markers.yaml）が分かっているので、
+  マーカーの世界での位置 T_wm（config/markers/<地図名>.yaml）が分かっているので、
     T_wr = T_wm · inv(T_cm) · inv(T_rc)
   で車体の世界での位置 T_wr が求まる（T_rc はカメラの取り付け位置 = TF base_link→camera_optical_frame）。
   ここでの「世界」は Nav2 の map 座標。
@@ -52,7 +52,7 @@ def load_markers(path) -> dict[int, MarkerDef]:
 
 
 def markers_from_dict(data: dict) -> dict[int, MarkerDef]:
-    """{"markers": [...]}（markers.yaml と、運行管理システムから届くマーカーの位置の一覧は同じ形）→ id ごとの定義"""
+    """{"markers": [...]}（config/markers/<地図名>.yaml と、運行管理システムから届くマーカーの位置の一覧は同じ形）→ id ごとの定義"""
     out: dict[int, MarkerDef] = {}
     for m in data.get("markers", []) or []:
         if not isinstance(m, dict):
@@ -72,12 +72,12 @@ class MapMarkers:
     """地図ごとのマーカーの位置（MAP-075・076）。
 
     運行管理システムから届いた一覧（agv/config/markers/<地図名>）があればそれを使い、届けばすぐ入れ替える（走っている途中でも）。
-    届いていない地図は、markers.yaml を file_map（demo_map）のものとして使い、ほかの地図にはマーカーが無いものとする（MAP-077）。
+    届いていない地図は、地図のためのマーカーの位置のファイル（config/markers/<地図名>.yaml）を使う。
+    どちらも無い地図には、マーカーは無い（地点の MapWaypoints と同じ）。
     """
 
-    def __init__(self, file_markers: dict[int, MarkerDef], file_map: str = "demo_map"):
-        self._file_markers = dict(file_markers)
-        self._file_map = file_map
+    def __init__(self, file_for):
+        self._file_for = file_for            # 地図名 → マーカーの位置のファイルのパス（無ければ None）
         self._received: dict[str, tuple[int, dict[int, MarkerDef]]] = {}
 
     def receive(self, data: dict) -> tuple[str, str]:
@@ -103,7 +103,7 @@ class MapMarkers:
         got = self._received.get(map_id)
         if got is not None:
             return dict(got[1])
-        return dict(self._file_markers) if map_id == self._file_map else {}
+        return load_markers(self._file_for(map_id))
 
 
 def _rt_to_T(R: np.ndarray, t) -> np.ndarray:
@@ -114,7 +114,7 @@ def _rt_to_T(R: np.ndarray, t) -> np.ndarray:
 
 
 def marker_world_T(m: MarkerDef) -> np.ndarray:
-    """markers.yaml の定義 → 世界座標でのマーカーの姿勢（4x4）。"""
+    """マーカーの位置のファイルの定義 → 世界座標でのマーカーの姿勢（4x4）。"""
     a = m.angle
     if m.mount == "floor":
         # 床に表を上にして貼る。マーカーの上辺（Y）が rotation 方向を向く

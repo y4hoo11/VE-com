@@ -26,6 +26,7 @@ import math
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -40,14 +41,13 @@ from tf2_ros import Buffer, TransformListener
 
 from agv_main.ros_utils import PER_MAP_LATCHED, SENSOR, declare_tree, json_msg, parse_json, quat_to_yaw
 
-from .aruco_core import ArucoLocalizer, MapMarkers, Pose2D, T_from_tf, load_markers
+from .aruco_core import ArucoLocalizer, MapMarkers, Pose2D, T_from_tf
 from .marker_correction import (Correction, CorrectionSettings, MarkerCorrector, correction_covariance,
                                 localization_quality)
 
 DEFAULTS = {
     "agv_id": "AGV-01",
-    "markers_file": "",                       # 空なら agv_vision/config/markers.yaml（demo_map のマーカーの位置。MAP-077）
-    "markers_file_map": "demo_map",           # markers_file を使う地図。運行管理システムから一覧が届いた地図は、届いたほうを使う
+    "markers_dir": "",                        # 空なら agv_vision/config/markers。地図ごとの <地図名>.yaml（無ければマーカーは無い）。運行管理システムから一覧が届いた地図は、届いたほうを使う
     "calib_file": "",                         # camera_info が来ないときに使う（空なら agv_main/config/camera_calib.yaml）
     "frames": {"map": "map", "base": "base_link", "camera_optical": "camera_optical_frame"},
     "image_transport": "compressed",          # compressed / raw
@@ -129,13 +129,13 @@ class MarkerLocalizer(Node):
         self.cfg = declare_tree(self, DEFAULTS)
         fr = self.cfg["frames"]
         self.map_frame, self.base_frame = str(fr["map"]), str(fr["base"])
-        markers_path = str(self.cfg["markers_file"]) or self._share("agv_vision", "config", "markers.yaml")
+        markers_dir = Path(str(self.cfg["markers_dir"]) or self._share("agv_vision", "config", "markers")
+                           or Path(__file__).resolve().parent.parent / "config" / "markers")
         calib = str(self.cfg["calib_file"]) or self._share("agv_main", "config", "camera_calib.yaml")
-        file_markers = load_markers(markers_path)
-        self.map_markers = MapMarkers(file_markers, str(self.cfg["markers_file_map"]))
+        self.map_markers = MapMarkers(lambda m: str(markers_dir / f"{m}.yaml"))
         self.map_id: str | None = None        # 使っている地図。agv/state で分かるまでは、マーカーが無いものとする
         self.loc = ArucoLocalizer(self.cfg, self.cfg["camera_mount"], calib, {})
-        self.get_logger().info(f"{self.cfg['markers_file_map']} のマーカー {sorted(file_markers)} を {markers_path} から読み込みました")
+        self.get_logger().info(f"一覧が届いていない地図のマーカーの位置は {markers_dir}/<地図名>.yaml から読みます")
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)

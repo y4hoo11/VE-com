@@ -199,7 +199,7 @@ test('MAP-077 この機能を入れたとき、今のマーカーの位置（マ
   // 見本の下辺の高さを 0.05 m に上げる（2026-12-10）
   await testDb().$executeRawUnsafe(migration('20261210000000_demo_markers_bottom_height'));
   // 入れる前の中身：自律走行PC のマーカーの位置のファイル
-  const file = parse(readFileSync(path.join(__dirname, '../../../../edge_ai/ros2_ws/src/agv_vision/config/markers.yaml'), 'utf-8')) as {
+  const file = parse(readFileSync(path.join(__dirname, '../../../../edge_ai/ros2_ws/src/agv_vision/config/markers/demo_map.yaml'), 'utf-8')) as {
     markers: { id: number; mount: string; x: number; y: number; z: number; facing_deg: number }[];
   };
   const res = await admin.get<{ markers: unknown[] }>('/maps/demo_map/markers');

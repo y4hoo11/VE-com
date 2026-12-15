@@ -23,7 +23,7 @@ from agv_vision.aruco_core import ArucoLocalizer, MapMarkers, Pose2D, load_marke
 from agv_vision.marker_correction import (CorrectionSettings, MarkerCorrector, correction_covariance,  # noqa: E402
                                           localization_quality)
 
-MARKERS = ROOT / "config" / "markers.yaml"
+MARKERS = ROOT / "config" / "markers" / "demo_map.yaml"
 VISION = {"aruco_dict": "DICT_4X4_50", "marker_size": 0.25, "max_marker_distance": 2.5, "min_size_px": 60.0}
 # 下を向けずに取り付けたカメラ（マーカーが画像の真ん中に映るように）
 LEVEL_MOUNT = {"x": 0.18, "y": 0.0, "z": 0.15, "pitch_deg": 0.0, "yaw_deg": 0.0}
@@ -300,15 +300,20 @@ WAREHOUSE_A = {"mapId": "warehouse_a", "revision": 2, "markers": [
 ]}
 
 
-def test_届いていない地図は_demo_map_だけファイルのマーカーを使い_ほかの地図は無し():
-    mm = MapMarkers(load_markers(MARKERS))
+def files(map_id: str) -> str:
+    """車両と同じく、地図ごとのマーカーの位置のファイル（config/markers/<地図名>.yaml）"""
+    return str(ROOT / "config" / "markers" / f"{map_id}.yaml")
+
+
+def test_届いていない地図は_その地図のファイルのマーカーを使い_ファイルが無ければ無し():
+    mm = MapMarkers(files)
     assert sorted(mm.for_map("demo_map")) == [0, 1, 2, 3]
-    assert mm.for_map("warehouse_a") == {}
+    assert mm.for_map("warehouse_a") == {}          # config/markers/warehouse_a.yaml は無い
     assert mm.for_map(None) == {}
 
 
 def test_届いた一覧はファイルより優先し_形のおかしい一覧は使わない():
-    mm = MapMarkers(load_markers(MARKERS))
+    mm = MapMarkers(files)
     assert mm.receive({**WAREHOUSE_A, "mapId": "demo_map"}) == ("new", "demo_map")
     assert mm.for_map("demo_map")[1].x == -13.5
     assert mm.receive({**WAREHOUSE_A, "mapId": "demo_map"}) == ("same", "demo_map")   # つなぎ直して届き直した同じ版
@@ -322,7 +327,7 @@ def test_届いた一覧はファイルより優先し_形のおかしい一覧�
 
 # MAP-075（走っている途中でもすぐ入れ替え、次に見つけたときから使う）
 def test_MAP_075_届いた一覧のマーカー1の位置で自分の位置を補正する():
-    mm = MapMarkers(load_markers(MARKERS))
+    mm = MapMarkers(files)
     mm.receive(WAREHOUSE_A)
     loc = camera_for(100, 1.0)
     loc.set_markers(mm.for_map("warehouse_a"))
@@ -336,7 +341,7 @@ def test_MAP_075_届いた一覧のマーカー1の位置で自分の位置を�
 
 # MAP-076
 def test_MAP_076_一覧から消えたマーカーは見つけても補正に使わない():
-    mm = MapMarkers(load_markers(MARKERS))
+    mm = MapMarkers(files)
     loc = camera_for(100, 1.0)
     img = render(loc, 0, 0, facing_marker0(1.0))     # 消える前の位置に貼ってあるマーカー 0 が映る
     assert seen(loc, 0, 1.0).pose_reliable

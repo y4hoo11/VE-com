@@ -255,12 +255,12 @@ PC1（mission_manager）の動き:
 {"mapId":"warehouse_a","revision":2,"markers":[{"id":1,"mount":"wall","x":-13.5,"y":13.5,"z":0.175,"facing_deg":180}]}
 ```
 
-- 形は車両のファイル（`config/waypoints/<地図名>.yaml`・`agv_vision/config/markers.yaml`）と同じ。マーカーの `z` は中心の高さ
+- 形は車両のファイル（`config/waypoints/<地図名>.yaml`・`agv_vision/config/markers/<地図名>.yaml`）と同じ。マーカーの `z` は中心の高さ
 - PC1 の `mqtt_bridge` が受け取り、ROS の `agv/waypoints_config`・`agv/markers_config`（地図ごとに残すラッチ）で渡す
 - 地点（`mission_manager`）: 地図ごとに覚える。使っている地図のものは、止まってから入れ替える（タスク中・移動中・手動操縦中・走行中は待つ）。
   届いていない地図はその地図のファイル、それも無ければ地点は無い。起動したときに `Home` が無くて現在地を決められなかったときは、届いた一覧の `Home` から始める
 - マーカーの位置（`marker_localizer`）: 使っている地図（2-2 の `mapId`）のものに、走っている途中でもすぐ入れ替える。一覧に無いマーカーは補正に使わない。
-  届いていない地図は、demo_map なら `markers.yaml`、ほかの地図ならマーカーは無い
+  届いていない地図はその地図のファイル（`config/markers/<地図名>.yaml`）、それも無ければマーカーは無い
 - `revision` が前より小さい一覧は使わない
 
 ## 3. シリアル通信（ラズパイ ⇔ ESP32）
