@@ -33,7 +33,7 @@ test('今の設定の地図を配る。読めなければ記録だけ残して�
 });
 
 test('地点は今の地図の一覧から名前か別名で引く', () => {
-  const q = makeWaypointQueries({ list: (mapId) => (mapId === 'm' ? [{ name: 'Dock-A', x: 1, y: 2, aliases: ['A'], charger: false }] : []) });
+  const q = makeWaypointQueries({ list: (mapId) => (mapId === 'm' ? [{ name: 'Dock-A', x: 1, y: 2, thetaDeg: 0, aliases: ['A'], charger: false }] : []) });
   expect(q.find('m', 'a')).toMatchObject({ x: 1, y: 2 });
   expect(q.find('other', 'Dock-A')).toBeNull();
 });

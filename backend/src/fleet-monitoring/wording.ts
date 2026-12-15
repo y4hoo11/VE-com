@@ -13,6 +13,8 @@ export function fleetLogEntry(event: FleetLogEvent): { level: 'INFO' | 'WARN' | 
       return { level: 'WARN', message: '自律走行PC との接続が切れたため、オフラインにしました' };
     case 'HEARTBEAT_LOST':
       return { level: 'WARN', message: `定期報告が${event.afterMs / 1000}秒以上届かないため、オフラインにしました` };
+    case 'KEPT_IN_EMERGENCY':
+      return { level: 'WARN', message: `車両 ${event.vehicleName} は異常以外を知らせていますが、解除するまで異常停止中のままにします` };
     case 'MAP_SWITCH':
       return { level: event.level, message: `地図: ${event.reason ?? `地図 ${event.mapId ?? ''}: ${event.state}`}`, details: event.details };
     case 'TEST_ONLINE':

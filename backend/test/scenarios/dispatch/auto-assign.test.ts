@@ -16,7 +16,7 @@ const world = setupScenario();
 const BATT_MIN_PCT = 20; // 割り当てない電池残量
 const BATT_WARN_PCT = 30; // バッテリー警告
 const MAP_ID = 'demo_map';
-// 地点は本物の demo_map のもの（edge_ai/ros2_ws/src/agv_navigation/config/waypoints.yaml）
+// 地点は本物の demo_map のもの（edge_ai/ros2_ws/src/agv_navigation/config/waypoints.yaml。test/support/setupEnv.ts が demo_map のためのファイルとして置く）
 const DOCK_A = 'Dock-A'; // (-3, -0.8)
 const DOCK_B = 'Dock-B'; // (0, -4)
 const DOCK_A_XY = { x: -3, y: -0.8 };

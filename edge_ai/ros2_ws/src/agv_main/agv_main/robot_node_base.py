@@ -65,6 +65,7 @@ class RobotBridgeBase(Node):
         self._esp_lost_reported = False
         self._us_reported = 0.0
         self._last_safety_key = None
+        self._autocal_seen = (0, 0, 0, True)   # ログに出した学習の回数（速さ前・後・舵角）とジャイロの向き
         self._last_safety_pub = 0.0
         self._scan_times: deque = deque(maxlen=20)
 
@@ -365,4 +366,22 @@ class RobotBridgeBase(Node):
         if getattr(self.esp, "info", None):
             info["fw"] = ",".join(self.esp.info)
         info["odomDistance"] = round(self.core.odom.state.distance, 1)
+        gain = float(self.cfg["speed_model"]["gain_mps"])
+        ac = self.core.autocal.info(gain)
+        info["autocal"] = ac
+        self._log_autocal(ac)
         self.pub_info.publish(json_msg(info))
+
+    def _log_autocal(self, ac: dict) -> None:
+        """自動補正が新しく学習したら、ログに出す（robot.yaml に書くとよい値も）"""
+        seen = (ac["speedLearned"][0], ac["speedLearned"][1], ac["steerLearned"], ac["imuSignOk"])
+        if seen == self._autocal_seen:
+            return
+        if not ac["imuSignOk"] and self._autocal_seen[3]:
+            self.get_logger().warn("ジャイロの回る向きが LiDAR と逆です。ESP32 の imu_yaw_sign を反対（1 ↔ -1）にしてください")
+        if seen[:3] != self._autocal_seen[:3]:
+            self.get_logger().info(
+                f"自動補正: 速さ 前進×{ac['speedScaleFwd']} 後退×{ac['speedScaleRev']}（学習 {ac['speedLearned']} 回）"
+                f"  舵角 {ac['maxSteerDeg']}°（{ac['steerLearned']} 回）  → robot.yaml のおすすめ: "
+                f"gain_mps {ac['gainFwd']}" + (f"・max_steer_deg {ac['maxSteerDeg']}" if ac["maxSteerDeg"] else ""))
+        self._autocal_seen = seen

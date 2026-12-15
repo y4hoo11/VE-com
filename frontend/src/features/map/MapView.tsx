@@ -6,6 +6,7 @@ import { MAP, MAP_IMAGE, type MapInfo } from '../../shared/store/map';
 import { askGoto, cancelMapMode, closePop, mapModeClick, nearestWp, setMapCursor, togglePop, useStore, veh } from '../../shared/store/store';
 import { cx } from '../../shared/ui/uiUtils';
 import type { MarkerDraft } from './markers';
+import type { WaypointDraft } from './waypoints';
 
 // 車両の見た目（ログイン画面の AGV と同じ形。原点が中心で、前方が +x）
 // 前方のセンサーと中央の点だけ、車両の状態の色にする
@@ -53,6 +54,25 @@ function MarkerGlyph({ x, y, mount, yawDeg, k, tone, label, showYaw }: { x: numb
           {yawDeg === undefined ? '向き：まだ' : `向き ${yawDeg}°`}
         </text>
       )}
+    </g>
+  );
+}
+
+// 置こうとしている地点の見た目（登録してある地点と同じ丸を琥珀色で描き、名前と向きの線を添える）。
+// tone: draft = 置こうとしているもの、ghost = 置く場所を選んでいる間のカーソルの位置（薄く、向きは描かない）
+function WaypointGlyph({ x, y, k, tone, label, thetaDeg }: { x: number; y: number; k: number; tone: 'draft' | 'ghost'; label: string; thetaDeg?: number }) {
+  const c = MARKER_TONE[tone];
+  const len = 40 * k;
+  const rad = ((thetaDeg ?? 0) * Math.PI) / 180;
+  const tip = { x: x + Math.cos(rad) * len, y: y - Math.sin(rad) * len };
+  return (
+    <g opacity={tone === 'ghost' ? 0.5 : 1}>
+      {thetaDeg !== undefined && <line x1={x} y1={y} x2={tip.x} y2={tip.y} stroke={c.line} strokeWidth={5 * k} />}
+      {thetaDeg !== undefined && <circle cx={tip.x} cy={tip.y} r={6 * k} fill={c.line} />}
+      <circle cx={x} cy={y} r={15 * k} fill={c.fill} stroke={c.edge} strokeWidth={4 * k} strokeDasharray={tone === 'ghost' ? `${6 * k} ${4 * k}` : undefined} />
+      <text x={x} y={y + 46 * k} textAnchor="middle" fontSize={22 * k} fontWeight={700} fill={c.edge} stroke="white" strokeWidth={5 * k} paintOrder="stroke">
+        {label}
+      </text>
     </g>
   );
 }
@@ -108,11 +128,13 @@ type Props = {
   onPickPoint?: (p: Pt) => void;
   /** 足している・直している途中のマーカー。置く姿を琥珀色で描き、置く場所を選んでいる間はカーソルの位置にも薄く描く */
   markerDraft?: MarkerDraft | null;
+  /** 足している・直している途中の地点。置く姿を琥珀色で描き、置く場所を選んでいる間はカーソルの位置にも薄く描く */
+  waypointDraft?: WaypointDraft | null;
 };
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
-export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel, onMarkerClick, onMarkerBlur, onPickPoint, markerDraft }: Props) {
+export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel, onMarkerClick, onMarkerBlur, onPickPoint, markerDraft, waypointDraft }: Props) {
   const s = useStore();
   const ref = useRef<SVGSVGElement>(null);
   const mm = mapKey === 'wp' ? null : s.mapMode;
@@ -210,6 +232,7 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel,
     if (b && Math.hypot(e.clientX - b.px, e.clientY - b.py) < 5) onMarkerBlur?.();
   };
   const ghost = onPickPoint && markerDraft && hover ? hover : null;
+  const wpGhost = onPickPoint && waypointDraft && hover ? hover : null;
 
   // 別の地図にいる車両は描かない（座標の意味が違うため）。地図が分からない車両は描く
   const onMap = s.vehicles.filter((v) => !v.mapId || v.mapId === map.id);
@@ -259,7 +282,7 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel,
         {WAYPOINTS.map((w) => {
           const sel = wpSel === w.name || snap?.name === w.name;
           return (
-            <g key={w.name} data-wp={w.name} className={cx(!mm && 'cursor-pointer')}>
+            <g key={w.name} data-wp={w.name} className={cx(!mm && 'cursor-pointer')} opacity={waypointDraft?.editingName === w.name ? 0.3 : 1}>
               {sel && <circle cx={X(w.x)} cy={Y(w.y)} r={36 * K} className="fill-blue-500/15 stroke-blue-500" strokeWidth={4 * K} />}
               <circle cx={X(w.x)} cy={Y(w.y)} r={15 * K} className={cx('stroke-slate-500 dark:stroke-slate-400', w.charger ? 'fill-cyan-100' : 'fill-white dark:fill-slate-900')} strokeWidth={4 * K} />
               {(s.view.labels || mapKey === 'wp') && (
@@ -270,6 +293,26 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel,
             </g>
           );
         })}
+
+        {/* 置こうとしている地点（琥珀色）。置く場所を選んでいる間は、カーソルの位置にも薄く描く */}
+        {waypointDraft && (
+          <g pointerEvents="none" aria-label="置こうとしている地点">
+            {wpGhost && <WaypointGlyph x={X(wpGhost.x)} y={Y(wpGhost.y)} k={K} tone="ghost" label="ここに置く" />}
+            {waypointDraft.x !== undefined && waypointDraft.y !== undefined && (
+              <>
+                <circle cx={X(waypointDraft.x)} cy={Y(waypointDraft.y)} r={36 * K} fill="#f59e0b26" stroke="#f59e0b" strokeWidth={4 * K} strokeDasharray={`${10 * K} ${6 * K}`} />
+                <WaypointGlyph
+                  x={X(waypointDraft.x)}
+                  y={Y(waypointDraft.y)}
+                  k={K}
+                  tone="draft"
+                  thetaDeg={waypointDraft.thetaDeg ?? 0}
+                  label={waypointDraft.name || waypointDraft.editingName || '新しい地点'}
+                />
+              </>
+            )}
+          </g>
+        )}
 
         {/* マーカー（登録してあるもの。直している途中のものは、元の位置を薄く描く） */}
         {markers?.map((m) => {

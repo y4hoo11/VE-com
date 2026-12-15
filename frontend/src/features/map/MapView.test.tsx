@@ -1,11 +1,14 @@
-// 地図でマーカーを選ぶ・選ぶのをやめる（端末の側。画面の操作なので仕様のシナリオは無い）
+// 地図でマーカーを選ぶ・選ぶのをやめる、置こうとしている地点を描く（端末の側。画面の操作なので仕様のシナリオは無い）
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { setMapWaypoints } from '../../shared/store/map';
 import { MapView } from './MapView';
 
 const MARKERS = [{ id: 0, mount: 'wall' as const, x: -13.5, y: 1.0, yawDeg: 90 }];
 
 beforeAll(() => {
+  // 表示中の地図（demo_map）には地点のファイルが無いので、運行管理システムが持つ地点を1つ入れておく（地点を押すテストのため）
+  setMapWaypoints('demo_map', [{ name: 'Dock-A', x: 1, y: 2, thetaDeg: 0, aliases: [], charger: false }]);
   // jsdom は SVG の座標の変換を持たないので、押した位置の計算だけ形を合わせる
   Object.assign(SVGSVGElement.prototype, {
     createSVGPoint: () => ({ x: 0, y: 0, matrixTransform: () => ({ x: 0, y: 0 }) }),
@@ -57,4 +60,24 @@ test('マーカーを選んでいないときは、何もない所を押して�
   const { svg, click, onMarkerBlur } = renderMap(null);
   click(svg);
   expect(onMarkerBlur).not.toHaveBeenCalled();
+});
+
+describe('地点を足している・直しているとき', () => {
+  const drawn = (container: HTMLElement) => container.querySelector('[aria-label="置こうとしている地点"]');
+
+  test('置く場所を選んだら、その場所に、欄に書いた名前を添えて描く', () => {
+    const { container } = render(<MapView mapKey="wp" onPickPoint={() => undefined} waypointDraft={{ name: 'Dock-C', x: 1, y: 2, thetaDeg: 90, charger: false }} />);
+    expect(drawn(container)).toHaveTextContent('Dock-C');
+    expect(drawn(container)!.querySelectorAll('circle').length).toBeGreaterThan(0);
+  });
+
+  test('名前をまだ書いていなければ「新しい地点」と添える', () => {
+    const { container } = render(<MapView mapKey="wp" onPickPoint={() => undefined} waypointDraft={{ name: '', x: 1, y: 2, charger: false }} />);
+    expect(drawn(container)).toHaveTextContent('新しい地点');
+  });
+
+  test('置く場所をまだ選んでいなければ、何も描かない', () => {
+    const { container } = render(<MapView mapKey="wp" onPickPoint={() => undefined} waypointDraft={{ name: 'Dock-C', charger: false }} />);
+    expect(drawn(container)).toBeEmptyDOMElement();
+  });
 });

@@ -1,10 +1,10 @@
 // 地図と地点。ROS 側（edge_ai/ros2_ws/src/agv_navigation）の maps/*.yaml・*.pgm と地点ファイルを、ビルド時にすべて読み込む。
 // ROS 側のファイルは読むだけ（書き換えない）。座標はすべて Nav2 の map 座標 [m]（telemetry の x, y と同じ）。
-// 地点は config/waypoints/<地図名>.yaml、無ければ共通の config/waypoints.yaml（ROS の mission_manager と同じ選び方）。
+// 地点は config/waypoints/<地図名>.yaml。その地図のためのファイルが無ければ、地点は無いものとする（共通の config/waypoints.yaml は使わない。MAP-021・041）。
+// 管理者が直した地図は、運行管理システムが DB に持つ地点に入れ替える（setMapWaypoints）。
 // 表示する地図は store.ts が決めて setActiveMap() で切り替える。MAP・WAYPOINTS・isFree などは「いま表示中の地図」のもの。
 // 地図を追加したら、Web を起動し直す（ビルド時に読み込むため）。
 import { parse } from 'yaml';
-import commonWaypointsText from '../../../../edge_ai/ros2_ws/src/agv_navigation/config/waypoints.yaml?raw';
 import type { Pt, Waypoint } from './data';
 
 const MAP_YAMLS = import.meta.glob('../../../../edge_ai/ros2_ws/src/agv_navigation/maps/*.yaml', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
@@ -154,7 +154,7 @@ function parseWaypoints(text: string): Waypoint[] {
     .map((w) => {
       const name = String(w.name);
       const aliases = Array.isArray(w.aliases) ? w.aliases.map(String) : [];
-      return { name, label: labelOf(w, name, aliases), x: Number(w.x), y: Number(w.y), aliases, charger: w.charger === true };
+      return { name, label: labelOf(w, name, aliases), x: Number(w.x), y: Number(w.y), thetaDeg: typeof w.theta_deg === 'number' ? w.theta_deg : 0, aliases, charger: w.charger === true };
     });
 }
 
@@ -165,8 +165,8 @@ export type MapApi = ReturnType<typeof makeApi>;
 
 function makeApi(id: string) {
   const info = loadInfo(id);
-  const ownWaypoints = id in waypointTexts;
-  const waypoints = parseWaypoints(ownWaypoints ? waypointTexts[id] : commonWaypointsText);
+  let ownWaypoints = id in waypointTexts;
+  let waypoints = ownWaypoints ? parseWaypoints(waypointTexts[id]) : [];
   let image: string | null = null;
   let blocked: Uint8Array | null = null;
   const getBlocked = () => (blocked ??= makeBlocked(info));
@@ -285,8 +285,17 @@ function makeApi(id: string) {
 
   return {
     info,
-    waypoints,
-    ownWaypoints, // false = その地図用の地点ファイルが無く、共通の waypoints.yaml を使っている
+    get waypoints() {
+      return waypoints;
+    },
+    get ownWaypoints() {
+      return ownWaypoints; // false = その地図のための地点のファイルが無く、運行管理システムでも直していない（地点は無い）
+    },
+    /** 運行管理システムが DB に持つ地点に入れ替える（管理者が直した地図。spec/map/waypoint-editing.feature） */
+    setWaypoints(list: ServerWaypoint[]) {
+      waypoints = list.map((w) => ({ name: w.name, label: labelOf({}, w.name, w.aliases), x: w.x, y: w.y, thetaDeg: w.thetaDeg, aliases: w.aliases, charger: w.charger }));
+      ownWaypoints = true;
+    },
     image: () => (image ??= renderImage(info)),
     toCell,
     isFree,
@@ -315,6 +324,24 @@ let active = mapApi(DEFAULT_MAP_ID);
 export let MAP: MapInfo = active.info;
 export let MAP_IMAGE: string = active.image();
 export let WAYPOINTS: Waypoint[] = active.waypoints;
+
+/** 運行管理システムが DB に持つ地点（GET /api/maps/:mapId/waypoints の waypoints の1つ） */
+export interface ServerWaypoint {
+  name: string;
+  x: number;
+  y: number;
+  thetaDeg: number;
+  aliases: string[];
+  charger: boolean;
+}
+
+/** その地図の地点を、運行管理システムが DB に持つ地点に入れ替える。表示中の地図なら WAYPOINTS も入れ替える（描き直すのは呼んだ側が emit する） */
+export function setMapWaypoints(id: string, list: ServerWaypoint[]) {
+  if (!hasMap(id)) return;
+  const a = mapApi(id);
+  a.setWaypoints(list);
+  if (a === active) WAYPOINTS = a.waypoints;
+}
 
 /** 表示する地図を切り替える。変わったら true */
 export function setActiveMap(id: string): boolean {

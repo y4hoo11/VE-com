@@ -66,31 +66,58 @@ test.each([
   expect(v.lastHeartbeat!.getTime()).toBeGreaterThanOrEqual(before.getTime() - 1000);
 });
 
-// 仕様（#63 で @ready）では、自然に戻る異常のときだけ解く（解除の操作が要る異常は解かない）。ここは今の動き
-test('（今の動き）自己位置を見失って異常停止中の車両が、異常以外の状態を送信したら、異常停止中を解く', async () => {
-  const id = 'A003';
+test.each([
+  ['自己位置を見失った', 'LOCALIZATION_LOST'],
+  ['障害物で進めない', 'BLOCKED'],
+  ['超音波のセンサーで止まった', 'US_STOP'],
+  ['自律走行PC からの走行の指令が途切れた', 'COMM_LOST'],
+  ['周りを測るセンサーの故障', 'LIDAR_FAIL'],
+  ['向きを測るセンサーの異常', 'IMU_FAIL'],
+  ['車体の出力回路の異常', 'PCA_FAIL'],
+  ['車体の制御装置と通信できない', 'ESP32_LOST'],
+])('FLEET-003 %s で異常停止中の車両が、異常以外の状態を知らせてきたら、その状態にし、異常の原因を忘れる', async (_label, code) => {
+  const id = `A003-${code}`;
   await givenVehicle({ id, status: VehicleStatus.RUNNING });
-  // 異常停止中（自己位置の喪失）
-  await world.vehicles.emergency(id, { code: 'LOCALIZATION_LOST', reason: '自己位置を見失いました' });
+  await world.vehicles.emergency(id, { code, reason: code });
   await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.ERROR));
 
   await world.vehicles.telemetry(id, { status: VehicleStatus.RUNNING });
   await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.RUNNING));
+  // 解除の操作が要る異常ではないので、「異常停止中のままにします」の記録は残らない
+  expect(await testDb().vehicleLog.count({ where: { vehicleId: id, logLevel: LogLevel.WARN } })).toBe(0);
 });
 
-test('（今の動き）ラッチする原因でも、車両が異常以外の状態を知らせたら原因を忘れ、自動割り当ての対象に戻る', async () => {
-  // 「異常の原因を忘れる」を、外から見える形（自動割り当てに使うか）で確かめる。
-  // 仕様（#63 で @ready の解除の操作が要る異常は解かない決まり）とは違う、今の動き。その決まりを入れるときに、このテストは仕様のテストに替える
-  const id = 'A003-latched';
+test.each([
+  ['Web からの緊急停止', 'WEB_ESTOP'],
+  ['原因が分からない異常', undefined],
+])('FLEET-009 %s で異常停止中の車両は、異常以外の状態を知らせてきても、オペレーターが解除するまで異常停止中のままにする', async (_label, code) => {
+  const id = `A009-${code ?? 'UNKNOWN'}`;
   await givenVehicle({ id });
   await givenSetting('dispatch.auto_enabled', 'ON');
-  await world.vehicles.emergency(id, { code: 'ESTOP_BUTTON', reason: '非常停止ボタン' });
+  await world.vehicles.emergency(id, code ? { code, reason: code } : { reason: '原因不明' });
   await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.ERROR));
-  await givenTask({ id: 'X003-latched', title: 'タスクX', startLocation: 'Dock-A', targetLocation: 'Dock-B' });
+  const taskX = `X009-${code ?? 'UNKNOWN'}`;
+  await givenTask({ id: taskX, title: 'タスクX', startLocation: 'Dock-A', targetLocation: 'Dock-B' });
 
-  // 待機中を知らせる → 原因を忘れ、状態が変わったので見回りを待たずに自動割り当てが走り、この車両に割り当てる
+  // 自律走行PC を再起動したなどで、待機中を続けて知らせてくる
   await world.vehicles.telemetry(id, { status: VehicleStatus.IDLE, battery: 80 });
-  await world.vehicles.waitForCommand(id, (c) => c.type === 'TASK_ASSIGN' && c.taskId === 'X003-latched');
+  await world.vehicles.telemetry(id, { status: VehicleStatus.IDLE, battery: 79 });
+  await eventually(async () => expect((await vehicle(id))?.batteryLevel).toBe(79));
+  expect((await vehicle(id))?.status).toBe(VehicleStatus.ERROR);
+  expect(await testDb().vehicleLog.findMany({ where: { vehicleId: id, logLevel: LogLevel.WARN }, select: { message: true } })).toEqual([
+    { message: `車両 車両${id} は異常以外を知らせていますが、解除するまで異常停止中のままにします` },
+  ]);
+  // 自動割り当てで選ばれない
+  expect(world.vehicles.commandsFor(id).filter((c) => c.type === 'TASK_ASSIGN')).toEqual([]);
+  expect((await testDb().task.findUniqueOrThrow({ where: { id: taskX } })).status).toBe(TaskStatus.PENDING);
+
+  // オペレーターが解除したら（FLEET-030）、そのあとの待機中の知らせはそのまま写す
+  const screen = await world.openScreen(await world.api.loginAs('OPERATOR'));
+  expect((await screen.emit('acknowledge_emergency', { vehicleId: id })).ok).toBe(true);
+  await world.vehicles.telemetry(id, { status: VehicleStatus.IDLE, battery: 78 });
+  await eventually(async () => expect((await vehicle(id))?.batteryLevel).toBe(78));
+  expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE);
+  expect(await testDb().vehicleLog.count({ where: { vehicleId: id, logLevel: LogLevel.WARN } })).toBe(1);
 });
 
 test('FLEET-004 車両が異常停止中だと知らせてきたら、異常停止中にする', async () => {
@@ -243,6 +270,8 @@ test('FLEET-010 車両が緊急停止を送信したら、異常停止中にす�
     details: message,
     timestamp: logs[0].timestamp.toISOString(),
   });
+  // 原因（障害物で進めない）を覚えている：自然に戻る原因だけなので、現在地の設定は送れる
+  expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'SET_POSE', x: 1, y: 2, theta: 0 })).toEqual({ ok: true });
 });
 
 test('（今の動き）理由・原因の無い緊急停止は、既定の理由で記録し、原因は空で知らせる', async () => {

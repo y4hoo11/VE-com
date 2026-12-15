@@ -15,36 +15,46 @@ import {
 
 describe('定期報告で写しを更新する', () => {
   test('FLEET-002 届いた状態をそのまま写す', () => {
-    expect(telemetryStatusUpdate('IDLE', 'RUNNING')).toEqual({ next: 'RUNNING', backOnline: false });
+    expect(telemetryStatusUpdate('IDLE', 'RUNNING')).toEqual({ next: 'RUNNING', backOnline: false, keptInEmergency: false });
     expect(telemetryStatusUpdate('RUNNING', 'CHARGING').next).toBe('CHARGING');
   });
 
-  test('異常停止中に異常以外が届いたら、原因が消えた（今の動き。原因の種類は見ない）', () => {
-    expect(telemetryStatusUpdate('ERROR', 'RUNNING')).toEqual({ next: 'RUNNING', backOnline: false });
+  test('FLEET-003 自然に戻る異常だけの異常停止中に異常以外が届いたら、その状態にする', () => {
+    expect(telemetryStatusUpdate('ERROR', 'RUNNING')).toEqual({ next: 'RUNNING', backOnline: false, keptInEmergency: false });
+    expect(telemetryStatusUpdate('ERROR', 'RUNNING', false)).toEqual({ next: 'RUNNING', backOnline: false, keptInEmergency: false });
+  });
+
+  test('FLEET-009 解除の操作が要る異常を覚えていれば、異常以外が届いても異常停止中のままにする', () => {
+    expect(telemetryStatusUpdate('ERROR', 'IDLE', true)).toEqual({ next: undefined, backOnline: false, keptInEmergency: true });
+    // 異常停止中が届く・状態の無い報告は、今までどおり
+    expect(telemetryStatusUpdate('ERROR', 'ERROR', true)).toEqual({ next: 'ERROR', backOnline: false, keptInEmergency: false });
+    expect(telemetryStatusUpdate('ERROR', undefined, true)).toEqual({ next: undefined, backOnline: false, keptInEmergency: false });
+    // まだ異常停止中になっていない（Web から緊急停止を送った直後）なら、届いた状態を写す
+    expect(telemetryStatusUpdate('RUNNING', 'RUNNING', true)).toEqual({ next: 'RUNNING', backOnline: false, keptInEmergency: false });
   });
 
   test('FLEET-004 異常停止中が届いても、原因は消えない', () => {
-    expect(telemetryStatusUpdate('RUNNING', 'ERROR')).toEqual({ next: 'ERROR', backOnline: false });
+    expect(telemetryStatusUpdate('RUNNING', 'ERROR')).toEqual({ next: 'ERROR', backOnline: false, keptInEmergency: false });
   });
 
   test('FLEET-005 通信断に状態の無い報告が届いても、通信断のままにし、戻ったとはしない', () => {
-    expect(telemetryStatusUpdate('OFFLINE', undefined)).toEqual({ next: undefined, backOnline: false });
-    expect(telemetryStatusUpdate('OFFLINE', 'FLYING')).toEqual({ next: undefined, backOnline: false });
+    expect(telemetryStatusUpdate('OFFLINE', undefined)).toEqual({ next: undefined, backOnline: false, keptInEmergency: false });
+    expect(telemetryStatusUpdate('OFFLINE', 'FLYING')).toEqual({ next: undefined, backOnline: false, keptInEmergency: false });
   });
 
   test('FLEET-008 通信断に状態の入った報告が届いたら、その状態にして戻ったと記録する', () => {
-    expect(telemetryStatusUpdate('OFFLINE', 'ERROR')).toEqual({ next: 'ERROR', backOnline: true });
-    expect(telemetryStatusUpdate('OFFLINE', 'CHARGING')).toEqual({ next: 'CHARGING', backOnline: true });
+    expect(telemetryStatusUpdate('OFFLINE', 'ERROR')).toEqual({ next: 'ERROR', backOnline: true, keptInEmergency: false });
+    expect(telemetryStatusUpdate('OFFLINE', 'CHARGING')).toEqual({ next: 'CHARGING', backOnline: true, keptInEmergency: false });
   });
 
   test('通信断が届いても、戻ったとはしない', () => {
-    expect(telemetryStatusUpdate('OFFLINE', 'OFFLINE')).toEqual({ next: 'OFFLINE', backOnline: false });
+    expect(telemetryStatusUpdate('OFFLINE', 'OFFLINE')).toEqual({ next: 'OFFLINE', backOnline: false, keptInEmergency: false });
   });
 
   test('FLEET-006 通信断以外に状態の無い報告が届いても、変えない。知らない状態も無いものとして扱う', () => {
-    expect(telemetryStatusUpdate('RUNNING', undefined)).toEqual({ next: undefined, backOnline: false });
-    expect(telemetryStatusUpdate('RUNNING', 'FLYING')).toEqual({ next: undefined, backOnline: false });
-    expect(telemetryStatusUpdate(null, undefined)).toEqual({ next: undefined, backOnline: false });
+    expect(telemetryStatusUpdate('RUNNING', undefined)).toEqual({ next: undefined, backOnline: false, keptInEmergency: false });
+    expect(telemetryStatusUpdate('RUNNING', 'FLYING')).toEqual({ next: undefined, backOnline: false, keptInEmergency: false });
+    expect(telemetryStatusUpdate(null, undefined)).toEqual({ next: undefined, backOnline: false, keptInEmergency: false });
   });
 
   test('原因が消えたかは、届いた状態だけで決まる', () => {

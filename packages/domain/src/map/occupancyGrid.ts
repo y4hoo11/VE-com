@@ -80,6 +80,12 @@ function cellOf(grid: OccupancyGrid, x: number, y: number): { col: number; row: 
 
 export const isInsideMap = (grid: OccupancyGrid, x: number, y: number): boolean => cellOf(grid, x, y) !== null;
 
+/** その位置のマスの中身（CELL_FREE・CELL_OCCUPIED・CELL_UNKNOWN）。地図の外なら null */
+export function cellAt(grid: OccupancyGrid, x: number, y: number): number | null {
+  const at = cellOf(grid, x, y);
+  return at ? grid.cells[at.row * grid.cols + at.col] : null;
+}
+
 /**
  * その位置から一番近い壁のマスまでの距離 [m]（マスの中心どうしで測る。その位置が壁のマスなら 0）。
  * limitM より遠くに探さない（見つからなければ Infinity）。地図の外なら Infinity
@@ -96,6 +102,32 @@ export function distanceToWall(grid: OccupancyGrid, x: number, y: number, limitM
       if (row < 0 || col < 0 || row >= grid.rows || col >= grid.cols) continue;
       if (grid.cells[row * grid.cols + col] !== CELL_OCCUPIED) continue;
       best = Math.min(best, Math.hypot(dr, dc) * grid.resolution);
+    }
+  }
+  return best;
+}
+
+/**
+ * その位置から、一番近い壁のマスの端までの距離 [m]（その位置が壁のマスの中なら 0）。
+ * マスの中心どうしで測る distanceToWall より細かい（マスが粗い地図でも、壁から 0.10 m などを見分けられる）。
+ * limitM より遠くに探さない（見つからなければ Infinity）。地図の外なら Infinity
+ */
+export function distanceToWallEdge(grid: OccupancyGrid, x: number, y: number, limitM: number): number {
+  const at = cellOf(grid, x, y);
+  if (!at) return Infinity;
+  const r = Math.ceil(limitM / grid.resolution) + 1;
+  let best = Infinity;
+  for (let dr = -r; dr <= r; dr++) {
+    for (let dc = -r; dc <= r; dc++) {
+      const row = at.row + dr;
+      const col = at.col + dc;
+      if (row < 0 || col < 0 || row >= grid.rows || col >= grid.cols) continue;
+      if (grid.cells[row * grid.cols + col] !== CELL_OCCUPIED) continue;
+      const left = grid.originX + col * grid.resolution;
+      const bottom = grid.originY + (grid.rows - 1 - row) * grid.resolution;
+      const dx = Math.max(left - x, 0, x - (left + grid.resolution));
+      const dy = Math.max(bottom - y, 0, y - (bottom + grid.resolution));
+      best = Math.min(best, Math.hypot(dx, dy));
     }
   }
   return best;

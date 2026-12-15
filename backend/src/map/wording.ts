@@ -1,6 +1,7 @@
 // map/wording.ts
 // 【仮置き】地図の言葉の表。application はコードで返し、ここで文にする（HTTP の応答。docs/architecture.md の 11章）
 import type { MarkerEditRefusal } from './application/markerEditing';
+import type { WaypointEditRefusal } from './application/waypointEditing';
 
 /** マーカーの位置を直すのを断るときの状態コードと文（MAP-069 の文は 2026-12-09 に AI が決めた） */
 export function markerRefusal(reason: MarkerEditRefusal, markerId?: number): { status: number; error: string } {
@@ -33,4 +34,44 @@ export function markerRefusal(reason: MarkerEditRefusal, markerId?: number): { s
 export const MARKER_HTTP_FAILURES = {
   list: { error: 'マーカーの位置を読めませんでした', log: 'マーカーの位置の読み取りが失敗した' },
   edit: { error: 'マーカーの位置を直せませんでした', log: 'マーカーの位置の変更が失敗した' },
+};
+
+/** 地点を直すのを断るときの状態コードと文（文は 2026-12-07 の案のまま、2026-12-11 に決めた。spec/map/waypoint-editing.feature） */
+export function waypointRefusal(r: WaypointEditRefusal): { status: number; error: string } {
+  switch (r.refusal) {
+    case 'NAME_REQUIRED':
+      return { status: 400, error: '地点の名前を入力してください' };
+    case 'NAME_TOO_LONG':
+      return { status: 400, error: '地点の名前・別名は64文字までにしてください' };
+    case 'DUPLICATE_OTHER':
+      return { status: 409, error: `「${r.word}」は、地点 ${r.owner} の名前・別名と重なっています` };
+    case 'DUPLICATE_SELF':
+      return { status: 400, error: `「${r.word}」は、この地点の名前・別名と重なっています` };
+    case 'INVALID_POSITION':
+      return { status: 400, error: '地点の位置を地図の上で選んでください' };
+    case 'OUTSIDE_MAP':
+      return { status: 400, error: 'その位置は地図の外です。地図の中を選んでください' };
+    case 'TOO_CLOSE_TO_WALL':
+      return { status: 400, error: 'その位置は壁や障害物に近すぎます。車両が通れる場所を選んでください' };
+    case 'UNKNOWN_AREA':
+      return { status: 400, error: 'その位置は地図で分からない場所です。車両が通れる場所を選んでください' };
+    case 'INVALID_THETA':
+      return { status: 400, error: '向きは -180〜180 度の範囲で入力してください' };
+    case 'MAP_NOT_FOUND':
+      return { status: 404, error: '地図が見つかりません' };
+    case 'WAYPOINT_NOT_FOUND':
+      return { status: 404, error: `地点 ${r.name} は、この地図にありません` };
+    case 'STALE':
+      return { status: 409, error: 'ほかの管理者が先に地点を直しました。読み直してから直してください' };
+    case 'USED_BY_TASKS':
+      return {
+        status: 409,
+        error: `この地点はタスク（${r.tasks.map((t) => t.title).join('、')}）が使っているので、変えられません。タスクが終わるか、タスクを取り消すか中止してから変えてください`,
+      };
+  }
+}
+
+export const WAYPOINT_HTTP_FAILURES = {
+  list: { error: '地点を読めませんでした', log: '地点の読み取りが失敗した' },
+  edit: { error: '地点を直せませんでした', log: '地点の変更が失敗した' },
 };

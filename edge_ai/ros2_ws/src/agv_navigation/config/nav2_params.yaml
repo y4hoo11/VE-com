@@ -91,16 +91,19 @@ controller_server:
     general_goal_checker:
       stateful: True
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.20           # 到着とみなす距離 [m]
+      xy_goal_tolerance: 0.30           # 到着とみなす距離 [m]（2026-12-11 に 0.20 → 0.30。車はその場で回れないので、
+                                        #   20cm に入れないと、ぐるっと回り直そうとして同じ所を回り続けるため）
       yaw_goal_tolerance: 0.60          # 向きのずれの許容 [rad]（車なので甘め、約34°）
 
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
       desired_linear_vel: 0.40          # 巡航速度 [m/s]（慣れたら 0.6 まで）
-      lookahead_dist: 0.6
-      min_lookahead_dist: 0.4
-      max_lookahead_dist: 1.0
-      lookahead_time: 1.5
+      # 目指す点（経路の上の、この距離先の点）。近いほど、少しずれただけでハンドルを大きく切る。
+      # 2026-12-11 に遠くした（0.4〜1.0m → 0.8〜1.5m）。少し曲がるだけなのに、いっぱいまで切っていたため
+      lookahead_dist: 1.0
+      min_lookahead_dist: 0.8
+      max_lookahead_dist: 1.5
+      lookahead_time: 2.5
       rotate_to_heading_angular_vel: 1.0
       transform_tolerance: 0.3
       use_velocity_scaled_lookahead_dist: true

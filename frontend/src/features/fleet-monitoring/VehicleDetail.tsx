@@ -1,6 +1,7 @@
 // 車両詳細ページ：カメラと物理センサーを並べて映す。手動操縦（WASD）もここに置く
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { isRecoverableEmergencyCode } from '@ve-con/domain';
 import { canOperate, closeDrawer, manualDrive, manualDriveEnd, manualDriveStart, nav, openLog, S, toast, useStore, veh } from '../../shared/store/store';
 import type { Vehicle } from '../../shared/store/data';
 import { VehiclePanel } from './Drawer';
@@ -113,13 +114,11 @@ export function VehicleDetail() {
 const KEY_OF: Record<string, DriveKey> = { KeyW: 'W', KeyA: 'A', KeyS: 'S', KeyD: 'D' };
 // 前後の速さはスライダー、曲がる速さは3段階（manualDriveSpeed.ts。REMOTE-031・071）
 
-// 自動で戻る異常（自己位置を見失った・障害物で進めないなど）。手で動かして立て直せるよう、操縦は許す。
-// サーバー（packages/domain/src/safety/emergency.ts の RECOVERABLE_EMERGENCY_CODES）と同じ一覧
-const RECOVERABLE = new Set(['LOCALIZATION_LOST', 'BLOCKED', 'US_STOP', 'COMM_LOST']);
+// 自動で戻る異常（自己位置を見失った・障害物で進めないなど。SAFETY-020）は、手で動かして立て直せるよう、操縦は許す
 
 function whyCannotDrive(v: Vehicle) {
   if (!v.online) return '通信断の車両は操縦できません';
-  if (v.status === 'ERROR' && !(v.err && !v.err.latched && RECOVERABLE.has(v.err.code))) {
+  if (v.status === 'ERROR' && !(v.err && !v.err.latched && isRecoverableEmergencyCode(v.err.code))) {
     return '異常停止中は操縦できません（先に緊急状態を解除してください）';
   }
   if (v.taskId) return 'タスクを実行中は操縦できません（先にタスクを中止してください）';

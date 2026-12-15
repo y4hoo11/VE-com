@@ -1,0 +1,76 @@
+// spec/safety/emergency-stop.feature の SAFETY-053・059 のうち、端末の側で知らせるところ。
+// 運行管理システムが緊急停止の命令を送り、記録を残すところは、運行管理システムのシナリオのテスト
+// （backend/test/scenarios/safety/emergency.test.ts の「Web からの緊急停止は、車両に EMERGENCY_STOP を送り〜」）が確かめる
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { socket, type SocketAck } from '../api/socket';
+import { S, estop } from './store';
+import type { Vehicle } from './data';
+
+let ack: ((res: SocketAck) => void) | undefined;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  S.vehicles = [{ id: 'AGV-01', name: '1号機', online: true, status: 'RUNNING' } as Vehicle];
+  (socket as { connected: boolean }).connected = true;
+  vi.spyOn(socket, 'emit').mockImplementation(((_event: string, _data: unknown, cb: (res: SocketAck) => void) => {
+    ack = cb;
+    return socket;
+  }) as typeof socket.emit);
+});
+
+afterEach(() => {
+  vi.runOnlyPendingTimers();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  (socket as { connected: boolean }).connected = false;
+  ack = undefined;
+  S.vehicles = [];
+  S.toasts = [];
+});
+
+const toasts = () => S.toasts.map((t) => t.msg);
+
+test('SAFETY-053 端末と運行管理システムの間のつながりが切れていると、「1号機 の緊急停止: 運行管理システムとのリアルタイム接続が切れています」と知らせる', async () => {
+  (socket as { connected: boolean }).connected = false;
+
+  await estop('AGV-01');
+
+  expect(socket.emit).not.toHaveBeenCalled();
+  expect(toasts()).toEqual(['1号機 の緊急停止: 運行管理システムとのリアルタイム接続が切れています']);
+});
+
+test('SAFETY-053 緊急停止してから 5 秒たっても返事がないと、「1号機 の緊急停止: 運行管理システムから応答がありません」と知らせる', async () => {
+  const done = estop('AGV-01');
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(toasts()).toEqual([]);
+
+  await vi.advanceTimersByTimeAsync(1);
+  await done;
+
+  expect(socket.emit).toHaveBeenCalledWith('manual_emergency_stop', { vehicleId: 'AGV-01' }, expect.any(Function));
+  expect(toasts()).toEqual(['1号機 の緊急停止: 運行管理システムから応答がありません']);
+});
+
+test('SAFETY-059 7 秒たってから返事が来たら、「応答がありません」と知らせたあとに、「1号機 に緊急停止を送信しました」と知らせる', async () => {
+  const done = estop('AGV-01');
+  await vi.advanceTimersByTimeAsync(5000);
+  await done;
+  expect(toasts()).toEqual(['1号機 の緊急停止: 運行管理システムから応答がありません']);
+
+  await vi.advanceTimersByTimeAsync(2000);
+  ack?.({ ok: true });
+
+  expect(toasts()).toEqual(['1号機 の緊急停止: 運行管理システムから応答がありません', '1号機 に緊急停止を送信しました']);
+});
+
+test('5 秒より前に返事が来たら、「送信しました」だけを知らせ、あとから「応答がありません」とは知らせない', async () => {
+  const done = estop('AGV-01');
+  await vi.advanceTimersByTimeAsync(1000);
+  ack?.({ ok: true });
+  await done;
+  expect(toasts()).toEqual(['1号機 に緊急停止を送信しました']);
+
+  // 知らせは 4 秒で消えるので、そのあとに何も出ないことを見る
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(toasts()).toEqual([]);
+});

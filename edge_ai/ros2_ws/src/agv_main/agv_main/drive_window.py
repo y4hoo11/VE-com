@@ -230,7 +230,14 @@ def main(argv=None) -> None:
             lbl_safety.config(text="安全ガード: ラズパイから届いていない（Zenoh・start_robot.sh を確認）", fg="#c00")
         r = info["robot"]
         if r and now - info["robot_t"] < 3.0:
-            lbl_robot.config(text=f"ESP32 {'OK' if r.get('esp32') else 'NG'}  LiDAR {r.get('lidarHz')}Hz  {r.get('fw', '')}")
+            line = f"ESP32 {'OK' if r.get('esp32') else 'NG'}  LiDAR {r.get('lidarHz')}Hz  {r.get('fw', '')}"
+            ac = r.get("autocal")
+            if ac:   # 走りながらの自動補正（ラズパイの autocal）
+                steer = f"{ac['maxSteerDeg']}°" if ac.get("maxSteerDeg") else "まだ"
+                line += (f"\n自動補正: 速さ 前×{ac['speedScaleFwd']} 後×{ac['speedScaleRev']}  舵角 {steer}"
+                         f"  LiDAR の重ね合わせ {'-' if ac.get('laserOk') is None else int(ac['laserOk'] * 100)}%"
+                         + ("" if ac.get("imuSignOk", True) else "  ⚠ ジャイロの向きが逆"))
+            lbl_robot.config(text=line, justify="left")
         root.after(int(1000 / RATE_HZ), tick)
 
     def close():
