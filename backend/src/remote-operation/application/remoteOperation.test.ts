@@ -7,18 +7,24 @@ import { makeSendVehicleCommand } from './sendVehicleCommand';
 import type { RemoteOperationEvent } from './events';
 import type { RemoteLogEvent } from './ports';
 
-function world(opts: { status?: VehicleStatus | null; tasks?: number; recoverable?: boolean; connected?: boolean } = {}) {
+function world(opts: { status?: VehicleStatus | null; tasks?: number; recoverable?: boolean; connected?: boolean; pendingMove?: boolean | null } = {}) {
   let now = 1_000_000;
   const sent: [string, number, number][] = [];
   const commands: unknown[] = [];
   const logs: RemoteLogEvent[] = [];
   const events: RemoteOperationEvent[] = [];
   const sessions = new Map<string, DriveSession>();
-  const state = { status: (opts.status === undefined ? 'IDLE' : opts.status) as VehicleStatus | null, tasks: opts.tasks ?? 0, recoverable: opts.recoverable ?? false };
+  const state = {
+    status: (opts.status === undefined ? 'IDLE' : opts.status) as VehicleStatus | null,
+    tasks: opts.tasks ?? 0,
+    recoverable: opts.recoverable ?? false,
+    pendingMove: (opts.pendingMove ?? null) as boolean | null,
+  };
   const deps = {
     sessions: { get: (id: string) => sessions.get(id), set: (s: DriveSession) => void sessions.set(s.vehicleId, s), delete: (id: string) => void sessions.delete(id), all: () => [...sessions.values()] },
     vehicles: { findStatus: async () => state.status, countActiveTasks: async () => state.tasks },
     emergency: { allowsRecovery: async () => state.recoverable, hasLatched: () => false },
+    moves: { pendingMove: () => state.pendingMove },
     map: { activeMapId: async () => 'demo_map', hasWaypoint: (_m: string, name: string) => name !== 'Dock-Z' },
     commands: {
       isConnected: () => opts.connected ?? true,
@@ -51,7 +57,7 @@ describe('手動操縦（manualDrive）', () => {
     expect(m.isUserDriving('u1')).toBe(false);
   });
 
-  test('動いている最中に 0.6 秒より長く途切れたら止める（操縦は続き、記録は残さない）', async () => {
+  test('REMOTE-041 動いている最中に 600 ミリ秒より長く途切れたら、800 ミリ秒までに止まる指示を1回だけ送る（操縦は続き、記録は残さない）', async () => {
     const w = world();
     const m = makeManualDrive(w.deps);
     await m.drive(driver(), { vehicleId: 'A', linear: 0.2, angular: 0 });
@@ -69,7 +75,22 @@ describe('手動操縦（manualDrive）', () => {
     expect(w.logs).toEqual([{ kind: 'DRIVE_STARTED', actorName: '太郎' }]);
   });
 
-  test('3分より長く何も操作が無ければ、操縦を終わりにする', async () => {
+  test('REMOTE-041 見回り（200 ミリ秒ごと。remote-operation/inbound/manualDriveWatcher.ts）が最も遅く回っても、最後の指示から 800 ミリ秒で止まる指示を送る', async () => {
+    const w = world();
+    const m = makeManualDrive(w.deps);
+    await m.drive(driver(), { vehicleId: 'A', linear: 0.2, angular: 0 });
+    // 見回りが、最後の指示とちょうど同じ時刻から 200 ミリ秒ごとに回る（600 ミリ秒ちょうどの回ではまだ止めない）
+    for (let t = 200; t <= 600; t += 200) {
+      w.advance(200);
+      m.checkTimeouts();
+    }
+    expect(w.sent).toEqual([['A', 0.2, 0]]);
+    w.advance(200); // 800 ミリ秒
+    m.checkTimeouts();
+    expect(w.sent).toEqual([['A', 0.2, 0], ['A', 0, 0]]);
+  });
+
+  test('REMOTE-042 180000 ミリ秒より長く何も操作が無ければ、180200 ミリ秒までに止めて、操縦を終えて記録し、操縦の終わりを知らせる（自動割り当てが走る）', async () => {
     const w = world();
     const m = makeManualDrive(w.deps);
     await m.begin(driver(), { vehicleId: 'A' });
@@ -82,6 +103,83 @@ describe('手動操縦（manualDrive）', () => {
     expect(w.sent).toEqual([['A', 0, 0]]);
     expect(w.logs.at(-1)).toEqual({ kind: 'DRIVE_ENDED', actorName: '太郎', reason: { code: 'IDLE_TIMEOUT' } });
     expect(w.events).toEqual([{ type: 'ManualDriveEnded', vehicleId: 'A' }]);
+  });
+
+  test('REMOTE-042 見回り（200 ミリ秒ごと）が最も遅く回っても、始めてから 180200 ミリ秒で操縦を終える', async () => {
+    const w = world();
+    const m = makeManualDrive(w.deps);
+    await m.begin(driver(), { vehicleId: 'A' });
+    w.advance(180000); // 180000 ミリ秒ちょうどの回ではまだ終えない
+    m.checkTimeouts();
+    expect(m.isDriving('A')).toBe(true);
+    w.advance(200);
+    m.checkTimeouts();
+    expect(m.isDriving('A')).toBe(false);
+    expect(w.sent).toEqual([['A', 0, 0]]);
+  });
+
+  test.each([
+    ['通信断', 'OFFLINE', { code: 'VEHICLE_OFFLINE' }],
+    ['異常停止中', 'ERROR', { code: 'VEHICLE_IN_EMERGENCY' }],
+  ] as const)('REMOTE-064 操縦の途中で車両が%sになったら、次の速さを待たずに止めて、操縦を終えて理由を記録し、操縦の終わりを知らせる', async (_label, status, refusal) => {
+    const w = world();
+    const m = makeManualDrive(w.deps);
+    await m.begin(driver(), { vehicleId: 'A' });
+    w.state.status = status;
+    await m.vehicleChanged('A');
+    expect(m.isDriving('A')).toBe(false);
+    expect(w.sent).toEqual([['A', 0, 0]]);
+    expect(w.logs.at(-1)).toEqual({ kind: 'DRIVE_ENDED', actorName: '太郎', reason: { code: 'REFUSED', refusal } });
+    expect(w.events).toEqual([{ type: 'ManualDriveEnded', vehicleId: 'A' }]);
+  });
+
+  test('車両の状態が変わっても、自動で戻る異常・待機中なら操縦は続く。操縦していない車両には何もしない', async () => {
+    const w = world();
+    const m = makeManualDrive(w.deps);
+    await m.vehicleChanged('A');
+    await m.begin(driver(), { vehicleId: 'A' });
+    w.state.status = 'ERROR';
+    w.state.recoverable = true;
+    await m.vehicleChanged('A');
+    w.state.status = 'IDLE';
+    await m.vehicleChanged('A');
+    expect(m.isDriving('A')).toBe(true);
+    expect(w.sent).toEqual([]);
+    expect(w.events).toEqual([]);
+  });
+
+  test('車両の状態を読んでいる間に操縦をやめていたら、もう一度は終えない', async () => {
+    const w = world();
+    const m = makeManualDrive(w.deps);
+    await m.begin(driver(), { vehicleId: 'A' });
+    w.state.status = 'OFFLINE';
+    const checking = m.vehicleChanged('A');
+    m.finish('s1', { vehicleId: 'A' });
+    await checking;
+    expect(w.sent).toEqual([['A', 0, 0]]);
+    expect(w.logs.filter((l) => l.kind === 'DRIVE_ENDED')).toEqual([{ kind: 'DRIVE_ENDED', actorName: '太郎', reason: null }]);
+  });
+
+  test('車両の状態を読んでいる間に、ほかの画面が操縦を始め直していたら、その操縦は終えない', async () => {
+    const w = world();
+    const m = makeManualDrive(w.deps);
+    await m.begin(driver(), { vehicleId: 'A' });
+    w.state.status = 'OFFLINE';
+    const checking = m.vehicleChanged('A');
+    m.finish('s1', { vehicleId: 'A' });
+    w.state.status = 'IDLE';
+    await m.begin(driver({ screenId: 's2' }), { vehicleId: 'A' });
+    await checking;
+    expect(m.isDriving('A')).toBe(true);
+  });
+
+  test('REMOTE-076 地点へ移動・ホームへ戻るの途中なら、操縦を始めさせず、何も送らず、記録もしない', async () => {
+    const w = world({ pendingMove: true });
+    const m = makeManualDrive(w.deps);
+    expect(await m.begin(driver(), { vehicleId: 'A' })).toEqual({ ok: false, refusal: { code: 'VEHICLE_MOVING' } });
+    expect(m.isDriving('A')).toBe(false);
+    expect(w.sent).toEqual([]);
+    expect(w.logs).toEqual([]);
   });
 
   test('止める指示（0）で、操作の時刻を新しくする', async () => {
