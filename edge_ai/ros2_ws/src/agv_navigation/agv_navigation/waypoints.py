@@ -99,7 +99,7 @@ class MapWaypoints:
     運行管理システムから届いた一覧（agv/config/waypoints/<地図名>）があればそれを、無ければ地図のための地点のファイル
     （config/waypoints/<地図名>.yaml）を使う。どちらも無い地図には、地点は無い（運行管理システムの MAP-021 と同じ）。
     届いた一覧は地図ごとに覚え、使っている地図のものは「入れ替え待ち」にする。入れ替えるのは止まってから（MAP-054）か、
-    地点名を使う命令が届いたとき（MAP-106。状態遷移表は spec/map/states/vehicle-waypoints.md）。
+    地点名を使う命令が届いたとき（MAP-106。状態遷移表は spec/fleet-monitoring/states/vehicle.md）。
     """
 
     def __init__(self, file_for):
