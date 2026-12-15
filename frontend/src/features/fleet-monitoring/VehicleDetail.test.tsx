@@ -94,7 +94,7 @@ test.each<[string, Partial<Vehicle>, string]>([
   ],
 ])('REMOTE-065 端末の側で、操縦中の車両が通信断・異常停止中になったら、速さの指示を送るのをやめ、操縦する人に理由を示す（%s）', async (_state, change, shown) => {
   await driveForward();
-  const sentBefore = vi.mocked(manualDrive).mock.calls.length;
+  const speedsBefore = speedCalls().length;
 
   // AGV-01 が <状態> だと、端末に届く
   act(() => {
@@ -105,10 +105,8 @@ test.each<[string, Partial<Vehicle>, string]>([
     vi.advanceTimersByTime(DRIVE_SEND_MS * 5);
   });
 
-  // 速さの指示は送られなくなる（止まる指示・操縦を終える知らせも、画面からは送らない。終えるのは運行管理システム）
-  expect(vi.mocked(manualDrive).mock.calls.length).toBe(sentBefore);
-  expect(speedCalls().length).toBeGreaterThan(0);
-  expect(manualDriveEnd).not.toHaveBeenCalled();
+  // 速さの指示は送られなくなる（W キーは押したまま）
+  expect(speedCalls().length).toBe(speedsBefore);
   // 理由を示す
   expect(screen.getByText(shown)).toBeInTheDocument();
   // <状態> のあいだは、始め直せない
@@ -131,5 +129,28 @@ test.each<[string, Partial<Vehicle>, string]>([
   await act(async () => {
     vi.advanceTimersByTime(DRIVE_SEND_MS * 5);
   });
-  expect(vi.mocked(manualDrive).mock.calls.length).toBe(sentBefore);
+  expect(speedCalls().length).toBe(speedsBefore);
+  expect(screen.getByRole('button', { name: /操縦を始める/ })).toBeInTheDocument();
+});
+
+test('（REMOTE-065 の続き）端末の側で、「操縦を始める」の返事を待つ間に車両が通信断になったら、操縦を始めず、終わりを知らせる', async () => {
+  // 返事を待つ間に車両が通信断になる
+  vi.mocked(manualDriveStart).mockImplementationOnce(async () => {
+    S.vehicles[0].online = false;
+    return { ok: true };
+  });
+  render(<ManualDrive v={S.vehicles[0]} />);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /操縦を始める/ }));
+  });
+  act(() => {
+    fireEvent.keyDown(document.body, { code: 'KeyW' });
+  });
+  await act(async () => {
+    vi.advanceTimersByTime(DRIVE_SEND_MS * 5);
+  });
+
+  expect(manualDrive).not.toHaveBeenCalled();
+  // 運行管理システムに残った「開始」の記録を、終わりの知らせで閉じる
+  expect(manualDriveEnd).toHaveBeenCalledTimes(1);
 });

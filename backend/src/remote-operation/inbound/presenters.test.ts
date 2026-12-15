@@ -33,8 +33,6 @@ test('REMOTE-062 車両との通信網につながっていないときに速さ
   // 前へ 0.2 m/s の速さの指示が届く → 応答は「届いていない」
   const ack = presentDriveResult(await m.drive(tanaka, { vehicleId: 'AGV-01', linear: 0.2, angular: 0 }));
   expect(ack).toEqual({ ok: false, error: '車両との通信網につながっていないため、操縦の命令が車両に届いていません' });
-  // 画面が示す文（「手動操縦を止めました: 」＋応答の文）
-  expect(`手動操縦を止めました: ${ack.error}`).toBe('手動操縦を止めました: 車両との通信網につながっていないため、操縦の命令が車両に届いていません');
 
   // 端末の側で操縦を終える（操縦をやめる知らせ）→ 手動操縦中でなくなり、終了を記録する
   expect(presentDriveResult(m.finish('s-1', { vehicleId: 'AGV-01' }))).toEqual({ ok: true });
