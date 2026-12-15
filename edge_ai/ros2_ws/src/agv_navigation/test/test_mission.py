@@ -19,7 +19,7 @@ from agv_navigation.mission import (CHARGING, ERROR, IDLE, NAV_ACTIVE, NAV_CANCE
                                     NAV_SUCCEEDED, OFFLINE, RUNNING, MissionLogic)
 from agv_navigation.waypoints import MapWaypoints, Pose2D, WaypointBook, parse_pose  # noqa: E402
 
-WAYPOINTS = ROOT / "config" / "waypoints.yaml"
+WAYPOINTS = ROOT / "config" / "waypoints" / "demo_map.yaml"
 CFG = {
     "tasks": {"wait_mode": "timer", "load_wait_s": 1.0, "unload_wait_s": 1.0, "return_home_after_task": False,
               "home_waypoint": "Home", "progress_publish_s": 2.0},
@@ -357,9 +357,9 @@ class TestMapWaypoints(unittest.TestCase):
         book, _ = self.mw.book_for("warehouse_a")
         self.assertEqual(self.names(book), self.names(WaypointBook(self.files["warehouse_a"])))
 
-    def test_map_without_file_has_no_waypoints_and_ignores_common_file(self):
-        # demo_map には地図のための地点のファイルが無い。共通の waypoints.yaml（見本）は使わない（MAP-021 と同じ）
-        book, _ = self.mw.book_for("demo_map")
+    def test_map_without_file_has_no_waypoints(self):
+        # admin_b1 には地図のための地点のファイルが無い（MAP-021 と同じ）
+        book, _ = self.mw.book_for("admin_b1")
         self.assertEqual(book.items, [])
 
     def test_stopped_vehicle_swaps_right_away_and_uses_new_waypoint(self):
@@ -429,9 +429,9 @@ class TestCheckWaypoints(unittest.TestCase):
         self.assertEqual(check_waypoints.main(["--map", str(ROOT / "maps" / "demo_map.yaml"),
                                                "--waypoints", str(WAYPOINTS)]), 0)
 
-    def test_map_without_own_file_does_not_use_common_file(self):
-        # 車両と同じく、共通の waypoints.yaml（見本）には逃げない
-        self.assertEqual(check_waypoints.main(["--map", str(ROOT / "maps" / "demo_map.yaml")]), 1)
+    def test_map_without_own_file_has_no_waypoints(self):
+        # 車両と同じく、地図のための地点のファイルが無ければ、地点は無い（admin_b1）
+        self.assertEqual(check_waypoints.main(["--map", str(ROOT / "maps" / "admin_b1.yaml")]), 1)
 
 
 if __name__ == "__main__":

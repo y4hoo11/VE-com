@@ -173,5 +173,5 @@ import { taskProgressService } from './taskProgressService';   // ★追加
 
 - `mqttService.ts` の emergency 受信で `prisma.vehicle.update` を使っていますが、
   まだ DB に無い車両 ID だとエラーになります。`upsert` にするか、先に telemetry が届くのを待つ形にすると安全です。
-- `seed.ts` の地点名（`A13` → `2`）は PC1 の `waypoints.yaml` に登録済みです（`2` は Station-2 の別名）。
+- `seed.ts` の地点名（`A13` → `2`）は PC1 の demo_map の地点のファイル（`config/waypoints/demo_map.yaml`）に登録済みです（`2` は Station-2 の別名）。
   TaskPanel の既定値 `Dock-A` → `Station-1` も登録済みです。

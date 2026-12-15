@@ -176,7 +176,7 @@ class MissionManager(Node):
         self.create_timer(0.1, self._tick)
 
     def _waypoints_file(self, map_id: str) -> str | None:
-        """地図のための地点のファイル。無ければ None（共通の config/waypoints.yaml は見本なので使わない。MAP-021 と同じ）"""
+        """地図のための地点のファイル。無ければ None（その地図には地点が無い。MAP-021 と同じ）"""
         per_map = self._share_file("config", "waypoints", f"{map_id}.yaml")
         return per_map if os.path.isfile(per_map) else None
 

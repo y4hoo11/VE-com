@@ -60,7 +60,7 @@ export function pixelToWorld(map: MapInfo, px: number, py: number): { x: number;
   };
 }
 
-/** 地点（agv_navigation/config/waypoints.yaml の1件） */
+/** 地点（agv_navigation/config/waypoints/<地図名>.yaml の1件） */
 export interface Waypoint {
   name: string;           // "Dock-A"（startLocation / targetLocation に書く名前）
   x: number;              // m

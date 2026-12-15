@@ -1,4 +1,4 @@
-"""地点（waypoints.yaml）と姿勢の小物（ROS に依存しない）。"""
+"""地点（config/waypoints/<地図名>.yaml）と姿勢の小物（ROS に依存しない）。"""
 from __future__ import annotations
 
 import math
@@ -97,8 +97,7 @@ class MapWaypoints:
     """地図ごとの地点（MAP-053〜055）。
 
     運行管理システムから届いた一覧（agv/config/waypoints/<地図名>）があればそれを、無ければ地図のための地点のファイル
-    （config/waypoints/<地図名>.yaml）を使う。どちらも無い地図には、地点は無い（共通の config/waypoints.yaml は使わない。
-    運行管理システムの MAP-021 と同じ）。
+    （config/waypoints/<地図名>.yaml）を使う。どちらも無い地図には、地点は無い（運行管理システムの MAP-021 と同じ）。
     届いた一覧は地図ごとに覚え、使っている地図のものは「入れ替え待ち」にする。入れ替えるのは止まってから（MAP-054）。
     """
 
