@@ -6,6 +6,8 @@
 //        （列で待たせると、あとから届いた緊急停止で立てたラッチを、前に届いた報告が消してしまうため。docs/architecture.md の 11.1）
 //   write   … 車両ごとの列の中で呼ぶ（まだ始まっていない古い報告は捨てられ、最新の1件だけが走る）
 //     3. 今の状態を読み、domain で決めて写す（無ければ登録する）。前の shared/mqttService.ts と同じく、トランザクションにしない
+//        入っていない項目は前の値のまま（FLEET-110）。電池は 0〜100 に丸める（FLEET-081）
+//        最後に届いた時刻は、状態の入った報告（自律走行PC から）のときだけ今にする。車体の安全装置からの状態の入っていない報告は、値を写すだけ（FLEET-083・005）
 //        解除の操作が要る異常を覚えている異常停止中の車両が異常以外を知らせたら、異常停止中のままにし、続けて届く間は1回だけ記録に残す（FLEET-009）
 //     4. 画面に写しを知らせる → 通信断から戻したら記録に残す → 状態が変わったら知らせる（自動割り当てのやり直し）
 import { pendingMoveFromTelemetry, statusForNewVehicle, telemetryClearsEmergency, telemetryStatusUpdate } from '@ve-con/domain';
@@ -27,6 +29,11 @@ export interface ReceiveTelemetry {
 }
 
 const num = (v: unknown) => (typeof v === 'number' ? v : undefined);
+/** 電池の値を 0〜100 に丸める（範囲の外の 150・-5 などが届いても、そのまま保存しない。FLEET-081） */
+const battery = (v: unknown) => {
+  const n = num(v);
+  return n === undefined ? undefined : Math.min(100, Math.max(0, n));
+};
 
 export function makeReceiveTelemetry(deps: {
   vehicles: TelemetryWriter;
@@ -49,20 +56,22 @@ export function makeReceiveTelemetry(deps: {
       const now = deps.clock.now();
       const prev = await deps.vehicles.findStatus(vehicleId);
       const update = telemetryStatusUpdate(prev, m.status, deps.emergency.hasLatched(vehicleId));
+      // 状態の入った報告か（異常停止中のままにしたときも、状態は入っている）
+      const hasStatus = update.next !== undefined || update.keptInEmergency;
       const vehicle = await deps.vehicles.upsertFromTelemetry(
         vehicleId,
         {
-          batteryLevel: num(m.battery),
+          batteryLevel: battery(m.battery),
           status: update.next,
           currentX: num(m.x),
           currentY: num(m.y),
           currentTheta: num(m.theta),
           currentMapId: m.mapId || undefined,
-          lastHeartbeat: now,
+          lastHeartbeat: hasStatus ? now : undefined,
         },
         {
           name: m.name || vehicleId,
-          batteryLevel: num(m.battery) ?? 100,
+          batteryLevel: battery(m.battery) ?? 100,
           status: statusForNewVehicle(m.status),
           currentX: m.x || 0,
           currentY: m.y || 0,
