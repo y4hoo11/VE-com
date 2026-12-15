@@ -1,6 +1,6 @@
 // auth/application/manageUsers.ts
 // 利用者の管理（一覧・追加・変更・削除。管理者だけ。役割は入口の HTTP のルートで確かめる）と、自分の情報・パスワードの変更。前は auth/userController.ts。
-// 管理者が1人もいなくなる操作は断る（誰も管理できなくなるため）
+// 管理者が1人もいなくなる操作は断る（誰も管理できなくなるため）。ほぼ同時に来ても、確かめと書き換えを1つずつ順に行う（AUTH-029）
 import { isRole, isValidPassword, readEmail, readUsername } from './userInput';
 import type { AuthNotifier, Passwords, PublicUser, Role, UserChange, Users, DuplicateField } from './ports';
 
@@ -27,8 +27,8 @@ type UserBody = { username?: unknown; email?: unknown; role?: unknown; password?
 export function makeManageUsers(deps: { users: Users; passwords: Passwords; notifier: AuthNotifier }) {
   const { users, passwords, notifier } = deps;
 
-  const isLastAdmin = async (userId: string) => {
-    const admins = await users.adminIds();
+  const isLastAdmin = async (from: Users, userId: string) => {
+    const admins = await from.adminIds();
     return admins.length === 1 && admins[0] === userId;
   };
 
@@ -70,29 +70,38 @@ export function makeManageUsers(deps: { users: Users; passwords: Passwords; noti
         change.passwordHash = await passwords.hash(body.password);
       }
 
-      const currentRole: Role | null = await users.findRole(id);
-      if (!currentRole) return refused('USER_NOT_FOUND');
-      const roleChanged = change.role !== undefined && change.role !== currentRole;
-      if (roleChanged && id === actorId) return refused('OWN_ROLE');
-      if (roleChanged && currentRole === 'ADMIN' && (await isLastAdmin(id))) return refused('LAST_ADMIN_ROLE');
-
-      const result = await users.update(id, change);
-      if (result.kind === 'duplicate') return result;
+      // 確かめてから書き換えるまでを、管理者を減らすほかの操作と1つずつ順に行う（AUTH-029）
+      const outcome = await users.withAdminsLocked(async (locked): Promise<UserResult<PublicUser> & { roleChanged?: boolean }> => {
+        const currentRole: Role | null = await locked.findRole(id);
+        if (!currentRole) return refused('USER_NOT_FOUND');
+        const roleChanged = change.role !== undefined && change.role !== currentRole;
+        if (roleChanged && id === actorId) return refused('OWN_ROLE');
+        if (roleChanged && currentRole === 'ADMIN' && (await isLastAdmin(locked, id))) return refused('LAST_ADMIN_ROLE');
+        const result = await locked.update(id, change);
+        if (result.kind === 'duplicate') return result;
+        return { kind: 'done', value: result.user, roleChanged };
+      });
+      if (outcome.kind !== 'done') return outcome;
       notifier.usersChanged();
-      if (roleChanged) notifier.disconnectUser(id);
-      return { kind: 'done', value: result.user };
+      if (outcome.roleChanged) notifier.disconnectUser(id);
+      return { kind: 'done', value: outcome.value };
     },
 
     /** 作成したタスク・変更した設定は残る（作成者・変更者の欄が空になる）。ログイン中なら、すぐにログイン画面へ戻す */
     async remove(actorId: string | undefined, id: string): Promise<UserResult<null>> {
       if (id === actorId) return refused('DELETE_SELF');
-      const role = await users.findRole(id);
-      if (!role) return refused('USER_NOT_FOUND');
-      if (role === 'ADMIN' && (await isLastAdmin(id))) return refused('LAST_ADMIN_DELETE');
-      await users.delete(id);
+      // 管理者2人がほぼ同時に互いを削除しても、後の削除は先の削除のあとの管理者の数で確かめる（AUTH-029）
+      const outcome = await users.withAdminsLocked(async (locked): Promise<UserResult<null>> => {
+        const role = await locked.findRole(id);
+        if (!role) return refused('USER_NOT_FOUND');
+        if (role === 'ADMIN' && (await isLastAdmin(locked, id))) return refused('LAST_ADMIN_DELETE');
+        await locked.delete(id);
+        return { kind: 'done', value: null };
+      });
+      if (outcome.kind !== 'done') return outcome;
       notifier.usersChanged();
       notifier.disconnectUser(id);
-      return { kind: 'done', value: null };
+      return outcome;
     },
 
     /** ログイン中の利用者（メールアドレス・登録日も含む） */
