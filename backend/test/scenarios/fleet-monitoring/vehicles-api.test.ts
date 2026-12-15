@@ -10,7 +10,7 @@ const world = setupScenario();
 
 const ERROR_ID = '車両IDは「AGV-数字2桁」の形にしてください（例: AGV-05）';
 const ERROR_NAME = '表示名は1〜50文字で入力してください';
-const ERROR_CAMERA = 'カメラの映像の場所は http:// か https:// で始まる形にしてください';
+const ERROR_CAMERA = 'カメラの URL は http:// か https:// で始まる形にしてください';
 const ERROR_FORBIDDEN = 'この操作を行う権限がありません';
 const OFFLINE_AFTER_MS = 5000;
 
@@ -18,7 +18,7 @@ const vehicle = (id: string) => testDb().vehicle.findUnique({ where: { id } });
 
 // ---- 登録 ----
 
-test('（今の動き）車両の登録：ID を大文字にそろえ、カメラの映像の場所も入れて、通信断で登録し、画面に知らせる', async () => {
+test('（今の動き）車両の登録：ID を大文字にそろえ、カメラの URL も入れて、通信断で登録し、画面に知らせる', async () => {
   const admin = await world.api.loginAs('ADMIN');
   const screen = await world.openScreen(admin);
   const res = await admin.post<Record<string, unknown>>('/vehicles', { id: ' agv-12 ', name: ' 12号機 ', cameraUrl: 'http://cam.local/1', camera2Url: '' });
@@ -32,8 +32,8 @@ test.each([
   ['ID が無い', { name: 'x' }, ERROR_ID],
   ['表示名が空', { id: 'AGV-13', name: '  ' }, ERROR_NAME],
   ['表示名が長すぎる', { id: 'AGV-13', name: 'あ'.repeat(51) }, ERROR_NAME],
-  ['カメラの映像の場所の形が違う', { id: 'AGV-13', name: 'x', cameraUrl: 'ftp://x' }, ERROR_CAMERA],
-  ['2つ目のカメラの映像の場所が文字でない', { id: 'AGV-13', name: 'x', camera2Url: 3 }, ERROR_CAMERA],
+  ['カメラの URL の形が違う', { id: 'AGV-13', name: 'x', cameraUrl: 'ftp://x' }, ERROR_CAMERA],
+  ['2つ目のカメラの URL が文字でない', { id: 'AGV-13', name: 'x', camera2Url: 3 }, ERROR_CAMERA],
 ])('（今の動き）車両の登録：%s なら 400', async (_label, body, error) => {
   const admin = await world.api.loginAs('ADMIN');
   expect(await admin.post('/vehicles', body)).toEqual({ status: 400, body: { error } });
@@ -73,7 +73,7 @@ test('（今の動き）車両の一覧は ID の順、1台はタスク（新し
 
 // ---- 編集 ----
 
-test('（今の動き）車両の編集：表示名と、送られたカメラの映像の場所だけを変え、画面に知らせる', async () => {
+test('（今の動き）車両の編集：表示名と、送られたカメラの URL だけを変え、画面に知らせる', async () => {
   await givenVehicle({ id: 'AGV-18', name: '旧名', cameraUrl: 'http://cam/1', camera2Url: 'http://cam/2' });
   const admin = await world.api.loginAs('ADMIN');
   const screen = await world.openScreen(admin);

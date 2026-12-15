@@ -35,7 +35,7 @@ test('FLEET-104 登録されていない車両を変更しようとしたら、�
   expect(await testDb().vehicle.findUnique({ where: { id } })).toBeNull();
 });
 
-test('FLEET-105 変更の頼みにカメラの映像の場所が入っていなければ、カメラの映像の場所は変えない', async () => {
+test('FLEET-105 変更の頼みにカメラの URL が入っていなければ、カメラの URL は変えない', async () => {
   const id = 'AGV-65';
   const cameraUrl = 'http://agv-pi.local:8090/stream.mjpg';
   await givenVehicle({ id, name: '1号機', cameraUrl });
@@ -145,15 +145,15 @@ test.each([
   expect(await logsOf(id)).toEqual([]);
 });
 
-const CAMERA_REFUSAL = 'カメラの映像の場所は http:// か https:// で始まる形にしてください';
+const CAMERA_REFUSAL = 'カメラの URL は http:// か https:// で始まる形にしてください';
 const NAME_REFUSAL = '表示名は1〜50文字で入力してください';
 
 test.each([
   ['表示名が空', { name: '' }, NAME_REFUSAL, 'AGV-74'],
   ['表示名が空白3文字「   」', { name: '   ' }, NAME_REFUSAL, 'AGV-75'],
   ['表示名が51文字', { name: 'あ'.repeat(51) }, NAME_REFUSAL, 'AGV-76'],
-  ['1つ目のカメラの映像の場所が「camera.local」', { name: '5号機', cameraUrl: 'camera.local' }, CAMERA_REFUSAL, 'AGV-77'],
-  ['2つ目のカメラの映像の場所が「http://」で始まる301文字', { name: '5号機', camera2Url: 'http://' + 'a'.repeat(294) }, CAMERA_REFUSAL, 'AGV-78'],
+  ['1つ目のカメラの URL が「camera.local」', { name: '5号機', cameraUrl: 'camera.local' }, CAMERA_REFUSAL, 'AGV-77'],
+  ['2つ目のカメラの URL が「http://」で始まる301文字', { name: '5号機', camera2Url: 'http://' + 'a'.repeat(294) }, CAMERA_REFUSAL, 'AGV-78'],
 ])('FLEET-062 %s なら、断り、登録しない', async (_label, input, refusal, id) => {
   const admin = await world.api.loginAs('ADMIN', 'admin');
 
@@ -162,8 +162,8 @@ test.each([
 });
 
 test.each([
-  ['表示名を入れず、1つ目のカメラの映像の場所だけを「http://agv-pi.local:8090/stream.mjpg」', { cameraUrl: 'http://agv-pi.local:8090/stream.mjpg' }, NAME_REFUSAL, 'AGV-72'],
-  ['表示名「北棟1号機」、1つ目のカメラの映像の場所「camera.local」', { name: '北棟1号機', cameraUrl: 'camera.local' }, CAMERA_REFUSAL, 'AGV-73'],
+  ['表示名を入れず、1つ目のカメラの URL だけを「http://agv-pi.local:8090/stream.mjpg」', { cameraUrl: 'http://agv-pi.local:8090/stream.mjpg' }, NAME_REFUSAL, 'AGV-72'],
+  ['表示名「北棟1号機」、1つ目のカメラの URL「camera.local」', { name: '北棟1号機', cameraUrl: 'camera.local' }, CAMERA_REFUSAL, 'AGV-73'],
 ])('FLEET-103 %s で変更する頼みは断り、何も変えない', async (_label, input, refusal, id) => {
   await givenVehicle({ id, name: '1号機' });
   const admin = await world.api.loginAs('ADMIN', 'admin');
