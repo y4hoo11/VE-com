@@ -1,7 +1,12 @@
-// 地図でマーカーを選ぶ・選ぶのをやめる、置こうとしている地点を描く（端末の側。画面の操作なので仕様のシナリオは無い）
-import { beforeAll, describe, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { setMapWaypoints } from '../../shared/store/map';
+// 地図でマーカーを選ぶ・選ぶのをやめる、置こうとしている地点を描く（端末の側。画面の操作なので仕様のシナリオは無い）。
+// 末尾は、車両から届いた予定の経路を描く・消す（spec/fleet-monitoring/vehicle-reports.feature の FLEET-084・111）
+import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { api } from '../../shared/api/api';
+import { socket } from '../../shared/api/socket';
+import type { Vehicle } from '../../shared/store/data';
+import { MAP, setMapWaypoints } from '../../shared/store/map';
+import { S, endSession, startSession } from '../../shared/store/store';
 import { MapView } from './MapView';
 
 const MARKERS = [{ id: 0, mount: 'wall' as const, x: -13.5, y: 1.0, yawDeg: 90 }];
@@ -79,5 +84,52 @@ describe('地点を足している・直しているとき', () => {
   test('置く場所をまだ選んでいなければ、何も描かない', () => {
     const { container } = render(<MapView mapKey="wp" onPickPoint={() => undefined} waypointDraft={{ name: 'Dock-C', charger: false }} />);
     expect(drawn(container)).toBeEmptyDOMElement();
+  });
+});
+
+describe('予定の経路', () => {
+  /** 運行管理システムから、画面へ「経路が届いた」と知らせが来たことにする（Socket.IO の vehicle:path） */
+  const receivePath = (id: string, points: { x: number; y: number }[]) =>
+    act(() => {
+      for (const fn of socket.listeners('vehicle:path')) fn({ id, points, goal: points.at(-1) ?? null });
+    });
+  /** 地図の座標 [m] → 地図の絵の座標（MapView の geometry と同じ計算） */
+  const onSvg = (x: number, y: number) => `${(x - MAP.originX) * 100},${(MAP.originY + MAP.height - y) * 100}`;
+  const route = (container: HTMLElement) => container.querySelector('polyline');
+
+  function openMap() {
+    // ログインして、知らせを受け始める。運行管理システムへの問い合わせは、答えが返らないままにする（このテストでは使わない）
+    vi.spyOn(api, 'get').mockImplementation(() => new Promise(() => undefined));
+    startSession({ id: 'tanaka', username: 'tanaka', role: 'OPERATOR' }, () => undefined);
+    S.view.path = true; // 表示の設定「予定の経路」（初めは ON）
+    S.vehicles = [{ id: 'AGV-01', name: '1号機', x: -3, y: -0.8, theta: 0, status: 'RUNNING', online: true, mapId: null, paused: false, route: [], routeTotal: 0 } as unknown as Vehicle];
+    return render(<MapView mapKey="main" />).container;
+  }
+
+  afterEach(() => {
+    endSession();
+    vi.restoreAllMocks();
+  });
+
+  test('FLEET-084 車両から経路が届いたら、地図に、車両の今の位置からその経路を予定の経路として示す', () => {
+    const container = openMap();
+    expect(route(container)).toBeNull();
+
+    receivePath('AGV-01', [
+      { x: -1.5, y: 0 },
+      { x: 2.25, y: 1 },
+    ]);
+
+    expect(route(container)).toHaveAttribute('points', [onSvg(-3, -0.8), onSvg(-1.5, 0), onSvg(2.25, 1)].join(' '));
+  });
+
+  test('FLEET-111 車両から、点の無い経路が届いたら、地図の予定の経路を消す', () => {
+    const container = openMap();
+    receivePath('AGV-01', [{ x: 2.25, y: 1 }]);
+    expect(route(container)).not.toBeNull();
+
+    receivePath('AGV-01', []);
+
+    expect(route(container)).toBeNull();
   });
 });
