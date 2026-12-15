@@ -116,23 +116,37 @@ const KEY_OF: Record<string, DriveKey> = { KeyW: 'W', KeyA: 'A', KeyS: 'S', KeyD
 
 // 自動で戻る異常（自己位置を見失った・障害物で進めないなど。SAFETY-020）は、手で動かして立て直せるよう、操縦は許す
 
-function whyCannotDrive(v: Vehicle) {
+// 車両の側で操縦できなくなった（通信断・解除の要る異常停止中）理由
+function whyVehicleDown(v: Vehicle) {
   if (!v.online) return '通信断の車両は操縦できません';
   if (v.status === 'ERROR' && !(v.err && !v.err.latched && isRecoverableEmergencyCode(v.err.code))) {
     return '異常停止中は操縦できません（先に緊急状態を解除してください）';
   }
+  return null;
+}
+
+function whyCannotDrive(v: Vehicle) {
+  const down = whyVehicleDown(v);
+  if (down) return down;
   if (v.taskId) return 'タスクを実行中は操縦できません（先にタスクを中止してください）';
   if (v.mode === 'GOTO') return '地点へ移動中は操縦できません';
   return null;
 }
 
-function ManualDrive({ v }: { v: Vehicle }) {
+export function ManualDrive({ v }: { v: Vehicle }) {
   useStore();
   const [armed, setArmed] = useState(false);
   const [keys, setKeys] = useState<Set<DriveKey>>(new Set());
   const [linear, setLinear] = useState(LINEAR_DEFAULT);
   const [turn, setTurn] = useState(TURN_DEFAULT);
   const reason = whyCannotDrive(v);
+  // 操縦中に車両が通信断・異常停止中になったら、速さを送るのをやめて理由を示す（REMOTE-065）。
+  // 操縦を終えて記録するのは運行管理システム（REMOTE-064）なので、画面からは止まる指示も終わりの知らせも送らない。
+  // 「操縦中」の印も外す（車両が戻っても、始める操作をするまで操縦は始まらない）
+  if (armed && whyVehicleDown(v)) {
+    setArmed(false);
+    setKeys(new Set());
+  }
   const active = armed && !reason; // 車両が止められない状態になったら、操縦も自動で終わる
 
   // 送信ループから最新の値を読むための入れ物
@@ -194,6 +208,12 @@ function ManualDrive({ v }: { v: Vehicle }) {
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', release);
       document.removeEventListener('visibilitychange', hidden);
+      // 車両が通信断・異常停止中になって終わったときは、何も送らない（上の REMOTE-065。終えるのは運行管理システム）
+      const now = veh(v.id);
+      if (now && whyVehicleDown(now)) {
+        movingRef.current = false;
+        return;
+      }
       stop(); // 操縦をやめた・ページを離れたときも止める
       void manualDriveEnd(v.id); // 操縦の終わりをサーバーに知らせる（ログの「終了」はここで 1 回だけ）
     };
