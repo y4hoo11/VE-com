@@ -1,11 +1,11 @@
 # =====================================================================
-#  demo_map の地点（ウェイポイント）  ※座標は maps/demo_map.yaml（= Nav2 の map 座標） [m]
+#  練習用・シミュレーター用の地図 demo_map の地点（ウェイポイント）  ※座標は maps/demo_map.yaml（= Nav2 の map 座標） [m]
+#  - テスト（agv_navigation/test、運行管理システムのシナリオのテスト）も使う。実際の区画では使わない
+#    （その区画の地図のために config/waypoints/<地図名>.yaml を作るか、運行管理システムの地図の画面で登録する）
 #  - 地点は地図ごとに config/waypoints/<地図名>.yaml に書く。ファイルの無い地図には、地点は無い（MAP-021）
-#  - テスト（agv_navigation/test、運行管理システムのシナリオのテスト）も、demo_map の地点として使う
 #  - Web のタスクの startLocation / targetLocation にここの name か aliases を書く
 #  - theta_deg は到着時の向きの目安（車なので厳密には合わせません）
-#  - 実際の工場/倉庫の地図に変えたら、ここも測り直してください
-#    （ros2 run agv_navigation check_waypoints で全地点が走れる場所かチェックできます）
+#  - 直したら、ros2 run agv_navigation check_waypoints --map maps/demo_map.yaml で全地点が走れる場所かチェックできます
 # =====================================================================
 waypoints:
   - name: "Home"
