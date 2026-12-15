@@ -323,6 +323,17 @@ def test_届いた一覧はファイルより優先し_形のおかしい一覧�
     # 版が小さくても受け取る（DB を作り直すと 1 から数え直す）
     assert mm.receive({"mapId": "demo_map", "revision": 1, "markers": []}) == ("new", "demo_map")
     assert mm.for_map("demo_map") == {}
+    # 同じ版でも、中身が違えば受け取る（DB を作り直したあと、前と同じ版になったとき）
+    assert mm.receive({**WAREHOUSE_A, "mapId": "demo_map", "revision": 1}) == ("new", "demo_map")
+    assert sorted(mm.for_map("demo_map")) == [0, 1]
+
+
+def test_地図のファイルの形が正しくなければ_ValueError_で知らせる(tmp_path):
+    bad = tmp_path / "warehouse_b.yaml"
+    bad.write_text("markers:\n  - id: 0\n    mount: wall\n", encoding="utf-8")   # x・y が無い
+    mm = MapMarkers(lambda m: str(bad))
+    with pytest.raises(ValueError):
+        mm.for_map("warehouse_b")
 
 
 # MAP-075（走っている途中でもすぐ入れ替え、次に見つけたときから使う）

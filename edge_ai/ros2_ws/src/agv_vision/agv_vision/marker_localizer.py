@@ -39,7 +39,7 @@ from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 from std_msgs.msg import String
 from tf2_ros import Buffer, TransformListener
 
-from agv_main.ros_utils import PER_MAP_LATCHED, SENSOR, declare_tree, json_msg, parse_json, quat_to_yaw
+from agv_main.ros_utils import LATCHED, SENSOR, declare_tree, json_msg, parse_json, per_map_lists, quat_to_yaw
 
 from .aruco_core import ArucoLocalizer, MapMarkers, Pose2D, T_from_tf
 from .marker_correction import (Correction, CorrectionSettings, MarkerCorrector, correction_covariance,
@@ -159,7 +159,7 @@ class MarkerLocalizer(Node):
         self.create_subscription(CameraInfo, "camera/camera_info", self._on_info, SENSOR)
         self.create_subscription(PoseWithCovarianceStamped, "amcl_pose", self._on_amcl, 10)
         self.create_subscription(Odometry, "odom", self._on_odom, 10)
-        self.create_subscription(String, "agv/markers_config", self._on_markers, PER_MAP_LATCHED)
+        self.create_subscription(String, "agv/markers_config", self._on_markers, LATCHED)
         self.create_subscription(String, "agv/state", self._on_state, 10)
         self.pub_initial = self.create_publisher(PoseWithCovarianceStamped, "initialpose", 10)
         self.pub_vision = self.create_publisher(String, "agv/vision", 10)
@@ -233,11 +233,12 @@ class MarkerLocalizer(Node):
 
     def _on_markers(self, msg: String) -> None:
         """届いたマーカーの位置の一覧。使っている地図のものなら、走っている途中でもすぐ入れ替える（MAP-075）"""
-        got, map_id = self.map_markers.receive(parse_json(msg))
-        if got == "bad":
-            self.get_logger().warn(f"地図 {map_id or '?'} のマーカーの位置の一覧の形が正しくないので、使いません")
-        elif got == "new" and map_id == self.map_id:
-            self._use_markers()
+        for data in per_map_lists(parse_json(msg)):   # すべての地図の最新がまとめて届く
+            got, map_id = self.map_markers.receive(data)
+            if got == "bad":
+                self.get_logger().warn(f"地図 {map_id or '?'} のマーカーの位置の一覧の形が正しくないので、使いません")
+            elif got == "new" and map_id == self.map_id:
+                self._use_markers()
 
     def _on_state(self, msg: String) -> None:
         map_id = str(parse_json(msg).get("mapId") or "")
@@ -246,7 +247,11 @@ class MarkerLocalizer(Node):
             self._use_markers()
 
     def _use_markers(self) -> None:
-        markers = self.map_markers.for_map(self.map_id)
+        try:
+            markers = self.map_markers.for_map(self.map_id)
+        except ValueError as e:   # 地図のファイルが壊れていても落ちず、その地図ではマーカーで補正しない
+            self.get_logger().error(f"地図 {self.map_id} のマーカーの位置を読めないので、マーカーで補正しません: {e}")
+            markers = {}
         self.loc.set_markers(markers)
         self.get_logger().info(f"地図 {self.map_id} のマーカー {sorted(markers)} で補正します")
 

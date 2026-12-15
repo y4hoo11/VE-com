@@ -128,6 +128,7 @@ class MissionLogic:
         self.mcfg = cfg.get("manual") or {}
         self.publish_cmd = publish_cmd   # 手動操縦の速度（v [m/s], ω [rad/s]）を /cmd_vel に出す
         self.waypoints = waypoints
+        self.before_place_lookup: Callable[[], None] | None = None   # 自分で地点名を引く前に呼ぶ（ノードが地点の一覧を入れ替える。MAP-106）
         self.nav = navigator
         self.publish_task = publish_task
         self.publish_event = publish_event
@@ -336,6 +337,8 @@ class MissionLogic:
                 self._task_status(j.task_id, "CANCELLED", "", 0, "開始前に中止されました")
 
     def _push_return_home(self) -> None:
+        if self.before_place_lookup is not None:   # 入れ替え待ちの地点の一覧があれば、先に入れ替える（MAP-106）
+            self.before_place_lookup()
         home_name = str(self.tcfg.get("home_waypoint", "Home"))
         home = parse_pose(home_name, self.waypoints)
         if home is None:

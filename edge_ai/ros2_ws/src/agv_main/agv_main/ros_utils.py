@@ -11,10 +11,6 @@ from std_msgs.msg import String
 # 「最新の状態を1つ残しておく」トピック（後から起動したノードも最新の値を受け取れる）
 LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                      durability=DurabilityPolicy.TRANSIENT_LOCAL, history=HistoryPolicy.KEEP_LAST)
-# 地図ごとに最新を1つずつ残しておくトピック（地点・マーカーの位置の一覧。mqtt_bridge が地図ごとに1つずつ出す）
-# 後から起動したノードも、すべての地図の分を受け取れるよう、地図の数より深く残す
-PER_MAP_LATCHED = QoSProfile(depth=100, reliability=ReliabilityPolicy.RELIABLE,
-                             durability=DurabilityPolicy.TRANSIENT_LOCAL, history=HistoryPolicy.KEEP_LAST)
 # 取りこぼしたくないイベント
 EVENTS = QoSProfile(depth=20, reliability=ReliabilityPolicy.RELIABLE,
                     durability=DurabilityPolicy.VOLATILE, history=HistoryPolicy.KEEP_LAST)
@@ -89,3 +85,13 @@ def parse_json(msg: String) -> dict:
 
 def stamp_to_sec(stamp) -> float:
     return float(stamp.sec) + float(stamp.nanosec) * 1e-9
+
+
+def per_map_lists(data: dict) -> list[dict]:
+    """agv/waypoints_config・agv/markers_config の中身 → 地図ごとの一覧。
+    mqtt_bridge は、すべての地図の最新の一覧を1つにまとめて {"lists": [...]} で出す（LATCHED。後から起動したノードも、
+    編集が何度続いても、すべての地図の分を受け取れる）。まとめていない1つの一覧も、そのまま受け取る"""
+    lists = data.get("lists") if isinstance(data, dict) else None
+    if isinstance(lists, list):
+        return [d for d in lists if isinstance(d, dict)]
+    return [data] if isinstance(data, dict) and data else []

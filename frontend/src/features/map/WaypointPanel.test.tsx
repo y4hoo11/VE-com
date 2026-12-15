@@ -75,7 +75,7 @@ describe('だれが何をできるか', () => {
     for (const name of ['＋ 追加', '直す', '消す']) expect(screen.queryByRole('button', { name })).toBeNull();
   });
 
-  test('MAP-043・102 管理者が地点を足すときは、車両がまだ受け取れないことを示し、地図で選んだ場所で足す', async () => {
+  test('MAP-043 管理者が地点を足すときは、車両への注意を示さず、地図で選んだ場所で足す', async () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { ...BOOK, revision: 2 } });
     const { onSaved, onDraft, pick } = renderPanel('ADMIN', null);
     fireEvent.click(screen.getByRole('button', { name: '＋ 追加' }));
@@ -95,7 +95,7 @@ describe('だれが何をできるか', () => {
     expect(onDraft).toHaveBeenLastCalledWith(null);
   });
 
-  test('MAP-044・102 管理者が地点を直すときも、車両がまだ受け取れないことを示し、直す前の名前で頼む', async () => {
+  test('MAP-044 管理者が地点を直すときも、車両への注意を示さず、直す前の名前で頼む', async () => {
     const put = vi.spyOn(api, 'put').mockResolvedValue({ data: { ...BOOK, revision: 2 } });
     const { onDraft } = renderPanel('ADMIN');
     fireEvent.click(screen.getByRole('button', { name: '直す' }));

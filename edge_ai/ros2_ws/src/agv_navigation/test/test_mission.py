@@ -323,6 +323,19 @@ class TestMission(unittest.TestCase):
         d = self.tasks[-1]
         self.assertEqual((d["taskId"], d["status"], d["goal"]), (None, "FAILED", "Station-3"))
 
+    def test_return_home_after_task_swaps_waypoints_before_looking_up_home(self):
+        # MAP-106：タスクのあとに自分で Home へ戻るときも、入れ替え待ちの地点の一覧に先に入れ替えてから Home を引く
+        self.m.tcfg = {**self.m.tcfg, "return_home_after_task": True}
+        moved = WaypointBook.from_dict({"waypoints": [{"name": "Home", "x": 1.0, "y": 1.0, "theta_deg": 0}]})
+        self.m.before_place_lookup = lambda: setattr(self.m, "waypoints", moved)
+        self.m.handle_command({"type": "TASK_ASSIGN", "taskId": "t1", "targetLocation": "Station-1"}, self.t)
+        self.tick(n=2)
+        self.arrive()
+        self.tick(0.5, 3)                      # 荷降ろしが終わって、Home へ戻る
+        self.tick()
+        pose, name = self.nav.goals[-1]
+        self.assertEqual((name, pose.x, pose.y), ("Home", 1.0, 1.0))
+
     def test_return_home_completed_reported(self):
         self.m.pose = Pose2D(0.0, 0.0, 0.0)
         self.m.handle_command({"type": "RETURN_HOME"}, self.t)
@@ -419,6 +432,14 @@ class TestMapWaypoints(unittest.TestCase):
         self.mw.book_for("warehouse_a")
         self.assertEqual(self.mw.receive(_sent("warehouse_a", [("Dock-C", 3.0, 1.5)], revision=5))[0], "same")
         self.assertFalse(self.mw.waiting("warehouse_a"))
+
+    def test_same_revision_with_different_contents_is_used(self):
+        # DB を作り直して版が 1 から数え直すと、前と同じ版で中身の違う一覧が届くことがある
+        self.mw.receive(_sent("warehouse_a", [("Dock-C", 3.0, 1.5)], revision=1))
+        self.mw.book_for("warehouse_a")
+        self.assertEqual(self.mw.receive(_sent("warehouse_a", [("Dock-D", 1.0, 1.0)], revision=1))[0], "new")
+        book, _ = self.mw.book_for("warehouse_a")
+        self.assertEqual(self.names(book), ["Dock-D"])
 
     def test_smaller_revision_is_used(self):
         # 運行管理システムの DB を作り直すと、版は 1 から数え直す

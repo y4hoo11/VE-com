@@ -49,7 +49,7 @@ from .waypoints import BAD, SAME, MapWaypoints, Pose2D, WaypointBook, parse_pose
 # 地点名を座標に直す命令。届いたら、入れ替え待ちの地点の一覧に先に入れ替える（MAP-106）
 ORDERS_WITH_PLACE_NAMES = ("TASK_ASSIGN", "GOTO", "RETURN_HOME", "SET_POSE")
 
-from agv_main.ros_utils import EVENTS, LATCHED, PER_MAP_LATCHED, declare_tree, json_msg, parse_json, quat_to_yaw  # 同じワークスペースの小物
+from agv_main.ros_utils import EVENTS, LATCHED, declare_tree, json_msg, parse_json, per_map_lists, quat_to_yaw  # 同じワークスペースの小物
 
 DEFAULTS = {
     "agv_id": "AGV-01",
@@ -140,7 +140,7 @@ class MissionManager(Node):
         self.create_subscription(String, "agv/command", self._on_command, EVENTS)
         self.create_subscription(String, "agv/map_config", lambda m: self.request_map(str(parse_json(m).get("mapId") or "")), LATCHED)
         # 地図ごとの地点の一覧。mqtt_bridge は地図ごとに1つずつ出すので、地図の数より深く残してもらう
-        self.create_subscription(String, "agv/waypoints_config", self._on_waypoints, PER_MAP_LATCHED)
+        self.create_subscription(String, "agv/waypoints_config", self._on_waypoints, LATCHED)
         self.create_subscription(Bool, "emergency_stop", self._on_estop, LATCHED)
         self.create_subscription(String, "agv/safety", self._on_safety, LATCHED)
         self.create_subscription(PoseWithCovarianceStamped, "amcl_pose", self._on_amcl, 10)
@@ -170,11 +170,13 @@ class MissionManager(Node):
         lc = self.cfg["localization"]
         self.state_file = Path(os.path.expanduser(str(lc["state_dir"]))) / f"{self.id}.json"
         self._initial_pose = self._load_saved_pose()
+        self._initial_from_saved = self._initial_pose is not None
         if self._initial_pose is not None:
             self.get_logger().info(f"前回の位置から再開します: {self.state_file}")
         else:
             self._initial_pose = parse_pose(lc["initial_pose"], self.waypoints)
         self._initial_tries = 0
+        self.logic.before_place_lookup = self._swap_waypoints_before_lookup
         self.create_timer(1.0, self._send_initial_pose_until_amcl)
         self.create_timer(0.1, self._tick)
 
@@ -215,10 +217,7 @@ class MissionManager(Node):
             self.request_map(str(d.get("mapId") or ""))
             return
         if d.get("type") in ORDERS_WITH_PLACE_NAMES or d.get("action") in ORDERS_WITH_PLACE_NAMES:
-            got = self.map_waypoints.swap_before_order(self.map_id)   # 先に入れ替えてから地点名を引く（MAP-106）
-            if got is not None:
-                self._wp_pending_said = False
-                self._use_waypoints(*got)
+            self._swap_waypoints_before_lookup()
         if d.get("action") == "EMERGENCY_STOP":
             self.estop_cmd = True
         elif d.get("action") == "CLEAR_EMERGENCY":
@@ -230,14 +229,12 @@ class MissionManager(Node):
             self._global_localize()
 
     def _on_waypoints(self, msg: String) -> None:
-        got, map_id = self.map_waypoints.receive(parse_json(msg))
-        if got == BAD:
-            self.get_logger().warn(f"地図 {map_id or '?'} の地点の一覧の形が正しくないので、使いません")
-            return
-        if got == SAME:   # つなぎ直したときに届き直した同じ版
-            return
-        if map_id != self.map_id:   # 使っていない地図は覚えておき、その地図に切り替えたときに使う（MAP-055）
-            self.get_logger().info(f"地図 {map_id} の地点の一覧を受け取りました（切り替えたときに使います）")
+        for data in per_map_lists(parse_json(msg)):   # すべての地図の最新がまとめて届く
+            got, map_id = self.map_waypoints.receive(data)
+            if got == BAD:
+                self.get_logger().warn(f"地図 {map_id or '?'} の地点の一覧の形が正しくないので、使いません")
+            elif got != SAME and map_id != self.map_id:   # 使っていない地図は覚えておき、その地図に切り替えたときに使う（MAP-055）
+                self.get_logger().info(f"地図 {map_id} の地点の一覧を受け取りました（切り替えたときに使います）")
 
     def _swap_waypoints_when_stopped(self) -> None:
         """使っている地図の地点の一覧が届いていたら、止まってから入れ替える（MAP-053・054）"""
@@ -253,13 +250,21 @@ class MissionManager(Node):
         self._wp_pending_said = False
         self._use_waypoints(*got)
 
+    def _swap_waypoints_before_lookup(self) -> None:
+        """地点名を引く前（命令が届いたとき・タスクのあとに自分で Home へ戻るとき）。入れ替え待ちの一覧があれば、仕事の途中でも先に入れ替える（MAP-106）"""
+        got = self.map_waypoints.swap_before_order(self.map_id)
+        if got is not None:
+            self._wp_pending_said = False
+            self._use_waypoints(*got)
+
     def _use_waypoints(self, book: WaypointBook, wp_from: str) -> None:
         self.waypoints = book
         self.logic.waypoints = book
         self.get_logger().info(f"地図 {self.map_id} の地点を入れ替えました（{len(book.items)} 件: {wp_from}）")
-        # 起動したときに Home が無くて現在地を決められなかったなら、届いた地点の Home から始める
-        if self._initial_pose is None and not self.amcl_seen:
-            self._initial_pose = parse_pose(self.cfg["localization"]["initial_pose"], book)
+        # 起動して、まだ現在地が決まっていないなら、届いた地点の Home から始める。
+        # 地図のファイルの Home から始めようとしていても、管理者が地図の画面で直した Home のほうを使う（前回の位置から再開するときは変えない）
+        if not self.amcl_seen and not self._initial_from_saved:
+            self._initial_pose = parse_pose(self.cfg["localization"]["initial_pose"], book) or self._initial_pose
 
     def _on_estop(self, msg: Bool) -> None:
         self.estop_topic = bool(msg.data)

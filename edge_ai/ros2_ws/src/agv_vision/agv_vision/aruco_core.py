@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,10 +80,12 @@ class MapMarkers:
     def __init__(self, file_for):
         self._file_for = file_for            # 地図名 → マーカーの位置のファイルのパス（無ければ None）
         self._received: dict[str, tuple[int, dict[int, MarkerDef]]] = {}
+        self._contents: dict[str, str] = {}   # 地図名 → 届いた一覧の中身（同じ版で中身が違うものを見分ける）
 
     def receive(self, data: dict) -> tuple[str, str]:
         """届いた一覧を覚える。("new"・"same"・"bad", 地図の名前) を返す。
-        同じ版（つなぎ直したときに届き直したもの）は入れ替え直さない。版が前より小さくても受け取る（DB を作り直すと 1 から数え直す）"""
+        版も中身も同じ一覧（つなぎ直したときに届き直したもの）は入れ替え直さない。
+        版が前より小さくても、同じ版で中身が違っても受け取る（DB を作り直すと 1 から数え直す）"""
         map_id = str(data.get("mapId") or "").strip()
         if not map_id or not isinstance(data.get("markers"), list):
             return "bad", map_id
@@ -91,19 +94,26 @@ class MapMarkers:
             revision = int(data.get("revision") or 0)
         except (KeyError, TypeError, ValueError):
             return "bad", map_id
+        contents = json.dumps(data["markers"], sort_keys=True, ensure_ascii=False)
         old = self._received.get(map_id)
-        if old is not None and revision == old[0]:
+        if old is not None and revision == old[0] and self._contents.get(map_id) == contents:
             return "same", map_id
         self._received[map_id] = (revision, markers)
+        self._contents[map_id] = contents
         return "new", map_id
 
     def for_map(self, map_id: str | None) -> dict[int, MarkerDef]:
+        """その地図のマーカーの位置。地図のファイルの形が正しくなければ ValueError（呼ぶ側が記録して、マーカーは無いものとする）"""
         if not map_id:
             return {}
         got = self._received.get(map_id)
         if got is not None:
             return dict(got[1])
-        return load_markers(self._file_for(map_id))
+        path = self._file_for(map_id)
+        try:
+            return load_markers(path)
+        except (KeyError, TypeError, ValueError, AttributeError, yaml.YAMLError) as e:
+            raise ValueError(f"{path} の形が正しくありません: {e}") from e
 
 
 def _rt_to_T(R: np.ndarray, t) -> np.ndarray:

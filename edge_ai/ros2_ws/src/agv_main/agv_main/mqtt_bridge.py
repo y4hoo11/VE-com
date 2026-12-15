@@ -7,8 +7,8 @@ MQTT のトピックと JSON の形は前と同じ（docs/agv_protocol.md の 2-
        EMERGENCY_STOP / CLEAR ──────►  emergency_stop (Bool, ラッチ) → serial_bridge（ラズパイ）
     agv/broadcast/stop ─────────────►  emergency_stop = true
     agv/config/map（retain）────────►  agv/map_config (String JSON, ラッチ) → mission_manager（使う地図。全車両共通）
-    agv/config/waypoints/<地図名>（retain）► agv/waypoints_config (String JSON, ラッチ) → mission_manager（地点の一覧。MAP-053〜055）
-    agv/config/markers/<地図名>（retain）──► agv/markers_config (String JSON, ラッチ) → marker_localizer（マーカーの位置。MAP-075・076）
+    agv/config/waypoints/<地図名>（retain）► agv/waypoints_config (String JSON, ラッチ。全地図の最新をまとめる) → mission_manager（地点の一覧。MAP-053〜055）
+    agv/config/markers/<地図名>（retain）──► agv/markers_config (String JSON, ラッチ。全地図の最新をまとめる) → marker_localizer（マーカーの位置。MAP-075・076）
     agv/{id}/telemetry ◄────────────── agv/state (mission_manager, 2Hz) + agv/robot_info (ラズパイ, 1Hz)
     agv/{id}/task      ◄────────────── agv/task_status (mission_manager)
     agv/{id}/emergency ◄────────────── agv/events (ラズパイ) + agv/mission_events (mission_manager)
@@ -31,7 +31,7 @@ from nav_msgs.msg import Path
 from rclpy.node import Node
 from std_msgs.msg import Bool, String
 
-from .ros_utils import EVENTS, LATCHED, PER_MAP_LATCHED, declare_tree, json_msg, parse_json
+from .ros_utils import EVENTS, LATCHED, declare_tree, json_msg, parse_json
 
 MAP_TOPIC = "agv/config/map"   # docs/agv_protocol.md 2-8
 WAYPOINTS_PREFIX = "agv/config/waypoints/"   # 地図ごとの地点の一覧（運行管理システムの mqttWaypointPublisher）
@@ -71,8 +71,10 @@ class MqttBridge(Node):
         # 使う地図はラッチで出す（MQTT の retain は接続直後に届くので、まだ mission_manager が見つかっていないことがある）
         self.pub_map = self.create_publisher(String, "agv/map_config", LATCHED)
         # 地点・マーカーの位置は地図ごとに届くので、すべての地図の分を残しておく
-        self.pub_waypoints = self.create_publisher(String, "agv/waypoints_config", PER_MAP_LATCHED)
-        self.pub_markers = self.create_publisher(String, "agv/markers_config", PER_MAP_LATCHED)
+        # 地図ごとの一覧は、すべての地図の最新を1つにまとめて出す（{"lists": [...]}。ros_utils.per_map_lists）
+        self.pub_waypoints = self.create_publisher(String, "agv/waypoints_config", LATCHED)
+        self.pub_markers = self.create_publisher(String, "agv/markers_config", LATCHED)
+        self._latest_lists: dict[str, dict[str, dict]] = {"waypoints": {}, "markers": {}}
         self.create_subscription(String, "agv/state", lambda m: self._forward("telemetry", m), 10)
         self.create_subscription(String, "agv/robot_info", lambda m: self._forward("telemetry", m), 10)
         self.create_subscription(String, "agv/task_status", lambda m: self._forward("task", m, qos=1), EVENTS)
@@ -144,7 +146,9 @@ class MqttBridge(Node):
                 if not isinstance(payload.get(key), list):   # retain を消すための空の送信など
                     return
                 self.get_logger().info(f"地図 {map_id} の{what}の一覧を受け取りました")
-                pub.publish(json_msg({**payload, "mapId": map_id}))
+                latest = self._latest_lists[key]
+                latest[map_id] = {**payload, "mapId": map_id}
+                pub.publish(json_msg({"lists": list(latest.values())}))
                 return
         action = payload.get("action")
         if topic.endswith("broadcast/stop") or action == "EMERGENCY_STOP":

@@ -1,6 +1,7 @@
 """地点（config/waypoints/<地図名>.yaml）と姿勢の小物（ROS に依存しない）。"""
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -105,12 +106,13 @@ class MapWaypoints:
     def __init__(self, file_for):
         self._file_for = file_for            # 地図名 → 地点のファイルのパス（無ければ None）
         self._received: dict[str, tuple[int, WaypointBook]] = {}
+        self._contents: dict[str, str] = {}   # 地図名 → 届いた一覧の中身（同じ版で中身が違うものを見分ける）
         self._waiting: set[str] = set()
 
     def receive(self, data: dict) -> tuple[str, str]:
         """届いた一覧を覚える。(NEW・SAME・BAD, 地図の名前) を返す。
-        同じ版（つなぎ直したときに届き直したもの）は入れ替え直さない（SAME）。
-        版が前より小さくても受け取る（運行管理システムの DB を作り直すと、版は 1 から数え直す）"""
+        版も中身も同じ一覧（つなぎ直したときに届き直したもの）は入れ替え直さない（SAME）。
+        版が前より小さくても、同じ版で中身が違っても受け取る（運行管理システムの DB を作り直すと、版は 1 から数え直す）"""
         map_id = str(data.get("mapId") or "").strip()
         if not map_id or not isinstance(data.get("waypoints"), list):
             return BAD, map_id
@@ -119,10 +121,12 @@ class MapWaypoints:
             revision = int(data.get("revision") or 0)
         except (KeyError, TypeError, ValueError):
             return BAD, map_id
+        contents = json.dumps(data["waypoints"], sort_keys=True, ensure_ascii=False)
         old = self._received.get(map_id)
-        if old is not None and revision == old[0]:
+        if old is not None and revision == old[0] and self._contents.get(map_id) == contents:
             return SAME, map_id
         self._received[map_id] = (revision, book)
+        self._contents[map_id] = contents
         self._waiting.add(map_id)
         return NEW, map_id
 
@@ -145,9 +149,7 @@ class MapWaypoints:
         """地点名を使う命令が届いたとき、入れ替え待ちの一覧があれば、仕事の途中でも入れ替える地点を返す（MAP-106）。
         運行管理システムは新しい一覧で地点を確かめてから命令を送るので、車両も同じ一覧で地点名を引く。
         今している仕事の行き先は、もう座標に直してあるので変わらない"""
-        if not self.waiting(map_id):
-            return None
-        return self.book_for(map_id)
+        return self.swap_if_stopped(map_id, busy=False)
 
     def swap_if_stopped(self, map_id: str, busy: bool) -> tuple[WaypointBook, str] | None:
         """使っている地図の一覧が届いていて、車両が止まっていれば、入れ替える地点を返す。仕事の途中なら None（MAP-053・054）"""
