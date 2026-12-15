@@ -73,6 +73,8 @@ export function waitingText(r: AutoWaitingReason): string {
       return `目的地「${r.location ?? '未設定'}」が地図 ${r.mapId} にありません`;
     case 'NO_FREE_VEHICLE':
       return '空いている車両がありません';
+    case 'OUTSIDE_OPERATING_HOURS':
+      return `稼働時間帯（${r.hours}）の外です`;
     case 'BROKER_DISCONNECTED':
       return 'MQTTブローカーにつながっていないため待っています';
     case 'REPLANNING':
@@ -84,6 +86,9 @@ export function waitingText(r: AutoWaitingReason): string {
 
 /** 自動割り当てで選んだ根拠（「（Dock-A まで約 5.0 m、電池 80%）」）。無ければ空 */
 const basisText = (b: AssignBasis | null) => (b ? `（${b.startLocation} まで約 ${b.distanceM.toFixed(1)} m、電池 ${b.batteryLevel}%）` : '');
+
+/** 稼働時間帯の外で、手動の割り当てを断る文（SETTINGS-105） */
+export const outsideOperatingHoursText = (hours: string) => `稼働時間帯（${hours}）の外なので割り当てできません`;
 
 /** 段階の名前（車両の phase） */
 export const PHASE_LABEL: Record<TaskPhase, string> = {

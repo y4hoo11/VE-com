@@ -15,7 +15,7 @@ import {
   type WithdrawRefusal,
 } from '@ve-con/domain';
 import type { SettingsEvent } from './events';
-import type { ChangeRequestRecord, SettingsStore, Signatures } from './ports';
+import type { ChangeRequestRecord, KnownMaps, SettingsStore, Signatures } from './ports';
 
 export type SettingsRefusalCode =
   | 'UNKNOWN_ITEM'
@@ -42,10 +42,13 @@ export type ChangeRequestResult = { kind: 'refused'; refusal: SettingsRefusal } 
 export const refused = (code: SettingsRefusalCode): ChangeRequestResult => ({ kind: 'refused', refusal: { code } });
 export const invalidValue = (refusal: SettingValueRefusal): ChangeRequestResult => ({ kind: 'refused', refusal: { code: 'INVALID_VALUE', refusal } });
 
-/** 値が範囲内か確かめる。電池の2つは、今の設定を読んで「割り当てない電池残量 < バッテリー警告」も確かめる。だめなら理由 */
-export async function checkValue(store: SettingsStore, key: SettingKey, raw: string): Promise<SettingValueRefusal | null> {
+/**
+ * 値が範囲内か確かめる。電池の2つは、今の設定を読んで「割り当てない電池残量 < バッテリー警告」も確かめる。
+ * 使用する地図は、画面で示せる地図の一覧にあるかも確かめる（SETTINGS-119）。だめなら理由
+ */
+export async function checkValue(store: SettingsStore, maps: KnownMaps, key: SettingKey, raw: string): Promise<SettingValueRefusal | null> {
   const check = checkSettingValue(key, raw);
-  if (check.ok === true) return null;
+  if (check.ok === true) return key === 'map' && !maps.has(raw) ? { code: 'UNKNOWN_MAP', mapId: raw } : null;
   if (check.ok === false) return check.refusal;
   return checkBatteryOrder(check.key, check.value, opsSettings(await store.readStored()));
 }

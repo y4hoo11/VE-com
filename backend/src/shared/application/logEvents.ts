@@ -62,6 +62,7 @@ export const LOG_EVENTS = [
   'MAP_FILE_UNREADABLE', // 地図の設定・画像のファイルを読めなかった（マーカーの位置を直すときに、地図の外・壁からの距離を確かめられない）
   'WAYPOINTS_LOADED', // 地点のファイルを読んだ
   'WAYPOINTS_READ_FAILED', // 地点のファイルを読めなかった
+  'WAYPOINTS_RELOADED', // 起動のときに読めなかった DB の地点を、あとから読めた（MAP-103）
 ] as const;
 
 export type LogEvent = (typeof LOG_EVENTS)[number];

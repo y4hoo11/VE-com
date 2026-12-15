@@ -20,6 +20,7 @@ import type { OpenTaskLocations } from '../map/application/ports';
 import { PrismaWaypointStore } from '../map/outbound/prismaWaypointStore';
 import { MqttWaypointPublisher } from '../map/outbound/mqttWaypointPublisher';
 import { makeWaypointHttpHandlers } from '../map/inbound/waypointHttpHandlers';
+import { WaypointReloadWatcher } from '../map/inbound/waypointReloadWatcher';
 import { settings } from './settings';
 
 function createMap() {
@@ -84,6 +85,8 @@ function createMap() {
     waypointHttpHandlers: makeWaypointHttpHandlers(waypointEditing),
     /** DB に持っている地点を読んで覚える（main/server.ts が、受け付けを始める前に呼ぶ） */
     loadWaypoints: () => waypointEditing.load(),
+    /** 起動のときに DB の地点を読めなかったら、読めるまで読み直す見回り（main/server.ts が始め、止める。MAP-103） */
+    waypointReloadWatcher: new WaypointReloadWatcher(waypointEditing),
     /** 未完了のタスクの出発地・目的地を読む口を差す（main/dispatch.ts。MAP-047） */
     useOpenTasks: (source: OpenTaskLocations) => {
       openTasks = source;

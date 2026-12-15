@@ -17,7 +17,7 @@ function openGrid() {
 function memoryStore() {
   const books = new Map<string, WaypointBook>();
   const writes: { change: WaypointChangeInput; imported: Waypoint[] }[] = [];
-  const store: WaypointStore = {
+  const store: WaypointStore & { readAll: () => Promise<WaypointBook[]> } = {
     readAll: async () => [...books.values()],
     write: async (mapId, expected, change, imported) => {
       writes.push({ change, imported });
@@ -30,14 +30,14 @@ function memoryStore() {
       return { kind: 'done', book: next };
     },
   };
-  return { store, writes };
+  return { store, writes, books };
 }
 
 const fileHome: Waypoint = { name: 'Home', x: 1, y: 1, thetaDeg: 0, aliases: ['home', '充電'], charger: true };
 const by = { userId: 'u1', name: 'kanri_a' };
 
 function setup() {
-  const { store, writes } = memoryStore();
+  const { store, writes, books } = memoryStore();
   const sent: WaypointBook[] = [];
   const editing = makeWaypointEditing({
     store,
@@ -48,14 +48,14 @@ function setup() {
     activeMapId: async () => 'own',
     openTasks: { list: async () => [] },
   });
-  return { editing, writes, sent };
+  return { editing, writes, sent, store, books };
 }
 
 describe('まだ一度も直していない地図', () => {
   test('その地図のための地点のファイルの中身を版 0 で見せ、初めて直すときに写す（名前と大文字・小文字だけ違う別名は外す。MAP-061）', async () => {
     const { editing, writes, sent } = setup();
     const cleaned = { ...fileHome, aliases: ['充電'] };
-    expect(editing.list('own')).toEqual({ mapId: 'own', revision: 0, waypoints: [cleaned] });
+    expect((await editing.list('own'))).toEqual({ mapId: 'own', revision: 0, waypoints: [cleaned] });
     const dock = { name: 'Dock-C', x: 3, y: 3, thetaDeg: 0, aliases: [], charger: false };
     const r = await editing.add(by, 'own', { revision: 0, waypoint: dock });
     expect(r).toEqual({ kind: 'done', book: { mapId: 'own', revision: 1, waypoints: [cleaned, dock] } });
@@ -68,13 +68,13 @@ describe('まだ一度も直していない地図', () => {
 
   test('その地図のための地点のファイルが無ければ、地点は無いものとする（MAP-021。共通のファイルを使わないことは yamlWaypointFiles.test.ts）', async () => {
     const { editing } = setup();
-    expect(editing.list('nofile')?.waypoints).toEqual([]);
+    expect((await editing.list('nofile'))?.waypoints).toEqual([]);
   });
 });
 
 test('地図が無ければ、見せず、直すのも断る', async () => {
   const { editing } = setup();
-  expect(editing.list('nomap')).toBeNull();
+  expect((await editing.list('nomap'))).toBeNull();
   expect(await editing.add(by, 'nomap', { revision: 0, waypoint: { name: 'A', x: 1, y: 1 } })).toEqual({ kind: 'refused', refusal: 'MAP_NOT_FOUND' });
 });
 
@@ -90,4 +90,90 @@ test('使用していない地図では、タスクが使っているかを見�
     openTasks: { list: async () => [{ id: 't', title: 'タスクX', startLocation: 'Home', targetLocation: null }] },
   });
   expect((await editing.remove(by, 'm', 'Home', 0)).kind).toBe('done');
+});
+
+describe('DB の地点の読み直し（MAP-103〜105）', () => {
+  const dbHome: Waypoint = { ...fileHome, x: 2, aliases: ['充電'] };
+  const dock: Waypoint = { name: 'Dock-C', x: 3, y: 3, thetaDeg: 0, aliases: [], charger: false };
+
+  test('起動のときに読めなければ地点のファイルの地点を使い、読めたら DB の地点に入れ替える（MAP-103）', async () => {
+    const { editing, store, books } = setup();
+    books.set('own', { mapId: 'own', revision: 3, waypoints: [dbHome] });
+    const readAll = store.readAll;
+    store.readAll = async () => {
+      throw new Error('DB につながらない');
+    };
+    await expect(editing.load()).rejects.toThrow('DB につながらない');
+    expect(editing.isLoaded()).toBe(false);
+    expect(editing.source.list('own')[0].x).toBe(1);
+    store.readAll = readAll;
+    await editing.load();
+    expect(editing.isLoaded()).toBe(true);
+    expect(editing.source.list('own')).toEqual([dbHome]);
+  });
+
+  test('読み直しに失敗しても、覚えている地点は失わない', async () => {
+    const { editing, store, books } = setup();
+    books.set('own', { mapId: 'own', revision: 3, waypoints: [dbHome] });
+    await editing.load();
+    store.readAll = async () => {
+      throw new Error('DB につながらない');
+    };
+    await expect(editing.load()).rejects.toThrow();
+    expect(editing.source.list('own')).toEqual([dbHome]);
+    expect(await editing.list('own')).toEqual({ mapId: 'own', revision: 3, waypoints: [dbHome] });
+  });
+
+  test('まだ読めていなければ、地点を見る・直すときに先に読み直す（MAP-104）', async () => {
+    const { editing, store, books } = setup();
+    books.set('own', { mapId: 'own', revision: 3, waypoints: [dbHome] });
+    const readAll = store.readAll;
+    store.readAll = async () => {
+      throw new Error('DB につながらない');
+    };
+    await editing.load().catch(() => undefined);
+    // 読めないあいだは、地点のファイルの地点を見せる
+    expect((await editing.list('own'))?.revision).toBe(0);
+    store.readAll = readAll;
+    expect(await editing.list('own')).toEqual({ mapId: 'own', revision: 3, waypoints: [dbHome] });
+  });
+
+  test('まだ読めていなくても、直すときに先に読み直せば、DB の版で受け付ける（MAP-104）', async () => {
+    const { editing, store, books } = setup();
+    books.set('own', { mapId: 'own', revision: 3, waypoints: [dbHome] });
+    const readAll = store.readAll;
+    store.readAll = async () => {
+      throw new Error('DB につながらない');
+    };
+    await editing.load().catch(() => undefined);
+    store.readAll = readAll;
+    const r = await editing.add(by, 'own', { revision: 3, waypoint: dock });
+    expect(r).toEqual({ kind: 'done', book: { mapId: 'own', revision: 4, waypoints: [dbHome, dock] } });
+  });
+
+  test('読んでいるあいだに直した地図は、読んだ古い中身で上書きしない（MAP-105）', async () => {
+    const { editing, store, books, sent } = setup();
+    books.set('own', { mapId: 'own', revision: 3, waypoints: [dbHome] });
+    await editing.load();
+    // 読み直しが、直す前の中身を読んだところで止まっている
+    const old = [...books.values()].map((b) => ({ ...b }));
+    let finish!: () => void;
+    store.readAll = () => new Promise((resolve) => (finish = () => resolve(old)));
+    const reading = editing.load();
+    await editing.add(by, 'own', { revision: 3, waypoint: dock });
+    finish();
+    await reading;
+    expect(editing.source.list('own')).toEqual([dbHome, dock]);
+    editing.publishAll();
+    expect(sent.at(-1)).toEqual({ mapId: 'own', revision: 4, waypoints: [dbHome, dock] });
+  });
+
+  test('DB から消えた地図は、読み直したら地点のファイルの地点に戻す（テストで DB を空にしたとき）', async () => {
+    const { editing, books } = setup();
+    books.set('own', { mapId: 'own', revision: 3, waypoints: [dbHome] });
+    await editing.load();
+    books.clear();
+    await editing.load();
+    expect((await editing.list('own'))?.revision).toBe(0);
+  });
 });

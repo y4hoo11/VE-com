@@ -7,13 +7,14 @@
   - 世界座標:              地図の x, y と 上向き z
 
   solvePnP で「マーカー → カメラ」の変換 T_cm が分かる。
-  マーカーの世界での位置 T_wm（markers.yaml）が分かっているので、
+  マーカーの世界での位置 T_wm（config/markers/<地図名>.yaml）が分かっているので、
     T_wr = T_wm · inv(T_cm) · inv(T_rc)
   で車体の世界での位置 T_wr が求まる（T_rc はカメラの取り付け位置 = TF base_link→camera_optical_frame）。
   ここでの「世界」は Nav2 の map 座標。
 """
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,11 +47,17 @@ class MarkerDef:
 
 
 def load_markers(path) -> dict[int, MarkerDef]:
-    out: dict[int, MarkerDef] = {}
     if not path or not Path(path).exists():
-        return out
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        return {}
+    return markers_from_dict(yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {})
+
+
+def markers_from_dict(data: dict) -> dict[int, MarkerDef]:
+    """{"markers": [...]}（config/markers/<地図名>.yaml と、運行管理システムから届くマーカーの位置の一覧は同じ形）→ id ごとの定義"""
+    out: dict[int, MarkerDef] = {}
     for m in data.get("markers", []) or []:
+        if not isinstance(m, dict):
+            raise ValueError(f"マーカーの形が正しくありません: {m!r}")
         mount = str(m.get("mount", "wall")).lower()
         if mount == "floor":
             ang = float(m.get("rotation_deg", 0.0))
@@ -62,6 +69,53 @@ def load_markers(path) -> dict[int, MarkerDef]:
     return out
 
 
+class MapMarkers:
+    """地図ごとのマーカーの位置（MAP-075・076）。
+
+    運行管理システムから届いた一覧（agv/config/markers/<地図名>）があればそれを使い、届けばすぐ入れ替える（走っている途中でも）。
+    届いていない地図は、地図のためのマーカーの位置のファイル（config/markers/<地図名>.yaml）を使う。
+    どちらも無い地図には、マーカーは無い（地点の MapWaypoints と同じ）。
+    """
+
+    def __init__(self, file_for):
+        self._file_for = file_for            # 地図名 → マーカーの位置のファイルのパス（無ければ None）
+        self._received: dict[str, tuple[int, dict[int, MarkerDef]]] = {}
+        self._contents: dict[str, str] = {}   # 地図名 → 届いた一覧の中身（同じ版で中身が違うものを見分ける）
+
+    def receive(self, data: dict) -> tuple[str, str]:
+        """届いた一覧を覚える。("new"・"same"・"bad", 地図の名前) を返す。
+        版も中身も同じ一覧（つなぎ直したときに届き直したもの）は入れ替え直さない。
+        版が前より小さくても、同じ版で中身が違っても受け取る（DB を作り直すと 1 から数え直す）"""
+        map_id = str(data.get("mapId") or "").strip()
+        if not map_id or not isinstance(data.get("markers"), list):
+            return "bad", map_id
+        try:
+            markers = markers_from_dict(data)
+            revision = int(data.get("revision") or 0)
+        except (KeyError, TypeError, ValueError):
+            return "bad", map_id
+        contents = json.dumps(data["markers"], sort_keys=True, ensure_ascii=False)
+        old = self._received.get(map_id)
+        if old is not None and revision == old[0] and self._contents.get(map_id) == contents:
+            return "same", map_id
+        self._received[map_id] = (revision, markers)
+        self._contents[map_id] = contents
+        return "new", map_id
+
+    def for_map(self, map_id: str | None) -> dict[int, MarkerDef]:
+        """その地図のマーカーの位置。地図のファイルの形が正しくなければ ValueError（呼ぶ側が記録して、マーカーは無いものとする）"""
+        if not map_id:
+            return {}
+        got = self._received.get(map_id)
+        if got is not None:
+            return dict(got[1])
+        path = self._file_for(map_id)
+        try:
+            return load_markers(path)
+        except (KeyError, TypeError, ValueError, AttributeError, yaml.YAMLError) as e:
+            raise ValueError(f"{path} の形が正しくありません: {e}") from e
+
+
 def _rt_to_T(R: np.ndarray, t) -> np.ndarray:
     T = np.eye(4)
     T[:3, :3] = R
@@ -70,7 +124,7 @@ def _rt_to_T(R: np.ndarray, t) -> np.ndarray:
 
 
 def marker_world_T(m: MarkerDef) -> np.ndarray:
-    """markers.yaml の定義 → 世界座標でのマーカーの姿勢（4x4）。"""
+    """マーカーの位置のファイルの定義 → 世界座標でのマーカーの姿勢（4x4）。"""
     a = m.angle
     if m.mount == "floor":
         # 床に表を上にして貼る。マーカーの上辺（Y）が rotation 方向を向く
@@ -149,9 +203,8 @@ class ArucoLocalizer:
         self.size = float(vision_cfg.get("marker_size", 0.10))
         self.max_dist = float(vision_cfg.get("max_marker_distance", 2.5))
         self.min_reliable_px = float(vision_cfg.get("min_size_px", 60.0))
-        self.markers = markers
+        self.set_markers(markers)
         self.set_mount(camera_mount_T(cam_cfg))
-        self.T_wm = {mid: marker_world_T(m) for mid, m in markers.items()}
 
         self.K = np.array([[259.0, 0, 320.0], [0, 259.0, 240.0], [0, 0, 1]])
         self.dist = np.zeros(5)
@@ -177,6 +230,11 @@ class ArucoLocalizer:
         s = self.size / 2.0
         # OpenCV の ArUco の角の順番: 左上, 右上, 右下, 左下
         self.obj_pts = np.array([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]], dtype=np.float64)
+
+    def set_markers(self, markers: dict[int, MarkerDef]) -> None:
+        """補正に使うマーカーの位置を入れ替える。ここに無いマーカーは、見つけても補正に使わない（MAP-076）"""
+        self.markers = dict(markers)
+        self.T_wm = {mid: marker_world_T(m) for mid, m in self.markers.items()}
 
     def set_mount(self, T_rc: np.ndarray) -> None:
         """カメラ（光学座標）→ 車体 の変換を入れる（ROS では TF base_link→camera_optical_frame）。"""

@@ -19,7 +19,9 @@ import { makeSocketSettingsNotifier } from '../settings/outbound/socketSettingsN
 import { makeSettingsHttpHandlers } from '../settings/inbound/httpHandlers';
 import { makeEventBus } from './eventBus';
 import { auth } from './auth';
-import type { Signatures } from '../settings/application/ports';
+import type { KnownMaps, Signatures } from '../settings/application/ports';
+import { DEFAULT_MAPS_DIR } from '../map/outbound/fileMapGrids';
+import { FileMapCatalog } from '../map/outbound/fileMapCatalog';
 
 function createSettings() {
   // ---- 出口 ----
@@ -31,6 +33,8 @@ function createSettings() {
   const notices = new PrismaSettingNotices(prisma);
   const signatures: Signatures = { matches: (userId, password) => auth.checkPassword(userId, password) };
   const clock = systemClock;
+  // 「使用する地図」にできるのは、画面で示せる地図だけ（地図のファイルがそろっているもの。SETTINGS-119）
+  const maps: KnownMaps = new FileMapCatalog(process.env.MAPS_DIR || DEFAULT_MAPS_DIR);
 
   // ---- イベント：画面に知らせる（＋ main/map.ts が地図を配り、main/dispatch.ts が自動割り当てをやり直す） ----
   const events = makeEventBus<SettingsEvent>();
@@ -53,11 +57,11 @@ function createSettings() {
     httpHandlers: makeSettingsHttpHandlers({
       queries,
       notices: makeNoticeQueries({ notices, requests, clock }),
-      submit: makeSubmitChangeRequest({ uow, approvers, recipients, events, clock }),
+      submit: makeSubmitChangeRequest({ uow, maps, approvers, recipients, events, clock }),
       review: makeReviewChangeRequest({ uow, requests, events, clock }),
       withdraw: makeWithdrawChangeRequest({ uow, requests, events, clock }),
-      apply: makeApplyChangeRequest({ uow, store, requests, signatures, recipients, events, clock }),
-      direct: makeChangeSettingDirectly({ uow, store, signatures, recipients, events, clock }),
+      apply: makeApplyChangeRequest({ uow, store, maps, requests, signatures, recipients, events, clock }),
+      direct: makeChangeSettingDirectly({ uow, store, maps, signatures, recipients, events, clock }),
     }),
   };
 }

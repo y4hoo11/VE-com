@@ -165,7 +165,7 @@ MQTT と Socket.IO は、受信が入口、送信が出口と、両方に出て�
   | 受け取りが確かめられず割り当て待ちに戻したタスクと、戻した時刻（DISPATCH-028・029） | `dispatch/application/assignAck.ts` | 消える。そのあとその車両から届く進捗は、担当でない車両の進捗として無視し、開発者向けの記録に警告を残す（DISPATCH-076）。戻すかどうか（DISPATCH-027）は DB の履歴の時刻で決めるので、消えない |
   | 取り消し・手で完了・失敗にして中止の命令を送ったタスクと、送った時刻・中止の知らせが届いたか（DISPATCH-039〜042・105〜107。1 時間で忘れる） | `dispatch/application/cancelAck.ts` | 消える。そのあとその車両から届く実行中・取り消し済みの進捗は、終わったタスクの進捗として黙って無視する（届いていない警告も出ない）。取り消したあとの完了の知らせ（DISPATCH-043）は DB だけで決めるので、消えても完了にする |
   | 緊急停止のラッチ | `safety/outbound/inMemoryEmergencyCauses.ts`（覚え方は `safety/application/emergencyLatch.ts`） | ログの文字列から一部を戻す（上の表の問題。#63 で SAFETY-001〜004 が @ready になった：再起動しても時間がたっても、解除されるまで覚えておく） |
-  | 地点の一覧 | DB に持つ地点（管理者が直した地図）は `map/application/waypointEditing.ts`、まだ直していない地図は `map/outbound/yamlWaypointFiles.ts` | 起動のときに DB から読み直す（地点を引くのは同期なので、DB の中身を覚えておく。spec/map/waypoint-editing.feature）。ファイルは読み直す |
+  | 地点の一覧 | DB に持つ地点（管理者が直した地図）は `map/application/waypointEditing.ts`、まだ直していない地図は `map/outbound/yamlWaypointFiles.ts` | 起動のときに DB から読み直す（地点を引くのは同期なので、DB の中身を覚えておく。spec/map/waypoint-editing.feature）。読めなければ、読めるまで 5 秒ごとに読み直す（`map/inbound/waypointReloadWatcher.ts`。MAP-103）。ファイルは読み直す |
   | 【仮】テスト用に手動でオンラインにした車両 | `fleet-monitoring/outbound/inMemoryStores.ts` の `InMemoryTestOnline` | 消える。その車両は telemetry が無ければオフラインになる |
   | MQTT の受信の列（まだ処理していないメッセージ） | `shared/mqttInbox.ts`・`shared/keyedSerialQueue.ts` | 消える（たまっていた分は処理されない） |
 
@@ -227,7 +227,7 @@ frontend には、全従業員がそれぞれの端末から入る。**送った
 
 （2026-12-07 の案。書き先と口の形は 2026-12-08 に人間が決めた。どのトラブルを記録するかは `docs/troubles.md`）
 
-開発者向けの記録は、**ファイルには1件を1行の JSON で書く**。あとから、時刻・車両・タスク・出来事の種類で絞り込めるようにするため。標準出力には、同じ中身を人が読める1行で出す（開発中にターミナルで読むため。絞り込みにはファイルを使う）。
+開発者向けの記録は、**ファイルには1件を1行の JSON で書く**。あとから、時刻・車両・タスク・出来事の種類で絞り込めるようにするため。標準出力には、同じ中身を人が読める1行で出す（開発中にターミナルで読むため。絞り込みにはファイルを使う）。ただし、DB につながらないあいだの失敗は、標準出力では短くする（下の「DB につながらないあいだの標準出力」）。
 
 ```json
 {"time":"2026-12-07T10:00:00.123+09:00","level":"warn","event":"HEARTBEAT_LOST","context":"fleet-monitoring","vehicleId":"AGV-01","msg":"AGV-01 の定期報告が 5 秒届いていないので、通信断にした"}
@@ -260,7 +260,7 @@ frontend には、全従業員がそれぞれの端末から入る。**送った
 - 同じ出来事は、どこで書いても同じ `event` にする。`msg` の言い回しで探さない
 - パスワード・鍵・トークン・ログインの要求の中身は書かない（11.4）
 - 仕様（`.feature`）には、開発者向けの記録の文を書かない。外から分かるのが記録だけの場面では、「開発者向けの記録に `event` が残る」とだけ書く
-- 開発者向けの記録は、全部を標準出力とファイルの両方に書く。ファイルは設定「ログの保存期間」を過ぎたら消す。それ以上の管理の仕組みは作らない（`docs/troubles.md` の「集め方」）。車両の記録に入らないトラブルでは、この記録で欠陥が無かったことを示す
+- 開発者向けの記録は、全部を標準出力とファイルの両方に書く（標準出力だけは、DB につながらないあいだの失敗を短くする。下の「DB につながらないあいだの標準出力」）。ファイルは設定「ログの保存期間」を過ぎたら消す。それ以上の管理の仕組みは作らない（`docs/troubles.md` の「集め方」）。車両の記録に入らないトラブルでは、この記録で欠陥が無かったことを示す
 - ログインの失敗には、実在する利用者のときだけ `userId` を書く。打たれた名前は書かない（パスワードを名前の欄に打ち間違えることがあるため）
 
 口と書き先：
@@ -295,6 +295,33 @@ export interface Logger {
 - ファイルに書けないとき（ディスクが埋まったなど）は、標準出力にだけ出して続ける。記録のせいで運行を止めない
 - **同じ失敗（例外の付いた記録）の繰り返しは、書き先で1分ごとにまとめる**（2026-12-08 に人間が決めた）。同じ失敗とは、重さ・コンテキスト・`event`・車両・タスク・利用者・`msg`・例外の文・`detail` が全部同じもの。最初の1件は全部書き、続くあいだは1分ごとに、同じ `event` で `detail` に `repeated`・`from`・`to`（何回・いつからいつまで）を足した1行だけ書く（利用者・例外の名前と文も残す。スタックは最初の1件だけ）。1分間1回も起きなければまとめるのをやめ、次はまた最初の1件として書く。**例外の付いていない記録（緊急停止・命令を送ったこと・状態の変化など）は、まとめずに毎回書く**（2件目の緊急停止を取りこぼさないため）。止まるとき（終わった・落ちた）は、まとめた分を書いてから止まる。DB が止まったときに、定期報告の失敗などでファイルが埋まらないようにしつつ、途中で落ちても、最後の行から1分以内の幅で、いつまで続いたかを示せるようにするため
 - `err` は、名前・文・コード（あれば）・スタックにして書く
+
+#### DB につながらないあいだの標準出力
+
+（2026-12-13 に人間が決めた。`shared/outbound/jsonLineLogger.ts`）
+
+DB が起動する前に運行管理システムを起動すると、見回りや地図の読み込みが、それぞれスタック付きで同じ原因の失敗を書く。ターミナルが埋まり、ほかの記録が読めなくなるので、標準出力でだけ短くする。**ファイルには、今までどおり全部をスタック付きで書く。**
+
+対象は、例外の文が次のどちらかを表す記録だけにする。パスワードの間違い・テーブルが無いなど、待っても直らない DB の失敗は、今までどおり全部を標準出力に出す。
+
+- DB のサーバーに届かない（`Can't reach database server`）
+- DB が起動・停止の途中（`the database system is starting up`・`is shutting down`・`is not yet accepting connections`）
+
+| 対象の記録 | 標準出力 |
+|---|---|
+| 下の1つ以外（見回り・API の失敗・起動のときに地点を読めなかった `DB_UNREACHABLE` など） | 1件ずつは出さない。代わりに「DB につながらない」という知らせを1行出す。続くあいだは、多くても1分に1行 |
+| `safety` の記録（緊急停止の処理の失敗など） | スタックを省いた1行で出す。安全に関わる失敗を隠さないため |
+
+- 知らせの行には、原因（DB が起動しているかを確かめること）と、詳しい記録のファイルの場所を書く
+- 対象の記録について「同じ記録が N 回続いた」とまとめた行は、ファイルにだけ書く。DB がつながったあとに遅れて出て、まだ切れているように見えるため
+- ファイルに書けないとき・書き始める前は、短くせず、全部を標準出力に出す。記録がどこにも残らなくなるのを防ぐため
+
+起動したときの例：
+
+```text
+17:44:08.069 ERROR DB につながらない（Docker の postgres が起動しているか確かめる。詳しい記録: C:\…\backend\logs\backend-2026-12-12.jsonl）
+17:44:08.084 INFO shared SERVER_STARTED 配車サーバが起動した（URL: http://localhost:3001、API: http://localhost:3001/api） {"port":3001}
+```
 
 ### 11.6 数と、生きているかの確かめ方
 
@@ -570,7 +597,7 @@ frontend/src/
 
 - **外の窓口だけを通す。** 画面の代わりに HTTP の API を呼び（画面からの命令と画面への知らせは Socket.IO）、車両の代わりに MQTT のメッセージを送り、結果は API の応答・車両に届いた命令・画面への知らせ・DB で確かめる。中の部品（`mqttInbox`・application のユースケースなど）を `vi.mock` しない。差し替えてよいのは時計くらい（下）
 - **今の範囲**：`spec/dispatch/` の `@done` のシナリオは、DISPATCH-020（時間が条件。下の「時計」）を除いて全部ここにある（`backend/test/scenarios/dispatch/`）。前のテスト（`taskController.*.test.ts`・`dispatchService.test.ts`・`taskProgressService.test.ts` と、本物の DB を使う `*.db.test.ts`・`npm run test:db`）は、ここに移して消した。`spec/fleet-monitoring/` の @未確認 のシナリオ（5秒の境目は domain の単体テスト。@ready のシナリオの ID は付けない。今の動きが仕様と違うことがあるため）と、シナリオの無い安全・状態監視・遠隔操作の今の動き（名前は「（今の動き）〜」）も、層に分ける前にここに書いた（`fleet-monitoring/`・`safety/`・`remote-operation/`・`settings/`）。`spec/fleet-monitoring/vehicle-management.feature` の @done のシナリオは `fleet-monitoring/vehicle-management.test.ts` にある（端末の側で出す文だけは frontend の単体テスト。FLEET-064 の「〜を保存しました」は `frontend/src/shared/store/vehicleSave.test.ts`）。時間を待つもの（手動操縦の 0.6 秒・3分のタイムアウト）は、application の単体テスト（偽の時計。`remote-operation/application/remoteOperation.test.ts`）で確かめる
-- **本物の DB とブローカー。** `backend/test/support/globalSetup.ts` が、Testcontainers で使い捨ての PostgreSQL（postgres:15-alpine）と Mosquitto（eclipse-mosquitto:2）を立て、`prisma migrate deploy` を流す。接続先は `setupEnv.ts` が環境変数に入れる。開発用の DB には触れない。backend は dotenv で `backend/.env` も読むが、`backend/.env.example` にある値は全部 `setupEnv.ts` が決めて入れる（dotenv は、すでにある値を上書きしない）ので、手元の `.env` の値はテストに混ざらない。値を足したら、両方に足す。地点は本物のファイル（`edge_ai/ros2_ws/src/agv_navigation/config`。demo_map には地図ごとのファイルが無いので、共通の `waypoints.yaml`）を読む（`setupEnv.ts` の `WAYPOINTS_DIR`）。テスト用の地点のファイルは置かない。シナリオの座標（Dock-A (-3, -0.8)・Dock-B (0, -4)・Station-1 (2.25, 1) など）は、本物の demo_map の地点に合わせて書く
+- **本物の DB とブローカー。** `backend/test/support/globalSetup.ts` が、Testcontainers で使い捨ての PostgreSQL（postgres:15-alpine）と Mosquitto（eclipse-mosquitto:2）を立て、`prisma migrate deploy` を流す。接続先は `setupEnv.ts` が環境変数に入れる。開発用の DB には触れない。backend は dotenv で `backend/.env` も読むが、`backend/.env.example` にある値は全部 `setupEnv.ts` が決めて入れる（dotenv は、すでにある値を上書きしない）ので、手元の `.env` の値はテストに混ざらない。値を足したら、両方に足す。地点は本物のファイル（`edge_ai/ros2_ws/src/agv_navigation/config/waypoints/<地図名>.yaml`）を読む（`setupEnv.ts` の `WAYPOINTS_DIR`）。テスト用の地点のファイルは置かない。シナリオの座標（Dock-A (-3, -0.8)・Dock-B (0, -4)・Station-1 (2.25, 1) など）は、本物の demo_map の地点に合わせて書く
 - **置き場所**：`backend/test/scenarios/<コンテキスト>/<feature の名前>.test.ts`（例：`dispatch/cancel-task.test.ts`）。テストの名前にシナリオの ID を入れる。Scenario Outline は `test.each` で例の行ごとに回す。仕様のシナリオに無い不変の性質（ロックの順番でデッドロックしない など）は、別のファイル（例：`dispatch/lock-order.test.ts`）に、ID を付けずに「（不変）…」の名前で置く
 - **道具**（`backend/test/support`。`index.ts` からまとめて読み込む）
   - `setupScenario()`：ファイルの先頭で1回呼ぶ。本物の backend（`src/main/server.ts`。本番の `app.ts` と同じ組み立て）を空いているポートで立てる。テストごとに DB を空にする。backend がメモリに持つ状態（11.1 の表）は、同じファイルの中では残る

@@ -20,6 +20,7 @@ export function Tasks() {
   const [tab, setTab] = useState('open');
   const [q, setQ] = useState('');
   const f = TABS.find((x) => x[0] === tab)![2];
+  const autoOn = s.values.autoDispatch === 'ON'; // 設定「自動割り当て」
   const list = s.tasks
     .filter(f)
     .filter((t) => !q || (t.no + t.title + t.start + t.target).toLowerCase().includes(q.toLowerCase()))
@@ -82,6 +83,9 @@ export function Tasks() {
                     {t.status === 'PENDING' &&
                       (!t.autoAssign ? (
                         <span className="ml-1 text-xs text-slate-500">手動で割り当て</span>
+                      ) : !autoOn ? (
+                        // 自動割り当てを待っているだけのタスクと見分けられるよう、OFF だと示す（DISPATCH-191）
+                        <div className="mt-0.5 text-xs text-slate-500">自動割り当てが OFF です</div>
                       ) : (
                         t.autoNote && <div className="mt-0.5 text-xs text-slate-500">自動：{t.autoNote}</div>
                       ))}

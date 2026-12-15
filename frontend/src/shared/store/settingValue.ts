@@ -4,6 +4,7 @@
 // - 知らせる文は、運行管理システムが断るときの文（backend の settings/wording.ts の settingValueMessage）を写したもの。
 //   文は端末と運行管理システムで共有しない（docs/architecture.md の 12.1）ので、どちらかの文を変えるときは、もう片方も一緒に変える
 import { checkBatteryOrder, checkSettingValue, isSettingKey, opsSettings, type SettingValueRefusal } from '@ve-con/domain';
+import { MAP_IDS } from './map';
 
 /** 範囲の数を文にする（digits があればその桁数で。最高速度は 0.12〜0.50） */
 export const fmtNumber = (n: number, digits?: number) => (digits === undefined ? String(n) : n.toFixed(digits));
@@ -16,8 +17,14 @@ export function settingValueMessage(r: SettingValueRefusal): string {
       return `内容が長すぎます（${r.max}文字まで）`;
     case 'INVALID_MAP_ID':
       return '地図の名前は英数字・「_」「-」で入力してください（例: warehouse_a）';
+    case 'UNKNOWN_MAP':
+      return `地図 ${r.mapId} はありません`;
     case 'INVALID_AUTO_DISPATCH':
       return '自動割り当ては ON か OFF です';
+    case 'INVALID_OPERATING_HOURS':
+      return '稼働時間帯は「終日」か、「08:00〜18:00」のような時刻の幅で入力してください';
+    case 'SAME_OPERATING_HOURS':
+      return '稼働時間帯の始まりと終わりは、違う時刻にしてください';
     case 'NOT_A_NUMBER':
       return `${r.label}は${r.int ? '整数' : '数値'}で入力してください`;
     case 'OUT_OF_RANGE':
@@ -37,6 +44,8 @@ export function valueError(key: string, raw: string, values: Record<string, stri
   const v = raw.trim();
   const check = checkSettingValue(key, v);
   if (check.ok === false) return settingValueMessage(check.refusal);
+  // 使用する地図は、画面で示せる地図だけ（運行管理システムも地図のファイルで確かめる。SETTINGS-119）
+  if (key === 'map' && !MAP_IDS.includes(v)) return settingValueMessage({ code: 'UNKNOWN_MAP', mapId: v });
   if (check.ok === 'NEEDS_OPS') {
     const order = checkBatteryOrder(check.key, check.value, opsSettings(values));
     if (order) return settingValueMessage(order);
