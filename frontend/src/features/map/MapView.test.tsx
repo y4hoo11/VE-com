@@ -91,7 +91,7 @@ describe('予定の経路', () => {
   /** 運行管理システムから、画面へ「経路が届いた」と知らせが来たことにする（Socket.IO の vehicle:path） */
   const receivePath = (id: string, points: { x: number; y: number }[]) =>
     act(() => {
-      for (const fn of socket.listeners('vehicle:path')) fn({ id, points, goal: points.at(-1) ?? null });
+      for (const fn of socket.listeners('vehicle:path')) fn({ id, points, goal: points[points.length - 1] ?? null });
     });
   /** 地図の座標 [m] → 地図の絵の座標（MapView の geometry と同じ計算） */
   const onSvg = (x: number, y: number) => `${(x - MAP.originX) * 100},${(MAP.originY + MAP.height - y) * 100}`;

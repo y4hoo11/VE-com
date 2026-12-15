@@ -89,5 +89,5 @@ test('FLEET-113 車両の記録は、一度に 100 件まで示し、続きに�
   await waitFor(() => expect(screen.getByText('101〜200件目 / 全250件')).toBeInTheDocument());
   await waitFor(() => expect(messages()[0]).toBe('記録 101 件目'));
   expect(messages()).toEqual(Array.from({ length: 100 }, (_, i) => `記録 ${i + 101} 件目`));
-  expect(requests.at(-1)).toMatchObject({ offset: 100, limit: 100 });
+  expect(requests[requests.length - 1]).toMatchObject({ offset: 100, limit: 100 });
 });
