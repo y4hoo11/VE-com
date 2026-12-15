@@ -13,6 +13,7 @@ import { MqttInbox } from '../shared/mqttInbox';
 import { startSystemStatus } from '../shared/systemStatus';
 import { auth } from './auth';
 import { map } from './map';
+import { settings } from './settings';
 import { dispatch } from './dispatch';
 import { safety } from './safety';
 import { fleetMonitoring } from './fleetMonitoring';
@@ -75,6 +76,8 @@ export function startBackend() {
   });
   // 購読のあとに、使う地図を配る（シナリオのテストは、地図が届いたことで購読が済んだと判断する）
   map.startPublishing();
+  // 最高速度・障害物の距離も、同じく MQTT につながるたびに送る（SETTINGS-064・108）
+  settings.startPublishing();
 
   // 見回り
   fleetMonitoring.offlineWatcher.start();

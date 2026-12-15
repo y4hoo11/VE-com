@@ -264,6 +264,23 @@ PC1（mission_manager）の動き:
 - 版（`revision`）も中身も前と同じ一覧（つなぎ直したときに届き直したもの）は、入れ替え直さない。版が前より小さくても、同じ版で中身が違っても使う（backend の DB を作り直すと、版は 1 から数え直す）
 - 地点名を使う命令（`TASK_ASSIGN`・`GOTO`・`RETURN_HOME`・`SET_POSE`）が届いたとき、タスクのあとに自分で Home へ戻るときは、入れ替え待ちの地点の一覧に先に入れ替えてから地点名を引く（MAP-106）
 
+### 2-11. PC2 → 全車両: `agv/config/driving`（追加。retain）
+
+管理者が設定で決めた「最高速度」と「障害物検知で減速・停止を始める距離」（SETTINGS-064・108）。backend が設定を変えたときと MQTT につながったときに **retain** で出す（一度も変えていなければ既定値）。
+
+```json
+{"max_speed":0.30,"obstacle_distance":0.60}
+```
+
+| 項目 | 単位 | 範囲 | 車両での使い方 |
+|---|---|---|---|
+| `max_speed` | m/s | 0.12〜0.50 | PC1 の `speed_limit` が、Nav2 の巡航の速さ（`FollowPath.desired_linear_vel`）と `velocity_smoother` の前への上限をこの値にする。後ろへの上限は `nav2_params.yaml` の値（0.3）とこの値の遅い方。手動操縦（`MANUAL_DRIVE`）は Nav2 を通らないので効かない |
+| `obstacle_distance` | m | 0.2〜2 | ラズパイ（シミュレーターでは `sim_robot`）の安全ガードが、止まる距離（`robot.yaml` の `safety.stop_distance`）をこの値にする。減速を始める距離（`slow_distance`）は、`robot.yaml` の2つの差を保って動かす（0.45・1.2 なら、0.60 のとき 1.35）。手動操縦でも効く |
+
+- PC1 の `mqtt_bridge` が受け取り、ROS の `agv/driving_config`（ラッチ。同じ JSON）で渡す
+- 形が違う・範囲の外の値は、どちらも使わない（車両は今の値のまま走る）
+- 届くと、ファイル（`nav2_params.yaml`・`robot.yaml`）に手で書いた値の代わりに使う。届くまではファイルの値で走る
+
 ## 3. シリアル通信（ラズパイ ⇔ ESP32）
 
 - USB CDC（ESP32-C3 内蔵USB）、115200bps 指定（CDC なので実際は無関係）。

@@ -7,6 +7,7 @@
   Nav2 一式（nav2_bringup の bringup_launch.py）: map_server, AMCL, planner(Smac Hybrid),
       controller(Regulated Pure Pursuit), behavior_server, bt_navigator, velocity_smoother ほか
   mission_manager  … Web のタスク → Nav2 のゴール、状態のまとめ
+  speed_limit      … Web の設定「最高速度」を Nav2 の速さの上限に効かせる（SETTINGS-064）
   mqtt_bridge      … Web(MQTT) ⇔ ROS
   marker_localizer … ArUco マーカーで自己位置を補正（use_vision:=false で無効）
   RViz             … nav2_bringup の画面設定（use_rviz:=false で無効）
@@ -94,6 +95,9 @@ def _setup(context, *args, **kwargs):
             }.items()),
         Node(package="agv_navigation", executable="mission_manager", name="mission_manager", namespace=ns,
              parameters=[mission_params, overrides], remappings=TF_REMAP, output="screen"),
+        # Web の設定「最高速度」（mqtt_bridge が agv/driving_config に出す）を、Nav2 の速さの上限に効かせる
+        Node(package="agv_navigation", executable="speed_limit", name="speed_limit", namespace=ns,
+             parameters=[{"use_sim_time": use_sim_time}], output="screen", respawn=True, respawn_delay=3.0),
     ]
     if _truthy(lc("use_mqtt")):
         actions.append(Node(package="agv_main", executable="mqtt_bridge", name="mqtt_bridge", namespace=ns,
