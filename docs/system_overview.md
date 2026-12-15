@@ -58,7 +58,7 @@ VE-con/
 ## タスクが実行されるまでの流れ
 
 1. Web でタスクを作って車両に割り当てる → backend が `agv/AGV-01/command` に `TASK_ASSIGN` を送る
-2. PC1 の mqtt_bridge が受け取り、mission_manager が `startLocation` / `targetLocation` を `waypoints.yaml` で座標にする
+2. PC1 の mqtt_bridge が受け取り、mission_manager が `startLocation` / `targetLocation` を、使っている地図の地点（`config/waypoints/<地図名>.yaml`、または運行管理システムから届いた一覧）で座標にする
 3. mission_manager が Nav2 にゴールを送る。Nav2 が経路を計画し `/cmd_vel` を出す。進捗は `agv/AGV-01/task` へ
 4. ラズパイの serial_bridge が安全チェックして ESP32 に送る → 車が動く
 5. ラズパイが `/odom`・`/scan` を出す → AMCL が現在地を更新し、mission_manager が `telemetry` で Web に位置を送る
@@ -72,7 +72,7 @@ VE-con/
 | 2 | `docs/backend_integration.md` を backend に入れる | PC2 |
 | 3 | ESP32 に書き込み、ラズパイで `teleop_twist_keyboard` を使ってハンドル・スロットル・ジャイロを確認（タイヤを浮かせて） | ESP32, PCA9685, TT-02 |
 | 4 | LiDAR の向き合わせ（`scan_check`）、速度の測定（`edge_ai/README.md` の 4章） | LiDAR |
-| 5 | 実際の会場の地図を作る（下記）、`waypoints.yaml` を測り直す | |
+| 5 | 実際の会場の地図を作る（下記）、その地図の地点のファイル（`config/waypoints/<地図名>.yaml`）を書く | |
 | 6 | 低速（`nav2_params.yaml` の `desired_linear_vel: 0.3`）で1地点だけ GOTO → 慣れたらタスク | |
 | 7 | ArUco マーカーを貼る、カメラのキャリブレーション | カメラ |
 

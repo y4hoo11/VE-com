@@ -64,3 +64,6 @@ backend/.stryker-tmp/
 
 # Claude のデスクトップアプリが出力ファイルを置くフォルダ（リポジトリに入れない）
 Claude outputs/
+
+# ラズパイで録った rosbag（大きいので Git に入れない）
+edge_ai/ros2_ws/bags/

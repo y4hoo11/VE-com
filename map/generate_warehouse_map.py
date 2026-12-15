@@ -3,7 +3,7 @@
 
 - 解像度・原点は demo_map と同じ（0.05 m/px, origin [-5, -5, 0]）。大きさは横長の 16m x 10m
   （demo_map の範囲 x -5〜5 をそのまま含み、右に 6m 広げた）
-  → edge_ai の waypoints.yaml の地点がそのまま使える
+  → edge_ai の demo_map の地点（config/waypoints/demo_map.yaml）がそのまま使える
 - 「本当の配置（壁・棚・パレット）」を作ったあと、LiDAR を積んだ車が倉庫内を一周したと仮定して
   レイキャスト（光線を飛ばす計算）で地図を作る。そのため、SLAM の地図と同じく
     - 見えた面だけが壁（黒）になる
@@ -200,7 +200,7 @@ grid[(free_cnt > 0)] = FREE
 grid[occupied] = OCC
 
 # 一時的にいた人や台車の写り込み（SLAM の地図によく残る小さな点）
-# 地点（waypoints.yaml）と車の経路の近くには置かない
+# 地点（config/waypoints/demo_map.yaml）と車の経路の近くには置かない
 WAYPOINTS = [(-4.0, -4.0), (-3.0, -0.8), (0.0, -4.0), (-1.0, -2.5), (2.25, 1.0), (0.0, 3.5), (4.15, -3.5)]
 
 

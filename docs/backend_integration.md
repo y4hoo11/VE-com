@@ -159,7 +159,7 @@ import { taskProgressService } from './taskProgressService';   // ★追加
   - 予定日時があるタスクは、その時刻になってから
   - 使わない車両：オフライン・異常・緊急停止中（Web から止めた直後で DB がまだ IDLE のときも）・別のタスクを実行中・手動操縦中・電池が「割り当てない残量」未満・telemetry が 3 秒以上届いていない・走行中や地点へ移動中・充電中で「警告のしきい値」未満・別の地図にいる
   - 割り当てる直前に、車両の行をロックしてから最新の状態でもう一度確かめる（手動の割り当ても同じ）
-  - 地点は今の地図の `config/waypoints/<地図名>.yaml`（無ければ `config/waypoints.yaml`）から引く（`backend/src/map/outbound/yamlWaypointFiles.ts`。場所は `WAYPOINTS_DIR` で変えられる）
+  - 地点は今の地図の `config/waypoints/<地図名>.yaml` から引く（無ければ地点は無い。MAP-021）（`backend/src/map/outbound/yamlWaypointFiles.ts`。場所は `WAYPOINTS_DIR` で変えられる）
   - MQTT ブローカーにつながっていないときは割り当てない
 - **見え方**：割り当てた理由はタスクの履歴とログに残る（例：「自動割り当て: 車両 [AGV-02] に…（Dock-B まで約 2.8 m、電池 90%）」）。割り当てていない理由は `GET /api/tasks` の `autoDispatchNote` に入り、一覧に出る
 - **API**：`GET /api/dispatch/auto`（状態）、`POST /api/dispatch/auto/run`（いますぐ1回。ADMIN・OPERATOR）
@@ -173,5 +173,5 @@ import { taskProgressService } from './taskProgressService';   // ★追加
 
 - `mqttService.ts` の emergency 受信で `prisma.vehicle.update` を使っていますが、
   まだ DB に無い車両 ID だとエラーになります。`upsert` にするか、先に telemetry が届くのを待つ形にすると安全です。
-- `seed.ts` の地点名（`A13` → `2`）は PC1 の `waypoints.yaml` に登録済みです（`2` は Station-2 の別名）。
+- `seed.ts` の地点名（`A13` → `2`）は PC1 の demo_map の地点のファイル（`config/waypoints/demo_map.yaml`）に登録済みです（`2` は Station-2 の別名）。
   TaskPanel の既定値 `Dock-A` → `Station-1` も登録済みです。
