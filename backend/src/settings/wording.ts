@@ -21,6 +21,10 @@ export function settingValueMessage(r: SettingValueRefusal): string {
       return '地図の名前は英数字・「_」「-」で入力してください（例: warehouse_a）';
     case 'INVALID_AUTO_DISPATCH':
       return '自動割り当ては ON か OFF です';
+    case 'INVALID_OPERATING_HOURS':
+      return '稼働時間帯は「終日」か、「08:00〜18:00」のような時刻の幅で入力してください';
+    case 'SAME_OPERATING_HOURS':
+      return '稼働時間帯の始まりと終わりは、違う時刻にしてください';
     case 'NOT_A_NUMBER':
       return `${r.label}は${r.int ? '整数' : '数値'}で入力してください`;
     case 'OUT_OF_RANGE':

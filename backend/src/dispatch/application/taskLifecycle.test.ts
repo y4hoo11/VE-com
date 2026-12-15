@@ -163,7 +163,7 @@ test('担当の車両が変わり続けたら、5回で諦めて例外にする�
 const manualSetup = () => {
   const w = new FakeWorld();
   const assignTask = makeAssignTask({ uow: w.uow, commands: w.vehicleCommands, vehicleLog: w.vehicleLog, logger: w.logger });
-  return { w, assign: makeAssignTaskManually({ reader: w.reader, settings: w.settings, conditions: w.conditions, assignTask }) };
+  return { w, assign: makeAssignTaskManually({ reader: w.reader, settings: w.settings, conditions: w.conditions, assignTask, clock: w.clock }) };
 };
 
 test('手動の割り当て：空いている車両に割り当てる', async () => {
@@ -182,6 +182,15 @@ test('手動の割り当て：無いもの・割り当て待ちでないもの�
   expect(await assign({ taskId: 'X', vehicleId: 'LOW' })).toEqual({ kind: 'blocked', blocker: { code: 'BATTERY_BELOW_MIN', battMin: 20 } });
   w.conditions.isManualDriving = (id) => id === 'A';
   expect(await assign({ taskId: 'X', vehicleId: 'A' })).toEqual({ kind: 'blocked', blocker: { code: 'MANUAL_DRIVING' } });
+});
+
+test('手動の割り当て：稼働時間帯の外なら断る（SETTINGS-105）', async () => {
+  const { w, assign } = manualSetup();
+  w.operatingHours = { allDay: false, start: 8 * 60, end: 18 * 60, text: '08:00〜18:00' };
+  w.clock.now = () => new Date(2026, 11, 2, 7, 59);
+  w.add(vehicleRecord({ id: 'A' }), taskRecord({ id: 'X' }));
+  expect(await assign({ taskId: 'X', vehicleId: 'A' })).toEqual({ kind: 'outside_operating_hours', hours: '08:00〜18:00' });
+  expect(w.tasks.get('X')!.status).toBe('PENDING');
 });
 
 test('手動の割り当て：確かめたあとに別の割り当てが先に通ったら conflict', async () => {
