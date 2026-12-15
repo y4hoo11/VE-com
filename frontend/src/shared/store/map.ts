@@ -1,6 +1,6 @@
 // 地図と地点。ROS 側（edge_ai/ros2_ws/src/agv_navigation）の maps/*.yaml・*.pgm と地点ファイルを、ビルド時にすべて読み込む。
 // ROS 側のファイルは読むだけ（書き換えない）。座標はすべて Nav2 の map 座標 [m]（telemetry の x, y と同じ）。
-// 地点は config/waypoints/<地図名>.yaml。その地図のためのファイルが無ければ、地点は無いものとする（共通の config/waypoints.yaml は使わない。MAP-021・041）。
+// 地点は config/waypoints/<地図名>.yaml。その地図のためのファイルが無ければ、地点は無いものとする（MAP-021・041）。
 // 管理者が直した地図は、運行管理システムが DB に持つ地点に入れ替える（setMapWaypoints）。
 // 表示する地図は store.ts が決めて setActiveMap() で切り替える。MAP・WAYPOINTS・isFree などは「いま表示中の地図」のもの。
 // 地図を追加したら、Web を起動し直す（ビルド時に読み込むため）。
@@ -280,7 +280,7 @@ function makeApi(id: string) {
     });
   };
 
-  // 地点名か別名で探す（ROS の waypoints.yaml と同じく、別名でも指定できる）
+  // 地点名か別名で探す（ROS の地点のファイルと同じく、別名でも指定できる）
   const wpByName = (n: string | null | undefined) => (n ? waypoints.find((w) => w.name === n || w.aliases.includes(n)) : undefined);
 
   return {

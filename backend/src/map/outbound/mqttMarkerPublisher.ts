@@ -1,6 +1,6 @@
 // map/outbound/mqttMarkerPublisher.ts
 // 地図のマーカーの位置の一覧を全車両に送る（MQTT の agv/config/markers/<地図名>。QoS 1・retain：あとからつながった車両も、つないだ時点で受け取る。MAP-073）。
-// 中身の項目の名前は、車両のマーカーの位置のファイル（edge_ai の agv_vision/config/markers.yaml）にそろえる：
+// 中身の項目の名前は、車両のマーカーの位置のファイル（edge_ai の agv_vision/config/markers/<地図名>.yaml）にそろえる：
 //   { mapId, revision, markers: [{ id, mount: wall|floor, x, y, z（壁だけ）, facing_deg（壁）/ rotation_deg（床） }] }
 import type { MqttClient } from 'mqtt';
 import type { MarkerBook, MarkerPublisher } from '../application/ports';

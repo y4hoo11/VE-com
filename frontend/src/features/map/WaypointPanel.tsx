@@ -1,13 +1,13 @@
 // 地図・地点の画面の「地点」の欄（spec/map/waypoint-editing.feature）。
 // だれでも一覧を見られる。管理者だけが、足す・動かす・名前と別名と充電の印を変える・消す（MAP-043〜046・051）。消す前に確かめを求める（MAP-045・059）。
-// 地点が無い地図では、見る人の役割で文を変えて示す（MAP-041）。車両がまだ地点の一覧を受け取れないことを、直す管理者に示す（MAP-102）。
+// 地点が無い地図では、見る人の役割で文を変えて示す（MAP-041）。
 // 地図を押すと置く場所が埋まる。足している・直している間は、置く姿を地図に描く（onDraft で MapPage に渡し、MapView が描く。MarkerPanel と同じ形）。値の決まり（名前・別名の重なり、通れる場所か、タスクが使っているか）は運行管理システムが確かめ、断る文をそのまま出す
 import { useEffect, useState } from 'react';
 import type { Pt } from '../../shared/store/data';
 import { isAdmin, toast, useStore } from '../../shared/store/store';
 import { Btn, Card, Kv, inputCls, Tag } from '../../shared/ui/ui';
 import { cx } from '../../shared/ui/uiUtils';
-import { addWaypoint, noWaypointsText, removeWaypoint, updateWaypoint, VEHICLE_NOT_READY_TEXT, waypointError, type WaypointBook, type WaypointDraft, type WaypointItem } from './waypoints';
+import { addWaypoint, noWaypointsText, removeWaypoint, updateWaypoint, waypointError, type WaypointBook, type WaypointDraft, type WaypointItem } from './waypoints';
 
 type Form = { name: string; aliases: string; x: string; y: string; thetaDeg: string; charger: boolean };
 
@@ -163,9 +163,6 @@ export function WaypointPanel(props: {
             void save();
           }}
         >
-          <p role="note" aria-label="車両への届き方" className="rounded bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950 dark:text-amber-200">
-            {VEHICLE_NOT_READY_TEXT}
-          </p>
           <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
             名前
             <input aria-label="名前" className={cx(inputCls, 'mt-1 font-normal')} value={form.name} onChange={set('name')} />
