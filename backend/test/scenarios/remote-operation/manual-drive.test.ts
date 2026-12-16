@@ -219,7 +219,7 @@ test('REMOTE-061 速さの指示が数でなければ、断り、何も送らな
 
   // 「tanaka」の操縦は続く（ほかの端末は始められず、記録に終わりは残らない）
   expect(await suzukiScreen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: false, error: 'tanaka さんが操縦中です' });
-  expect(await logsOf(id)).toEqual([{ level: LogLevel.INFO, message: '手動操縦を開始しました（操作: tanaka）' }]);
+  await eventually(async () => expect(await logsOf(id)).toEqual([{ level: LogLevel.INFO, message: '手動操縦を開始しました（操作: tanaka）' }]));
 });
 
 test.each([

@@ -194,6 +194,7 @@ test('REMOTE-068 緊急停止をかけた直後で、車両の知らせの前で
 
 // 車両の記録を保存できないときを起こす：テスト用の DB に、この車両の記録の書き込みだけを断るトリガーを置く
 // （運行管理システムの外で起きる DB の失敗の代わり。中の部品は差し替えない。DISPATCH-026 と同じやり方）
+// シナリオのテストのファイルは1つずつ順に回る（vitest.scenarios.config.mts の fileParallelism: false）ので、ほかのファイルのトリガーと同時には置かれない
 test('REMOTE-053 車両の記録を書けなかったら、命令を送らずに「命令を送れませんでした」と返す', async () => {
   const id = 'AGV-01-log-fails';
   await givenVehicle({ id, status: VehicleStatus.IDLE });
