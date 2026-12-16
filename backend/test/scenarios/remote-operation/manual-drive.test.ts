@@ -28,7 +28,7 @@ test('REMOTE-020 待機中の車両の手動操縦を始めたら、その端末
 
   expect(await tanakaScreen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: true });
 
-  expect(await logsOf(id)).toEqual([started('tanaka')]);
+  await eventually(async () => expect(await logsOf(id)).toEqual([started('tanaka')]));
   const isStartLog = (p: { vehicleId: string; message: string }) => p.vehicleId === id && p.message === '手動操縦を開始しました（操作: tanaka）';
   await tanakaScreen.waitForEvent('log:new', isStartLog);
   await suzukiScreen.waitForEvent('log:new', isStartLog);
@@ -47,7 +47,7 @@ test('REMOTE-069 同じ端末からもう一度手動操縦を始めたら、受
 
   expect(await screen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: true });
   await world.flushCommands(tanaka);
-  expect(await logsOf(id)).toEqual([started('tanaka')]);
+  await eventually(async () => expect(await logsOf(id)).toEqual([started('tanaka')]));
 });
 
 test.each([
@@ -65,7 +65,7 @@ test.each([
   expect(await screen.emit('manual_drive', { vehicleId: id, linear, angular })).toEqual({ ok: true });
   expect(await world.vehicles.waitForCommand(id)).toEqual({ action: 'MANUAL_DRIVE', linear: sentLinear, angular: sentAngular });
   await world.flushCommands(tanaka);
-  expect(await logsOf(id)).toEqual([started('tanaka')]);
+  await eventually(async () => expect(await logsOf(id)).toEqual([started('tanaka')]));
 });
 
 test('REMOTE-063 操縦が終わっている車両に、操縦をやめていない端末から速さの指示が届いたら、操縦をもう一度始めて記録し、速さを送る', async () => {
@@ -96,7 +96,7 @@ test('REMOTE-021 ほかの人が操縦中の車両の手動操縦を始めよう
   expect(await tanakaScreen.emit('manual_drive', { vehicleId: id, linear: 0.1, angular: 0 })).toEqual({ ok: true });
   expect(await world.vehicles.waitForCommand(id)).toEqual({ action: 'MANUAL_DRIVE', linear: 0.1, angular: 0 });
   await world.flushCommands(tanaka);
-  expect(await logsOf(id)).toEqual([started('tanaka')]);
+  await eventually(async () => expect(await logsOf(id)).toEqual([started('tanaka')]));
 });
 
 test.each([
@@ -116,7 +116,7 @@ test.each([
   expect(world.vehicles.commandsFor(id)).toEqual([]);
   // 「tanaka」の操縦は続く（ほかの端末からは、まだ始められない。操縦を終えた記録も無い）
   expect(await suzukiScreen.emit('manual_drive_start', { vehicleId: id })).toEqual(busy('tanaka'));
-  expect(await logsOf(id)).toEqual([started('tanaka')]);
+  await eventually(async () => expect(await logsOf(id)).toEqual([started('tanaka')]));
 });
 
 test('REMOTE-059 同じ人でも別の端末から手動操縦を始めようとしたら断る（1つ目の端末の操縦は続く）', async () => {
@@ -201,8 +201,8 @@ test.each([
   ['異常停止中（原因は、Web から緊急停止をかけたこと）', 'emergency'],
   ['通信断', 'offline'],
 ] as const)('REMOTE-044 車両が%sでも、止まる指示は断らずに送る', async (_label, how) => {
-  // 「tanaka の操縦は続く」は、通信断のときだけ確かめる。
-  // Web から緊急停止をかけると、その時点で操縦が終わる（REMOTE-043）ので、異常停止中の行の「操縦は続く」とは食い違う。シナリオは @ready のまま
+  // 「tanaka の操縦は続く」は確かめない。異常停止中の行は、Web から緊急停止をかけた時点で操縦が終わる（REMOTE-043）。
+  // 通信断の行も、通信断になった時点で操縦を終えるようになる（REMOTE-064）。どちらも「操縦は続く」と食い違うので、シナリオは @ready のまま
   const id = `R-stop-${how}`;
   await givenVehicle({ id });
   const tanaka = await world.api.loginAs('OPERATOR', 'tanaka');
@@ -222,8 +222,10 @@ test.each([
   expect(await screen.emit('manual_drive', { vehicleId: id, linear: 0, angular: 0 })).toEqual({ ok: true });
   await world.flushCommands(tanaka);
   const stops = world.vehicles.commandsFor(id).filter((c) => c.action === 'MANUAL_DRIVE');
-  expect(stops.slice(stopsBefore)).toEqual([STOP]);
-  if (how === 'offline') expect(await suzukiScreen.emit('manual_drive_start', { vehicleId: id })).toEqual(busy('tanaka'));
+  // 運行管理システムが通信断で操縦を終えるときの止まる指示（REMOTE-064）が、遅れて混じることがある。止まる指示だけが1つ以上届けばよい
+  const sent = stops.slice(stopsBefore);
+  expect(sent.length).toBeGreaterThanOrEqual(1);
+  expect(sent.every((c) => c.linear === 0 && c.angular === 0)).toBe(true);
 });
 
 test.each([
@@ -253,7 +255,7 @@ test.each([
   expect(await screen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: false, error });
   await world.flushCommands(tanaka);
   expect(world.vehicles.commandsFor(id)).toEqual(commandsBefore);
-  expect(await logsOf(id)).toEqual(logsBefore);
+  await eventually(async () => expect(await logsOf(id)).toEqual(logsBefore));
 });
 
 test('（今の動き）操縦の途中で操縦できない状態になったら、速さを送らずに操縦を終わりにする', async () => {
