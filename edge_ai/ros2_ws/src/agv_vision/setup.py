@@ -28,6 +28,7 @@ setup(
             'make_markers = agv_vision.make_markers:main',
             'calibrate_camera = agv_vision.calibrate_camera:main',
             'grab_frames = agv_vision.grab_frames:main',
+            'marker_check = agv_vision.marker_check:main',
         ],
     },
 )

@@ -6,6 +6,8 @@
 #    bash edge_ai/scripts/start_robot.sh          # 起動（2回目以降も同じ）
 #    bash edge_ai/scripts/start_robot.sh logs     # ログを見る（Ctrl+C で抜ける。車は止まらない）
 #    bash edge_ai/scripts/start_robot.sh stop     # 止める
+#    bash edge_ai/scripts/start_robot.sh measure  # 実機を測るとき（走りながらの自動補正を止めて起動し直す。
+#                                                 #   測り終わったら、引数なしでもう一度起動すると元に戻る）
 #
 #  初めてのとき: edge_ai/README.md の「ラズパイの準備」を先にやる
 # =====================================================================
@@ -19,6 +21,10 @@ case "${1:-start}" in
     exit 0 ;;
   logs)
     exec $COMPOSE logs -f --tail 100 ;;
+  measure)
+    export MEASURE=true ;;
+  start)
+    export MEASURE=false ;;
 esac
 
 if [ ! -f docker/.env ]; then
@@ -40,4 +46,8 @@ fi
 
 $COMPOSE up -d --build
 echo
-echo "起動しました。ログ: bash edge_ai/scripts/start_robot.sh logs"
+if [ "$MEASURE" = "true" ]; then
+  echo "測るときの設定で起動しました（走りながらの自動補正を止めてある）。測り終わったら: bash edge_ai/scripts/start_robot.sh"
+else
+  echo "起動しました。ログ: bash edge_ai/scripts/start_robot.sh logs"
+fi
