@@ -292,7 +292,7 @@ test.each([
     emergencySource: null,
   });
   await eventually(async () => expect(await logsOf(id)).toEqual([{ level: LogLevel.ERROR, message: '緊急停止: 障害物接近による緊急制動' }]));
-  expect((await vehicle(id))?.status).toBe(VehicleStatus.ERROR);
+  await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.ERROR));
 });
 
 test('FLEET-011 未登録の車両から緊急停止が届いても、記録しない', async () => {

@@ -150,9 +150,11 @@ test('SAFETY-055 Web からの緊急停止で異常停止中の車両を解除�
   const screen = await world.openScreen(operator);
   expect((await screen.emit('acknowledge_emergency', { vehicleId: id })).ok).toBe(true);
   await world.vehicles.waitForCommand(id, (c) => c.action === 'CLEAR_EMERGENCY');
-  expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE);
-  const infos = await testDb().vehicleLog.findMany({ where: { vehicleId: id, logLevel: LogLevel.INFO } });
-  expect(infos.map((l) => l.message)).toEqual([expect.stringMatching(/^緊急状態を解除しました.*操作: tanaka/)]);
+  await eventually(async () => {
+    expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE);
+    const infos = await testDb().vehicleLog.findMany({ where: { vehicleId: id, logLevel: LogLevel.INFO } });
+    expect(infos.map((l) => l.message)).toEqual([expect.stringMatching(/^緊急状態を解除しました.*操作: tanaka/)]);
+  });
 });
 
 test('SAFETY-031 解除で忘れるのは Web からの緊急停止の原因だけ。自己位置を見失ったことの原因は覚えたまま', async () => {
@@ -162,6 +164,8 @@ test('SAFETY-031 解除で忘れるのは Web からの緊急停止の原因だ�
   const { screen } = await operatorScreen();
   expect((await screen.emit('acknowledge_emergency', { vehicleId: id })).ok).toBe(true);
   expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE);
+  // 解除の記録が書かれるのを待つ（書かれる前に消すと、消したあとに解除の記録だけが残る）
+  await eventually(async () => expect(await testDb().vehicleLog.count({ where: { vehicleId: id, logLevel: LogLevel.INFO } })).toBe(1));
 
   // 記録を消し、運行管理システムが記録から原因を読み直せないようにする（覚えている原因だけで決めさせる）
   await testDb().vehicleLog.deleteMany({ where: { vehicleId: id } });
