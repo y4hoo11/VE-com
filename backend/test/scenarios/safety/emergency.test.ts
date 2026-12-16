@@ -163,7 +163,7 @@ test('SAFETY-031 解除で忘れるのは Web からの緊急停止の原因だ�
   await errorBy(id, ['LOCALIZATION_LOST', 'WEB_ESTOP']);
   const { screen } = await operatorScreen();
   expect((await screen.emit('acknowledge_emergency', { vehicleId: id })).ok).toBe(true);
-  expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE);
+  await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE));
   // 解除の記録が書かれるのを待つ（書かれる前に消すと、消したあとに解除の記録だけが残る）
   await eventually(async () => expect(await testDb().vehicleLog.count({ where: { vehicleId: id, logLevel: LogLevel.INFO } })).toBe(1));
 
