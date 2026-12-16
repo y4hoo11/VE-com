@@ -3,34 +3,39 @@
 robot.yaml の speed_model（gain_mps・deadband）と vehicle.max_steer_deg を実機に合わせ、
 シミュレーターと Nav2 の速さ・曲がり方を実機に近づけるために使う。
 
-PC1 の ve_con_ros2 コンテナの中で動かす（ラズパイは robot.launch.py を動かしたまま。run_pc1.sh・Web の手動操縦は止める）:
+PC1 の ve_con_ros2 コンテナの中で動かす。ラズパイは start_robot.sh measure で起動しておく（走りながらの自動補正を止める）。
+run_pc1.sh・Web の手動操縦・drive_window は止める（cmd_vel がぶつかる）:
 
-    docker exec -it ve_con_ros2 bash
-    source /opt/ros/humble/setup.bash && cd /workspace/ros2_ws && colcon build --symlink-install && source install/setup.bash
-    ros2 run agv_vision marker_check --ros-args \\
-      --params-file src/agv_main/config/robot.yaml --params-file src/agv_vision/config/vision.yaml
+    docker exec -it ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh            # 聞きながら全部測る
+    docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh look           # 今の様子（走らない）
+    docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh straight 0.13  # まっすぐを 1 回
+    docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh turn 1.0       # 曲がるを 1 回（左いっぱい）
+    docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh report         # 今日の回をまとめる
+
+測った回は 1 回ずつ marker_check.out_dir/<日付>/ に JSON で残る（PC1 では edge_ai/ros2_ws/marker_runs/）。
 
 用意: マーカー（marker_check.marker_id。ふつうは 0 番、一辺 25cm）を壁に貼る。下辺の高さは 5cm（marker_z = 中心の高さ）。
 
 やり方:
-  1. まっすぐ: 車をマーカーの正面 2.7〜3.5m に、マーカーへまっすぐ向けて置く。Enter で決まったスロットルで近づき、
+  1. まっすぐ: 車をマーカーの正面 2.7〜3.5m に、マーカーへまっすぐ向けて置く。決まったスロットルで近づき、
      カメラからマーカーまで stop_at（1.7m）で止まる。スロットルを変えて何回か測る
   2. 曲がる: マーカーまで 1.8〜3.0m に置く。左に曲がる回は、車をマーカーより 10° ほど右に向ける
-     （マーカーが画面の左の端の近くに映る）。右に曲がる回はその逆。Enter で、ハンドルを決まった量切って前に走り、
+     （マーカーが画面の左の端の近くに映る）。右に曲がる回はその逆。ハンドルを決まった量切って前に走り、
      マーカーが画面から出たら止まる（C270 は左右の画角が約 45° なので、向きが 25〜30° 変わる間を測る）
   3. 最後に robot.yaml・nav2_params.yaml に書くおすすめの値と、シミュレーターとの比べが出る
-  s + Enter でその回を飛ばす、q + Enter で終わる
+  聞きながら測るときは、s + Enter でその回を飛ばす、q + Enter で終わる
 
 モーターを守るために:
   - speed_model.min_throttle（0.087）より弱いスロットルでは走らせない（ラズパイも下限より弱くしない）
   - スロットルを出しているのに stall_s 秒（1 秒）動かなければ、すぐ止める
-  - 1 回に走るのは最長 max_s 秒。ラズパイの安全ガードはいつでも効く。Ctrl+C でも必ず止まる
+  - 1 回に走るのは最長 max_s 秒。max_throttle より強いスロットルでは走らせない。ラズパイの安全ガードはいつでも効く。
+    Ctrl+C でも必ず止まる
 """
 from __future__ import annotations
 
 import json
 import math
-import statistics
+import sys
 import threading
 import time
 from pathlib import Path
@@ -39,16 +44,19 @@ import cv2
 import numpy as np
 import rclpy
 from geometry_msgs.msg import Twist
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
+from rclpy.utilities import remove_ros_args
 from sensor_msgs.msg import CompressedImage, Image
 from std_msgs.msg import String
 
 from agv_main.ros_utils import LATCHED, SENSOR, declare_tree
-from agv_main.speed_fit import fit_speed_model
 
 from .aruco_core import ArucoLocalizer, MarkerDef
-from .marker_fit import PoseSample, is_stalled, recommend, straight_speed, turn_result
+from .marker_fit import PoseSample, is_stalled
+from .marker_report import STALL, RunResult, analyze, report_dir, report_lines, save_run
 
+OUT_DIR = "/workspace/ros2_ws/marker_runs"
 DEFAULTS = {
     "vehicle": {"wheelbase": 0.257, "max_steer_deg": 25.0, "max_steer_rate": 1.5},
     "speed_model": {"deadband": 0.06, "gain_mps": 2.4, "min_speed": 0.08, "min_throttle": 0.087},
@@ -65,8 +73,10 @@ DEFAULTS = {
         "throttles": [0.10, 0.13, 0.16],   # まっすぐで測るスロットル（min_throttle より弱いものは飛ばす）
         "steers": [1.0, -1.0, 0.6],     # 曲がる回のハンドル（左が +。1.0 = いっぱい）
         "turn_throttle": 0.10,          # 曲がる回のスロットル
+        "max_throttle": 0.20,           # これより強いスロットルでは走らせない（測る場所の広さに合わせる）
         "stop_at": 1.7,                 # まっすぐの回は、マーカーまでこの距離 [m] で止める（安全ガードの減速 約 1.4m より手前）
         "min_start": 2.7,               # まっすぐの回は、マーカーまでこれより遠くから走り出す [m]
+        "turn_min_start": 1.8,          # 曲がる回は、マーカーまでこれより遠くから走り出す [m]
         "max_s": 6.0,                   # 1 回の最長の走る時間 [s]
         "accel_s": 0.7,                 # 走り出しのこの秒数は加速中なので、速さの計算に使わない
         "steer_settle_s": 0.3,          # 曲がる回は、走り出す前にハンドルを切り、切り終わるまで（左いっぱい→右いっぱいで
@@ -74,12 +84,15 @@ DEFAULTS = {
         "stall_s": 1.0,                 # スロットルを出してこの秒数動かなければ止める
         "stall_move": 0.03,             # 「動いた」とみなす距離 [m]（1 秒の前半と後半の、平均の位置の差）
         "lost_s": 0.6,                  # マーカーがこの秒数見えなければ止める
+        "ready_wait_s": 4.0,            # 1 回だけ測るとき、起動してから車両・マーカーが見えるまで待つ秒数
+        "out_dir": OUT_DIR,             # 測った回を残すフォルダ（この下に日付のフォルダを作る）
         # 今の nav2_params.yaml の値（おすすめの値を出すのに使う）
         "nav2_desired_linear_vel": 0.40,
         "nav2_min_approach_linear_velocity": 0.12,
         "nav2_regulated_linear_scaling_min_speed": 0.15,
     },
 }
+IDLE_OK = ("CLEAR", "NO_COMMAND")   # 走り出してよい安全ガードの状態（NO_COMMAND = 指令待ち）
 
 
 def _share(pkg: str, *parts) -> str:
@@ -88,6 +101,10 @@ def _share(pkg: str, *parts) -> str:
         return str(Path(get_package_share_directory(pkg), *parts))
     except Exception:
         return ""
+
+
+def _side(sign: float) -> str:
+    return "左" if sign > 0 else "右"
 
 
 class MarkerCheck(Node):
@@ -108,12 +125,16 @@ class MarkerCheck(Node):
         else:
             self.create_subscription(CompressedImage, "camera/image_raw/compressed", self._on_compressed, SENSOR)
         self.create_subscription(String, "agv/safety", self._on_safety, LATCHED)
+        self.create_subscription(String, "agv/robot_info", self._on_info, 5)
         self.lock = threading.Lock()
         self.seen_at = 0.0                      # マーカーが最後に見えた時刻（この PC の時計）
         self.front: PoseSample | None = None    # カメラから見たマーカー（車体の向きで、x が前・y が左）
         self.rec_front: list[PoseSample] | None = None   # 走っている間だけ記録する
         self.rec_drive: list[tuple[float, float]] | None = None   # ラズパイが実際に出した (スロットル, ハンドル)
         self.safety = ""
+        self.safety_reason = ""
+        self.info: dict | None = None           # ラズパイの robot_info（ESP32・電池・自動補正）
+        self.frames = 0                         # 届いた画像の数
 
     # ---- 受け取り ----
     def _on_compressed(self, msg: CompressedImage) -> None:
@@ -134,6 +155,7 @@ class MarkerCheck(Node):
         self._process(np.ascontiguousarray(frame if enc == "bgr8" else frame[:, :, ::-1]), msg.header)
 
     def _process(self, frame: np.ndarray, header) -> None:
+        self.frames += 1
         stamp = header.stamp.sec + header.stamp.nanosec * 1e-9
         t = stamp if stamp > 0 else time.time()
         for obs in self.loc.detect(frame):
@@ -153,9 +175,92 @@ class MarkerCheck(Node):
         except ValueError:
             return
         self.safety = str(d.get("state", ""))
+        self.safety_reason = str(d.get("reason", ""))
         with self.lock:
             if self.rec_drive is not None and abs(float(d.get("throttle", 0.0))) > 0.0:
                 self.rec_drive.append((float(d.get("throttle", 0.0)), float(d.get("steer", 0.0))))
+
+    def _on_info(self, m: String) -> None:
+        try:
+            self.info = json.loads(m.data)
+        except ValueError:
+            pass
+
+    # ---- 様子 ----
+    def visible(self) -> bool:
+        return time.time() - self.seen_at < float(self.cfg["marker_check"]["lost_s"])
+
+    def marker(self) -> PoseSample | None:
+        return self.front if self.visible() else None
+
+    def wait_ready(self, timeout: float) -> None:
+        """起動したばかりは、車両・画像・マーカーがまだ届いていない。届くか timeout 秒たつまで待つ"""
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            if self.info is not None and self.safety and self.visible() and self.count_subscribers("cmd_vel") > 0:
+                return
+            time.sleep(0.1)
+
+    def status_lines(self) -> list[str]:
+        f = self.marker()
+        if f is not None:
+            mark = f"{math.hypot(f.x, f.y):.2f}m・向きのずれ {math.degrees(math.atan2(f.y, f.x)):+.1f}°（左が +）"
+        else:
+            mark = "見えない" + ("（画像が届いていない）" if self.frames == 0 else "")
+        info = self.info or {}
+        ac = info.get("autocal") or {}
+        if not info:
+            auto = "分からない"
+        elif "applied" not in ac:
+            auto = "分からない（ラズパイのコードが古い）"
+        else:
+            auto = "使っている" if ac["applied"] else "止めてある"
+        batt = f"{info['battery']}%（{info['vbat']} V）" if "battery" in info else "分からない"
+        return [f"マーカー: {mark}",
+                f"安全ガード: {self.safety or '届かない'}{'（' + self.safety_reason + '）' if self.safety_reason else ''}"
+                f" / ESP32: {'つながっている' if info.get('esp32') else 'つながっていない' if info else '分からない'}"
+                f" / 電池: {batt} / 走りながらの自動補正: {auto}"]
+
+    def warnings(self) -> list[str]:
+        ac = (self.info or {}).get("autocal") or {}
+        if ac.get("applied", True):
+            return ["ラズパイの走りながらの自動補正が止まっていない（または分からない）。走っている途中でスロットルが変わると"
+                    "正確に測れない。ラズパイで bash edge_ai/scripts/start_robot.sh measure"]
+        return []
+
+    def problems(self, kind: str, steer: float = 0.0) -> list[str]:
+        """走り出せない理由（無ければ空）"""
+        mc = self.cfg["marker_check"]
+        out = []
+        if self.info is None:
+            out.append("車両の情報（agv/robot_info）が届かない。ラズパイの start_robot.sh・Zenoh を確かめる")
+        elif not self.info.get("esp32"):
+            out.append("ESP32 とつながっていない")
+        if not self.safety:
+            out.append("安全ガードの状態（agv/safety）が届かない")
+        elif self.safety not in IDLE_OK:
+            out.append(f"安全ガードが {self.safety}（{self.safety_reason}）")
+        if self.count_subscribers("cmd_vel") == 0:
+            out.append("車両が速さの指令（cmd_vel）を受けていない。ラズパイ・Zenoh を確かめる")
+        if self.count_publishers("cmd_vel") > 1:
+            out.append("ほかにも cmd_vel を出しているものがある。run_pc1.sh・Web の手動操縦・drive_window を止める")
+        f = self.marker()
+        if f is None:
+            out.append("マーカーが見えない")
+            return out
+        b = math.degrees(math.atan2(f.y, f.x))
+        if kind == "straight":
+            if f.x < float(mc["min_start"]):
+                out.append(f"マーカーまで {f.x:.2f}m。{float(mc['min_start']):.1f}m 以上離す")
+            if abs(b) > 15.0:
+                out.append(f"向きのずれ {b:+.0f}°。マーカーにまっすぐ向ける（15° 以内）")
+        else:
+            if f.x < float(mc["turn_min_start"]):
+                out.append(f"マーカーまで {f.x:.2f}m。{float(mc['turn_min_start']):.1f}m 以上離す")
+            if b * steer <= 0 or abs(b) < 5.0:
+                out.append(f"マーカーが画面の{_side(steer)}の端の近くに映るように、車をマーカーより 10° ほど"
+                           f"{_side(-steer)}に向ける（今は {b:+.0f}°。左が +）")
+        return out
 
     # ---- 走らせる ----
     def speed_for(self, thr: float) -> float:
@@ -177,9 +282,6 @@ class MarkerCheck(Node):
         for _ in range(5):
             self.send(0.0, 0.0)
             time.sleep(0.02)
-
-    def visible(self) -> bool:
-        return time.time() - self.seen_at < float(self.cfg["marker_check"]["lost_s"])
 
     def run(self, thr: float, steer: float, straight: bool) -> tuple[list[PoseSample], list[tuple[float, float]], str]:
         """1 回走る。(位置の記録, ラズパイが出した (スロットル, ハンドル), 止めた理由)"""
@@ -214,7 +316,7 @@ class MarkerCheck(Node):
                     why = f"安全ガードが {self.safety} になった"
                     break
                 if is_stalled(rec, float(mc["stall_s"]), float(mc["stall_move"])):
-                    why = "STALL"
+                    why = STALL
                     break
         finally:
             self.stop()
@@ -224,185 +326,184 @@ class MarkerCheck(Node):
             self.rec_front = self.rec_drive = None
         return rec, drive, why
 
+    def run_cfg(self) -> dict:
+        """記録に残す、測ったときの設定（あとから計算し直すのに要るもの）"""
+        mc = self.cfg["marker_check"]
+        return {"speed_model": dict(self.cfg["speed_model"]), "vehicle": dict(self.cfg["vehicle"]),
+                "camera_xy": list(self.loc.camera_xy), "accel_s": float(mc["accel_s"]),
+                **{k: float(mc[k]) for k in ("nav2_desired_linear_vel", "nav2_min_approach_linear_velocity",
+                                             "nav2_regulated_linear_scaling_min_speed")}}
 
-def _actual(drive: list[tuple[float, float]], thr: float, steer: float) -> tuple[float, float, str]:
-    """ラズパイが実際に出したスロットル・ハンドル（届かなければ指令の値）と、気をつけること"""
-    if not drive:
-        return thr, steer, "（ラズパイが出した値が届かないので、指令の値で計算）"
-    thrs = [d[0] for d in drive]
-    note = ""
-    if max(thrs) - min(thrs) > 0.005:
-        note = "（走っている途中でスロットルが変わった。robot.yaml の autocal.apply_speed・apply_steer を false にして測り直すと正確）"
-    return statistics.median(thrs), statistics.median(d[1] for d in drive), note
+    def measure(self, kind: str, thr: float, steer: float) -> tuple[RunResult, Path]:
+        """1 回走って、記録をファイルに残し、本当の速さ・曲がり方を出す"""
+        start = self.marker()
+        rec, drive, why = self.run(thr, steer, straight=(kind == "straight"))
+        info = self.info or {}
+        run = {"kind": kind, "throttle": thr, "steer": steer, "why": why, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+               "start": None if start is None else [start.x, start.y], "vbat": info.get("vbat"),
+               "autocal": info.get("autocal"), "samples": [[s.t, s.x, s.y] for s in rec],
+               "drive": [list(d) for d in drive], "cfg": self.run_cfg()}
+        return analyze(run), save_run(self.out_dir(), run)
+
+    def out_dir(self) -> Path:
+        base = Path(str(self.cfg["marker_check"]["out_dir"]) or OUT_DIR)
+        if not base.parent.exists():          # コンテナの外で動かしたとき
+            base = Path.cwd() / "marker_runs"
+        return base / time.strftime("%Y%m%d")
+
+
+def _latest_dir() -> Path | None:
+    days = sorted(p for p in Path(OUT_DIR).glob("[0-9]" * 8) if p.is_dir())
+    return days[-1] if days else None
+
+
+def _init(args) -> None:
+    """Ctrl+C（timeout の SIGINT も）で、rclpy より先に Python が止まるようにする。止める指令を送ってから終わるため"""
+    try:
+        from rclpy.signals import SignalHandlerOptions
+        rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+    except (ImportError, TypeError):
+        rclpy.init(args=args)
+
+
+def main(args=None):
+    argv = list(sys.argv if args is None else args)
+    words = remove_ros_args(argv)[1:]
+    cmd = words[0] if words else ""
+    if cmd == "report":                     # ROS は使わない
+        d = Path(words[1]) if len(words) > 1 else _latest_dir()
+        print("\n".join(report_dir(d)) if d else f"{OUT_DIR} に測った回がない")
+        return
+    if cmd not in ("", "look", "straight", "turn"):
+        print("使い方: marker_check [look | straight スロットル | turn ハンドル [スロットル] | report [フォルダ]]")
+        sys.exit(1)
+    _init(argv)
+    node = MarkerCheck()
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    spin = threading.Thread(target=executor.spin, daemon=True)
+    spin.start()
+    code = 0
+    try:
+        if cmd == "":
+            _interactive(node)
+        else:
+            code = _once(node, cmd, [float(w) for w in words[1:]])
+    except KeyboardInterrupt:
+        print("\n止めた")
+        code = 130
+    finally:
+        node.stop()
+        executor.shutdown()            # 受け取りを止めてから片付ける（spin の途中で片付けると落ちる）
+        spin.join(timeout=2.0)
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+    sys.exit(code)
+
+
+def _once(node: MarkerCheck, cmd: str, nums: list[float]) -> int:
+    """1 回だけ測る（または様子を見る）。終わりの値: 0 測れた / 1 測れなかった / 2 走らなかった / 3 動かなかった"""
+    mc, sm = node.cfg["marker_check"], node.cfg["speed_model"]
+    floor_thr, max_thr = float(sm["min_throttle"]), float(mc["max_throttle"])
+    node.wait_ready(float(mc["ready_wait_s"]))
+    print("\n".join(node.status_lines()))
+    if cmd == "look":
+        print(f"今の robot.yaml: gain_mps {sm['gain_mps']}  deadband {sm['deadband']}  "
+              f"max_steer_deg {node.cfg['vehicle']['max_steer_deg']}  いちばん弱いスロットル {floor_thr}")
+        for kind, steer, label in (("straight", 0.0, "まっすぐの回"), ("turn", 1.0, "左に曲がる回"), ("turn", -1.0, "右に曲がる回")):
+            p = node.problems(kind, steer)
+            print(f"{label}: " + ("走れる" if not p else "走れない（" + "。".join(p) + "）"))
+        for w in node.warnings():
+            print("注意: " + w)
+        return 0
+
+    if not nums:
+        print("スロットル（straight）・ハンドル（turn）を書く")
+        return 2
+    if cmd == "straight":
+        kind, thr, steer = "straight", nums[0], 0.0
+    else:
+        kind, steer = "turn", max(-1.0, min(1.0, nums[0]))
+        thr = nums[1] if len(nums) > 1 else float(mc["turn_throttle"])
+        if steer == 0.0:
+            print("ハンドルが 0。まっすぐは straight で測る")
+            return 2
+    if thr < floor_thr:
+        if kind == "straight":
+            print(f"走らなかった: スロットル {thr:.3f} は、いちばん弱いスロットル {floor_thr} より弱い")
+            return 2
+        print(f"スロットル {thr:.3f} がいちばん弱いスロットルより弱いので {floor_thr} で走る")
+        thr = floor_thr
+    if thr > max_thr:
+        print(f"走らなかった: スロットル {thr:.3f} は marker_check.max_throttle {max_thr} より強い")
+        return 2
+    probs = node.problems(kind, steer)
+    if probs:
+        print("走らなかった: " + "。".join(probs))
+        return 2
+    for w in node.warnings():
+        print("注意: " + w)
+    res, path = node.measure(kind, thr, steer)
+    print(f"→ {res.message}\n記録: {path}")
+    if res.stalled:
+        return 3
+    return 0 if res.ok else 1
 
 
 def _ask(prompt: str) -> str:
     return input(prompt).strip().lower()
 
 
-def main(args=None):
-    rclpy.init(args=args)
-    node = MarkerCheck()
-    threading.Thread(target=rclpy.spin, args=(node,), daemon=True).start()
+def _interactive(node: MarkerCheck) -> None:
+    """聞きながら、決まったスロットル・ハンドルを全部測る"""
     cfg, mc = node.cfg, node.cfg["marker_check"]
-    sm, veh = cfg["speed_model"], cfg["vehicle"]
-    floor_thr = float(sm["min_throttle"])
-    L = float(veh["wheelbase"])
+    floor_thr = float(cfg["speed_model"]["min_throttle"])
     print(__doc__[__doc__.index("用意:"):])
-    print(f"今の robot.yaml: gain_mps {sm['gain_mps']}  deadband {sm['deadband']}  max_steer_deg {veh['max_steer_deg']}"
-          f"  いちばん弱いスロットル {floor_thr}\n")
-    straight_res: list[tuple[float, float]] = []                       # (スロットル, 本当の速さ)
-    turn_res: list[tuple[float, float, object]] = []                   # (スロットル, ハンドル, TurnResult)
-    quit_all = False
+    node.wait_ready(float(mc["ready_wait_s"]))
+    print("\n".join(node.status_lines()))
+    for w in node.warnings():
+        print("注意: " + w)
+    results: list[RunResult] = []
+
+    def one(kind: str, thr: float, steer: float, label: str, hint: str) -> str:
+        """1 つのスロットル・ハンドルを、測れるまで繰り返す。返す値: "" / "s" / "q" """
+        while True:
+            time.sleep(0.3)
+            f = node.marker()
+            where = "見えない" if f is None else f"{f.x:.2f}m（向きのずれ {math.degrees(math.atan2(f.y, f.x)):+.0f}°）"
+            ans = _ask(f"[{label}] {hint}マーカーまで {where}。Enter で走る / s で飛ばす / q で終わる: ")
+            if ans in ("q", "s"):
+                return ans
+            probs = node.problems(kind, steer)
+            if probs:
+                print("  → " + "。".join(probs) + "。直してから、もう一度 Enter")
+                continue
+            res, path = node.measure(kind, thr, steer)
+            print(f"  → {res.message}（記録: {path.name}）")
+            results.append(res)
+            if res.ok or res.stalled or (res.turn is not None and not res.turn.direction_ok):
+                return ""
+
     try:
         print("=== 1. まっすぐ（マーカーの正面から近づく）===")
         for thr in [float(x) for x in mc["throttles"]]:
             if thr < floor_thr:
                 print(f"[スロットル {thr:.3f}] いちばん弱いスロットル {floor_thr} より弱いので飛ばす")
                 continue
-            while True:
-                time.sleep(0.3)
-                f = node.front if node.visible() else None
-                where = "見えない" if f is None else f"{f.x:.2f}m（向きのずれ {math.degrees(math.atan2(f.y, f.x)):+.0f}°）"
-                ans = _ask(f"[スロットル {thr:.3f}] マーカーまで {where}。Enter で走る / s で飛ばす / q で終わる: ")
-                if ans in ("q", "s"):
-                    break
-                if f is None or f.x < float(mc["min_start"]) or abs(math.atan2(f.y, f.x)) > math.radians(15):
-                    print(f"  → マーカーまで {float(mc['min_start']):.1f}m 以上はなし、マーカーにまっすぐ向けてから、もう一度 Enter")
-                    continue
-                rec, drive, why = node.run(thr, 0.0, straight=True)
-                if why == "STALL":
-                    print(f"  → スロットル {thr:.3f} で動かなかったので止めた。モーターが焼けないよう、このスロットルは使わない")
-                    break
-                a_thr, _, note = _actual(drive, thr, 0.0)
-                v = straight_speed(rec, skip_s=float(mc["accel_s"]))
-                if v is None:
-                    print(f"  → 測れなかった（{why}。走れた時間が短い）。もっと遠くから、もう一度")
-                    continue
-                print(f"  → 本当の速さ {v:.3f} m/s（スロットル {a_thr:.3f}。今の換算では "
-                      f"{float(sm['gain_mps']) * (a_thr - float(sm['deadband'])):.3f} m/s。{why}）{note}")
-                straight_res.append((a_thr, v))
-                break
-            if ans == "q":
-                quit_all = True
-                break
-
-        if not quit_all:
-            print("\n=== 2. 曲がる（ハンドルを切って前に走る）===")
-            thr = float(mc["turn_throttle"])
-            if thr < floor_thr:
-                print(f"曲がる回のスロットル {thr} が、いちばん弱いスロットル {floor_thr} より弱いので {floor_thr} で走る")
-                thr = floor_thr
-            for steer in [float(x) for x in mc["steers"]]:
-                side = "左" if steer > 0 else "右"
-                other = "右" if steer > 0 else "左"
-                while True:
-                    time.sleep(0.3)
-                    f = node.front if node.visible() else None
-                    where = "見えない" if f is None else f"{f.x:.2f}m"
-                    ans = _ask(f"[ハンドル {side} {abs(steer):.0%}] 車をマーカーより 10° ほど{other}に向けて置く。"
-                               f"マーカーまで {where}。Enter で走る / s で飛ばす / q で終わる: ")
-                    if ans in ("q", "s"):
-                        break
-                    if f is None:
-                        print("  → マーカーが見えない。マーカーまで 1.8〜3.0m に置いて、もう一度 Enter")
-                        continue
-                    rec, drive, why = node.run(thr, steer, straight=False)
-                    if why == "STALL":
-                        print(f"  → スロットル {thr:.3f} で動かなかったので止めた。marker_check.turn_throttle を 0.01 上げて測り直す")
-                        break
-                    a_thr, a_steer, note = _actual(drive, thr, steer)
-                    kappa0 = math.tan(a_steer * math.radians(float(veh["max_steer_deg"]))) / L
-                    r = turn_result(rec, L, a_steer, cam=node.loc.camera_xy, kappa0=kappa0, skip_s=float(mc["accel_s"]))
-                    if r is None:
-                        print(f"  → 測れなかった（{why}。向きが 10° も変わらなかった）。マーカーが画面の端に映るように置いて、もう一度")
-                        continue
-                    if not r.direction_ok:
-                        print("  → ハンドルと逆に曲がった。ESP32 のハンドルの向き（steer_invert）を確かめる")
-                        break
-                    print(f"  → 半径 {r.radius:.2f}m・本当の舵角 {r.steer_deg:.1f}°（いっぱいなら {r.max_steer_deg:.1f}°）・"
-                          f"回る速さ {math.degrees(abs(r.yaw_rate)):.0f}°/秒・速さ {r.speed:.2f} m/s"
-                          f"（向きが {abs(r.sweep_deg):.0f}° 変わる間を測った。方向のずれ {r.bearing_err_deg:.2f}°。{why}）{note}")
-                    if r.bearing_err_deg > 0.5:
-                        print("    ※ 方向のずれが大きい（滑った・マーカーを見まちがえた など）。測り直すと正確")
-                    turn_res.append((a_thr, a_steer, r))
-                    break
-                if ans == "q":
-                    break
-    except (KeyboardInterrupt, EOFError):
+            if one("straight", thr, 0.0, f"スロットル {thr:.3f}", "") == "q":
+                return
+        print("\n=== 2. 曲がる（ハンドルを切って前に走る）===")
+        thr = max(float(mc["turn_throttle"]), floor_thr)
+        for steer in [float(x) for x in mc["steers"]]:
+            hint = f"車をマーカーより 10° ほど{_side(-steer)}に向けて置く。"
+            if one("turn", thr, steer, f"ハンドル {_side(steer)} {abs(steer):.0%}", hint) == "q":
+                return
+    except EOFError:
         print()
     finally:
         node.stop()
-
-    _report(cfg, straight_res, turn_res)
-    node.destroy_node()
-    rclpy.shutdown()
-
-
-def _report(cfg, straight_res, turn_res) -> None:
-    sm, veh, mc = cfg["speed_model"], cfg["vehicle"], cfg["marker_check"]
-    old_gain, old_db = float(sm["gain_mps"]), float(sm["deadband"])
-    old_steer, L = float(veh["max_steer_deg"]), float(veh["wheelbase"])
-    if not straight_res and not turn_res:
-        print("\n測れた回が無いので、おすすめの値は出せない")
-        return
-    print("\n=== 結果 ===")
-    for thr, v in straight_res:
-        print(f"  まっすぐ  スロットル {thr:.3f} → 本当の速さ {v:.3f} m/s（今の換算 {old_gain * (thr - old_db):.3f} m/s）")
-    for thr, steer, r in turn_res:
-        w_now = old_gain * (thr - old_db) * math.tan(steer * math.radians(old_steer)) / L
-        print(f"  曲がる    ハンドル {steer:+.2f}・スロットル {thr:.3f} → 回る速さ {math.degrees(abs(r.yaw_rate)):.0f}°/秒"
-              f"（今の換算 {math.degrees(abs(w_now)):.0f}°/秒）・本当の舵角 {r.steer_deg:.1f}°")
-
-    gain, db = old_gain, old_db
-    if straight_res:
-        fit = fit_speed_model(straight_res, old_db)
-        if fit:
-            gain, db = fit
-        else:
-            print("\n速さの換算を出せなかった（速さがほとんど 0 など）。車が動いているか確かめる")
-    steer_deg = None
-    good = [r for _, s, r in turn_res if r.bearing_err_deg <= 0.5]
-    full = [r for _, s, r in turn_res if abs(s) >= 0.9 and r in good]
-    pick = full or good
-    if pick:
-        steer_deg = sum(r.max_steer_deg for r in pick) / len(pick)
-    elif turn_res:
-        print("\n曲がる回は、どれも方向のずれが 0.5° より大きかった（滑った・マーカーを見まちがえた など）。"
-              "舵角のおすすめは出さない。測り直す")
-
-    rec = recommend(gain, db, steer_deg, min_throttle=float(sm["min_throttle"]), wheelbase=L,
-                    old_gain=old_gain, old_deadband=old_db, cruise_now=float(mc["nav2_desired_linear_vel"]),
-                    approach_now=float(mc["nav2_min_approach_linear_velocity"]),
-                    scaling_min_now=float(mc["nav2_regulated_linear_scaling_min_speed"]))
-    if straight_res and not rec.floor_moves:
-        print(f"\n※ 測った deadband {rec.deadband:.3f} が、いちばん弱いスロットル {float(sm['min_throttle'])} 以上。"
-              "このスロットルではモーターが回らずに焼けるおそれがある。min_throttle を上げるか相談する"
-              "（min_speed・Nav2 のいちばん遅い速さのおすすめは出さない）")
-    print("\nrobot.yaml（agv_main/config）に書く値（おすすめ）:")
-    if straight_res:
-        print(f"    speed_model.deadband: {rec.deadband:.3f}")
-        print(f"    speed_model.gain_mps: {rec.gain_mps:.2f}")
-        if rec.floor_moves:
-            print(f"    speed_model.min_speed: {rec.min_speed:.2f}      # いちばん弱いスロットル {float(sm['min_throttle'])} で出る速さ")
-        if len(straight_res) == 1:
-            print("    ※ 1 つのスロットルだけで測ったので、deadband は今のまま。2 つ以上で測るともっと正確")
-    if steer_deg is not None:
-        print(f"    vehicle.max_steer_deg: {steer_deg:.1f}")
-    print("  シミュレーターは robot.yaml の値で走る（sim.true_* が 0 のとき）ので、書けば実機と同じ速さ・曲がり方になる")
-
-    print("\nnav2_params.yaml（agv_navigation/config）に書く値（おすすめ）:")
-    if straight_res:
-        if rec.floor_moves:
-            print(f"    min_approach_linear_velocity: {rec.nav2_min_approach:.2f}")
-            print(f"    regulated_linear_scaling_min_speed: {rec.nav2_scaling_min:.2f}")
-        print(f"    desired_linear_vel: {rec.cruise_speed:.2f}   # 今の巡航（{float(mc['nav2_desired_linear_vel'])} m/s の指令）と"
-              f"同じ強さで、実機が本当に出している速さ")
-        print("      ※ velocity_smoother の max_velocity の 1 つ目は desired_linear_vel 以上にする")
-        if rec.cruise_speed > 0.50:
-            print("      ※ Web の設定「最高速度」は 0.50 m/s までなので、届くと巡航は 0.50 m/s に下がる（driving_limits.py）")
-    if rec.turning_radius is not None:
-        print(f"    minimum_turning_radius: {rec.turning_radius:.2f}   # = ホイールベース / tan(舵角) + 余裕 0.05m")
+        print("\n" + "\n".join(report_lines(node.run_cfg(), results)))
 
 
 if __name__ == "__main__":
