@@ -121,7 +121,8 @@ class RobotCore:
         ct = ct if ct > 0 else self.speed_model.speed_to_thr(float(safety_cfg.get("creep_speed", 0.08)))
         safety_cfg["creep_throttle"] = max(ct, self.speed_model.min_throttle)   # いちばん弱いスロットルより弱くしない
         # 減速の下限 = モーターが回る一番弱いスロットル（min_speed 分。min_throttle より弱くはならない）
-        safety_cfg["min_throttle"] = self.speed_model.speed_to_thr(self.speed_model.min_speed)
+        safety_cfg["min_throttle"] = max(self.speed_model.speed_to_thr(self.speed_model.min_speed),
+                                         self.speed_model.min_throttle)
         self.guard = SafetyGuard(safety_cfg)
         self.converter = CmdVelConverter(veh, self.speed_model)
         # ハンドルが 1 秒あたりに動ける量（1.0 = 真ん中からいっぱいまで）。0 なら上限なし。2026-12-11 から

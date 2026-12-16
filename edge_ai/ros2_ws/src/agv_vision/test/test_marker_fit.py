@@ -119,13 +119,24 @@ class TestTurn:
 class TestStall:
     def test_not_moving_stops(self):
         """スロットルを出しているのに 1 秒動かない → モーターが回っていないので止める"""
-        assert is_stalled(drive(0.0, 0.0, 1.2, noise=0.003), stall_s=1.0, min_move=0.02)
+        assert is_stalled(drive(0.0, 0.0, 1.2, noise=0.003), stall_s=1.0, min_move=0.03)
+
+    def test_not_moving_stops_even_with_jitter(self):
+        """1 枚ごとの位置がぶれても、止まっていると分かる。止まっていれば映像は流れないので、角のぶれは 0.1 画素ほど
+        （マーカーまで 3m で数 mm）の見込み。ここでは多めに 1cm ぶれるとする"""
+        for seed in range(20):
+            assert is_stalled(drive(0.0, 0.0, 1.2, noise=0.01, seed=seed), stall_s=1.0, min_move=0.03)
 
     def test_moving_is_fine(self):
-        assert not is_stalled(drive(0.1, 0.0, 1.2), stall_s=1.0, min_move=0.02)
+        assert not is_stalled(drive(0.1, 0.0, 1.2), stall_s=1.0, min_move=0.03)
+
+    def test_slow_moving_with_jitter_is_fine(self):
+        """いちばん遅い 0.1 m/s で動いていれば、ぶれがあっても止めない"""
+        for seed in range(20):
+            assert not is_stalled(drive(0.1, 0.0, 1.2, noise=0.01, seed=seed), stall_s=1.0, min_move=0.03)
 
     def test_wait_until_enough_time(self):
-        assert not is_stalled(drive(0.0, 0.0, 0.5), stall_s=1.0, min_move=0.02)
+        assert not is_stalled(drive(0.0, 0.0, 0.5), stall_s=1.0, min_move=0.03)
 
 
 class TestRecommend:
@@ -146,3 +157,9 @@ class TestRecommend:
         assert rec.nav2_min_approach == pytest.approx(0.22)
         assert rec.nav2_scaling_min == pytest.approx(0.22)
         assert rec.turning_radius is None
+
+    def test_floor_inside_deadband(self):
+        """測った deadband がいちばん弱いスロットル以上 → その強さでは動かないと分かる。0 以下の速さは勧めない"""
+        rec = recommend(4.0, 0.09, None, min_throttle=0.087, wheelbase=L, old_gain=2.4, old_deadband=0.06)
+        assert not rec.floor_moves
+        assert rec.min_speed >= 0.0

@@ -57,6 +57,12 @@ class TestMinThrottle(unittest.TestCase):
         self.assertAlmostEqual(core.guard.creep_thr, FLOOR)
         self.assertAlmostEqual(core.guard.min_thr, FLOOR)
 
+    def test_slowdown_floor_with_zero_min_speed(self):
+        """min_speed を 0 にしても、減速したときのスロットルは下限より弱くしない"""
+        cfg = deep_merge(ROBOT_DEFAULTS, {"speed_model": {"min_speed": 0.0, "min_throttle": FLOOR},
+                                          "autocal": {"enabled": False}})
+        self.assertAlmostEqual(RobotCore(cfg, autocal_threaded=False).guard.min_thr, FLOOR)
+
     def test_robot_yaml_default_floor(self):
         self.assertEqual(ROBOT_DEFAULTS["speed_model"]["min_throttle"], FLOOR)
 

@@ -47,7 +47,6 @@ SIM_DEFAULTS = {
 }
 
 
-
 def parse_obstacles(text: str) -> list[tuple[float, float, float]]:
     out = []
     for part in str(text or "").replace("|", ";").split(";"):

@@ -50,7 +50,7 @@ from .aruco_core import ArucoLocalizer, MarkerDef
 from .marker_fit import PoseSample, is_stalled, recommend, straight_speed, turn_result
 
 DEFAULTS = {
-    "vehicle": {"wheelbase": 0.257, "max_steer_deg": 25.0},
+    "vehicle": {"wheelbase": 0.257, "max_steer_deg": 25.0, "max_steer_rate": 1.5},
     "speed_model": {"deadband": 0.06, "gain_mps": 2.4, "min_speed": 0.08, "min_throttle": 0.087},
     "camera_mount": {"x": 0.215, "y": -0.02, "z": 0.05, "pitch_deg": 0.0, "yaw_deg": 0.0},
     "aruco_dict": "DICT_4X4_50",
@@ -69,9 +69,10 @@ DEFAULTS = {
         "min_start": 2.7,               # まっすぐの回は、マーカーまでこれより遠くから走り出す [m]
         "max_s": 6.0,                   # 1 回の最長の走る時間 [s]
         "accel_s": 0.7,                 # 走り出しのこの秒数は加速中なので、速さの計算に使わない
-        "steer_settle_s": 0.8,          # 曲がる回は、走り出す前にハンドルを切ってこの秒数待つ
+        "steer_settle_s": 0.3,          # 曲がる回は、走り出す前にハンドルを切り、切り終わるまで（左いっぱい→右いっぱいで
+                                        #   2 ÷ vehicle.max_steer_rate 秒）に加えて、この秒数待つ
         "stall_s": 1.0,                 # スロットルを出してこの秒数動かなければ止める
-        "stall_move": 0.02,             # 「動いた」とみなす距離 [m]
+        "stall_move": 0.03,             # 「動いた」とみなす距離 [m]（1 秒の前半と後半の、平均の位置の差）
         "lost_s": 0.6,                  # マーカーがこの秒数見えなければ止める
         # 今の nav2_params.yaml の値（おすすめの値を出すのに使う）
         "nav2_desired_linear_vel": 0.40,
@@ -121,10 +122,16 @@ class MarkerCheck(Node):
             self._process(frame, msg.header)
 
     def _on_raw(self, msg: Image) -> None:
-        if msg.encoding.lower() not in ("bgr8", "rgb8"):
+        enc = msg.encoding.lower()
+        if enc not in ("bgr8", "rgb8"):
             return
-        frame = np.frombuffer(bytes(msg.data), np.uint8).reshape(msg.height, msg.width, 3)
-        self._process(frame if msg.encoding.lower() == "bgr8" else frame[:, :, ::-1].copy(), msg.header)
+        step = msg.step or msg.width * 3                 # 1 行のバイト数（行の終わりに詰め物があることがある）
+        try:
+            frame = np.frombuffer(bytes(msg.data), np.uint8).reshape(msg.height, step)[:, :msg.width * 3]
+        except ValueError:
+            return
+        frame = frame.reshape(msg.height, msg.width, 3)
+        self._process(np.ascontiguousarray(frame if enc == "bgr8" else frame[:, :, ::-1]), msg.header)
 
     def _process(self, frame: np.ndarray, header) -> None:
         stamp = header.stamp.sec + header.stamp.nanosec * 1e-9
@@ -182,8 +189,10 @@ class MarkerCheck(Node):
         why = "時間切れ"
         try:
             if not straight:   # 止まったままハンドルだけ切る（CmdVelConverter: 0.5 rad/s でいっぱい）
+                rate = float(self.cfg["vehicle"]["max_steer_rate"])
+                settle = (2.0 / rate if rate > 0 else 0.0) + float(mc["steer_settle_s"])
                 t0 = time.time()
-                while time.time() - t0 < float(mc["steer_settle_s"]):
+                while time.time() - t0 < settle:
                     self.send(0.0, 0.5 * steer)
                     time.sleep(0.05)
             with self.lock:
@@ -353,21 +362,29 @@ def _report(cfg, straight_res, turn_res) -> None:
         else:
             print("\n速さの換算を出せなかった（速さがほとんど 0 など）。車が動いているか確かめる")
     steer_deg = None
-    good = [r for _, s, r in turn_res if r.bearing_err_deg <= 0.5] or [r for _, _, r in turn_res]
+    good = [r for _, s, r in turn_res if r.bearing_err_deg <= 0.5]
     full = [r for _, s, r in turn_res if abs(s) >= 0.9 and r in good]
     pick = full or good
     if pick:
         steer_deg = sum(r.max_steer_deg for r in pick) / len(pick)
+    elif turn_res:
+        print("\n曲がる回は、どれも方向のずれが 0.5° より大きかった（滑った・マーカーを見まちがえた など）。"
+              "舵角のおすすめは出さない。測り直す")
 
     rec = recommend(gain, db, steer_deg, min_throttle=float(sm["min_throttle"]), wheelbase=L,
                     old_gain=old_gain, old_deadband=old_db, cruise_now=float(mc["nav2_desired_linear_vel"]),
                     approach_now=float(mc["nav2_min_approach_linear_velocity"]),
                     scaling_min_now=float(mc["nav2_regulated_linear_scaling_min_speed"]))
+    if straight_res and not rec.floor_moves:
+        print(f"\n※ 測った deadband {rec.deadband:.3f} が、いちばん弱いスロットル {float(sm['min_throttle'])} 以上。"
+              "このスロットルではモーターが回らずに焼けるおそれがある。min_throttle を上げるか相談する"
+              "（min_speed・Nav2 のいちばん遅い速さのおすすめは出さない）")
     print("\nrobot.yaml（agv_main/config）に書く値（おすすめ）:")
     if straight_res:
         print(f"    speed_model.deadband: {rec.deadband:.3f}")
         print(f"    speed_model.gain_mps: {rec.gain_mps:.2f}")
-        print(f"    speed_model.min_speed: {rec.min_speed:.2f}      # いちばん弱いスロットル {float(sm['min_throttle'])} で出る速さ")
+        if rec.floor_moves:
+            print(f"    speed_model.min_speed: {rec.min_speed:.2f}      # いちばん弱いスロットル {float(sm['min_throttle'])} で出る速さ")
         if len(straight_res) == 1:
             print("    ※ 1 つのスロットルだけで測ったので、deadband は今のまま。2 つ以上で測るともっと正確")
     if steer_deg is not None:
@@ -376,8 +393,9 @@ def _report(cfg, straight_res, turn_res) -> None:
 
     print("\nnav2_params.yaml（agv_navigation/config）に書く値（おすすめ）:")
     if straight_res:
-        print(f"    min_approach_linear_velocity: {rec.nav2_min_approach:.2f}")
-        print(f"    regulated_linear_scaling_min_speed: {rec.nav2_scaling_min:.2f}")
+        if rec.floor_moves:
+            print(f"    min_approach_linear_velocity: {rec.nav2_min_approach:.2f}")
+            print(f"    regulated_linear_scaling_min_speed: {rec.nav2_scaling_min:.2f}")
         print(f"    desired_linear_vel: {rec.cruise_speed:.2f}   # 今の巡航（{float(mc['nav2_desired_linear_vel'])} m/s の指令）と"
               f"同じ強さで、実機が本当に出している速さ")
         print("      ※ velocity_smoother の max_velocity の 1 つ目は desired_linear_vel 以上にする")

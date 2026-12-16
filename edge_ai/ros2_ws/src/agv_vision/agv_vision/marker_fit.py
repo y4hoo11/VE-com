@@ -184,14 +184,19 @@ def turn_result(samples: list[PoseSample], wheelbase: float, steer: float, cam: 
                       direction_ok=(kappa > 0) == (steer > 0) and v > 0)
 
 
-def is_stalled(samples: list[PoseSample], stall_s: float = 1.0, min_move: float = 0.02) -> bool:
+def is_stalled(samples: list[PoseSample], stall_s: float = 1.0, min_move: float = 0.03) -> bool:
     """走り出してからの位置の並びで、最後の stall_s 秒に min_move [m] も動いていなければ True（モーターが回っていない）。
+    1 枚ごとの位置は数 cm ぶれるので、最後の stall_s 秒を前半と後半に分け、それぞれの平均の位置の差で見る
+    （いちばん遅い 0.1 m/s でも、前半と後半の平均は約 0.055 m はなれる。ぶれ 1cm でも止まっているときの差は 3cm に届かない）。
     まだ stall_s 秒ぶんの記録が無ければ False"""
-    if len(samples) < 2 or samples[-1].t - samples[0].t < stall_s:
+    if len(samples) < 4 or samples[-1].t - samples[0].t < stall_s:
         return False
     recent = [s for s in samples if s.t >= samples[-1].t - stall_s]
+    if len(recent) < 4:
+        return False
     p = np.array([[s.x, s.y] for s in recent])
-    return float(np.max(np.hypot(*(p - p[0]).T))) < min_move
+    half = len(p) // 2
+    return float(np.hypot(*(p[half:].mean(axis=0) - p[:half].mean(axis=0)))) < min_move
 
 
 def _up(x: float, step: float = 0.01) -> float:
@@ -204,6 +209,7 @@ class Recommendation:
     deadband: float
     max_steer_deg: float | None
     floor_speed: float            # いちばん弱いスロットル（min_throttle）で出る本当の速さ [m/s]
+    floor_moves: bool             # いちばん弱いスロットルで車が動く（deadband より強い）
     cruise_speed: float           # 今の巡航（desired_linear_vel）と同じ強さで出る本当の速さ [m/s]
     min_speed: float              # robot.yaml の speed_model.min_speed
     nav2_min_approach: float      # nav2_params.yaml の min_approach_linear_velocity
@@ -225,9 +231,9 @@ def recommend(gain: float, deadband: float, max_steer_deg: float | None, *, min_
         radius = _up(wheelbase / math.tan(math.radians(max_steer_deg)) + 0.05)
     return Recommendation(
         gain_mps=gain, deadband=deadband, max_steer_deg=max_steer_deg,
-        floor_speed=floor, cruise_speed=cruise,
-        min_speed=_up(floor),
-        nav2_min_approach=max(approach_now, _up(floor)),
-        nav2_scaling_min=max(scaling_min_now, _up(floor)),
+        floor_speed=floor, floor_moves=floor > 0.0, cruise_speed=cruise,
+        min_speed=_up(max(floor, 0.0)),
+        nav2_min_approach=max(approach_now, _up(max(floor, 0.0))),
+        nav2_scaling_min=max(scaling_min_now, _up(max(floor, 0.0))),
         turning_radius=radius,
     )
