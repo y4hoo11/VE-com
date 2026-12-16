@@ -126,14 +126,20 @@ function whyCannotDrive(v: Vehicle) {
   return null;
 }
 
-function ManualDrive({ v }: { v: Vehicle }) {
+export function ManualDrive({ v }: { v: Vehicle }) {
   useStore();
   const [armed, setArmed] = useState(false);
   const [keys, setKeys] = useState<Set<DriveKey>>(new Set());
   const [linear, setLinear] = useState(LINEAR_DEFAULT);
   const [turn, setTurn] = useState(TURN_DEFAULT);
   const reason = whyCannotDrive(v);
-  const active = armed && !reason; // 車両が止められない状態になったら、操縦も自動で終わる
+  // 操縦中に車両が操縦できない状態（通信断・異常停止中など）になったら、速さを送るのをやめて理由を示す（REMOTE-065）。
+  // 「操縦中」の印も外す。車両が戻っても、始める操作をするまで操縦は始まらず、その状態のあいだは始め直せない
+  if (armed && reason) {
+    setArmed(false);
+    setKeys(new Set());
+  }
+  const active = armed && !reason;
 
   // 送信ループから最新の値を読むための入れ物
   const keysRef = useRef(keys);
@@ -194,8 +200,10 @@ function ManualDrive({ v }: { v: Vehicle }) {
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', release);
       document.removeEventListener('visibilitychange', hidden);
-      stop(); // 操縦をやめた・ページを離れたときも止める
-      void manualDriveEnd(v.id); // 操縦の終わりをサーバーに知らせる（ログの「終了」はここで 1 回だけ）
+      stop(); // 操縦をやめた・ページを離れた・車両が操縦できない状態になったときも止める
+      // 操縦の終わりをサーバーに知らせる（ログの「終了」はここで 1 回だけ）。
+      // 車両が通信断・異常停止中になったときは、運行管理システムが先に終えていれば（REMOTE-064）、この知らせは何もしない
+      void manualDriveEnd(v.id);
     };
   }, [active, v.id]);
 
@@ -207,6 +215,9 @@ function ManualDrive({ v }: { v: Vehicle }) {
     // 操縦の始まりをサーバーに知らせる（ログの「開始」。ほかの人が操縦中なら断られる）
     const r = await manualDriveStart(v.id);
     if (!r.ok) return toast(`手動操縦を始められません: ${r.error}`, 'error');
+    // 返事を待つ間に車両が操縦できない状態になっていたら、始めずに終わりを知らせる（始めた記録だけが残らないように）
+    const latest = veh(v.id);
+    if (latest && whyCannotDrive(latest)) return void manualDriveEnd(v.id);
     setArmed(true);
   };
 
