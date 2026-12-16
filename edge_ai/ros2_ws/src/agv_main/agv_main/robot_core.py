@@ -28,7 +28,8 @@ ROBOT_DEFAULTS = {
                "camera_optical": "camera_optical_frame"},
     "esp32": {"port": "auto", "baud": 115200},
     "vehicle": {"wheelbase": 0.257, "max_steer_deg": 25.0, "length": 0.42, "width": 0.19, "max_steer_rate": 1.5},
-    "speed_model": {"deadband": 0.06, "gain_mps": 2.4, "min_speed": 0.12, "tau_s": 0.25, "ticks_per_meter": 0.0},
+    "speed_model": {"deadband": 0.06, "gain_mps": 2.4, "min_speed": 0.12, "min_throttle": 0.087, "tau_s": 0.25,
+                    "ticks_per_meter": 0.0},
     "laser": {"x": 0.05, "y": 0.0, "z": 0.12, "yaw_deg": 0.0, "min_range": 0.12, "max_range": 8.0},
     "camera_mount": {"x": 0.215, "y": -0.02, "z": 0.05, "pitch_deg": 0.0, "yaw_deg": 0.0},
     "safety": {
@@ -117,8 +118,9 @@ class RobotCore:
         # creep_throttle（アクセルの強さ）を書いてあればそれを使う。0 なら creep_speed [m/s] から計算する
         #   （speed_model の換算は実測前なので、速さで指定すると実際より速くなることがある。2026-12-10）
         ct = float(safety_cfg.get("creep_throttle", 0.0))
-        safety_cfg["creep_throttle"] = ct if ct > 0 else self.speed_model.speed_to_thr(float(safety_cfg.get("creep_speed", 0.08)))
-        # 減速の下限 = モーターが回る一番弱いスロットル（min_speed 分）
+        ct = ct if ct > 0 else self.speed_model.speed_to_thr(float(safety_cfg.get("creep_speed", 0.08)))
+        safety_cfg["creep_throttle"] = max(ct, self.speed_model.min_throttle)   # いちばん弱いスロットルより弱くしない
+        # 減速の下限 = モーターが回る一番弱いスロットル（min_speed 分。min_throttle より弱くはならない）
         safety_cfg["min_throttle"] = self.speed_model.speed_to_thr(self.speed_model.min_speed)
         self.guard = SafetyGuard(safety_cfg)
         self.converter = CmdVelConverter(veh, self.speed_model)

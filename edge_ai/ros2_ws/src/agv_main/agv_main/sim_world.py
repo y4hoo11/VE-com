@@ -76,6 +76,16 @@ class SimMap:
         return out
 
 
+def sim_truth(sim_cfg: dict, speed_cfg: dict, vehicle_cfg: dict) -> tuple[float, float, float]:
+    """シミュレーターの車の (gain_mps, deadband, max_steer_deg)。sim.true_* が 0 なら robot.yaml の値"""
+    def pick(key: str, fallback) -> float:
+        v = float(sim_cfg.get(key, 0.0) or 0.0)
+        return v if v > 0 else float(fallback)
+    return (pick("true_gain_mps", speed_cfg.get("gain_mps", 2.4)),
+            pick("true_deadband", speed_cfg.get("deadband", 0.06)),
+            pick("true_max_steer_deg", vehicle_cfg.get("max_steer_deg", 25.0)))
+
+
 class SimWorld:
     """車の動き（自転車モデル）と、LiDAR のレーザー計算。(x, y) は車体の中心。"""
 

@@ -34,13 +34,17 @@
 
     # ---- 速度モデル（エンコーダが無いので「スロットル→速度」を実測で決める）----
     #  v[m/s] = gain_mps * (|throttle| - deadband)
-    #  teleop_twist_keyboard で一定速度で走らせ、実際に進んだ距離/時間を測って gain_mps を合わせる
+    #  ArUco マーカーで測る: PC1 で ros2 run agv_vision marker_check（gain_mps・deadband・max_steer_deg と Nav2 のおすすめの値が出る）
+    #  LiDAR で測る: ラズパイで ros2 run agv_main speed_check（まっすぐの速さだけ）
     speed_model:
       deadband: 0.06
       gain_mps: 2.4
       reverse_scale: 0.65          # 後退は前進のこの割合の速さ（2026-12-11 から。1.0 = 前進と同じ）。前進 0.10 m/s なら後退 0.065 m/s
                                    # 実際の速さが合わなければ 0.05 ずつ変える（アクセル→速さの換算 gain_mps は実測前なので）
       min_speed: 0.08              # これより遅い指令はこの速さに上げる（遅すぎると TT-02 は止まってしまう。実験で前進が速めだったので 0.12 → 0.08。動き出さなければ戻す）
+      min_throttle: 0.087          # いちばん弱いスロットル。前進・後退・減速・ゆっくり進むのどれでも、これより弱くしない（2026-12-16 から）
+                                   # 弱すぎるとモーターが回らずに焼ける。gain_mps を直しても下がらないよう、速さではなくスロットルで決める
+                                   # 0.087 = タイヤが回ることを確かめた creep_throttle。これより下げない
       tau_s: 0.25                  # 加速の遅れ（オドメトリ用）
       ticks_per_meter: 0.0         # 車輪エンコーダを付けたら 1m あたりのパルス数（0 = 使わない）
 

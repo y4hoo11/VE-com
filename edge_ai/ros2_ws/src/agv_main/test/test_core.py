@@ -288,10 +288,13 @@ class TestSafety(unittest.TestCase):
         self.assertAlmostEqual(abs(rev), ROBOT_DEFAULTS["safety"]["creep_throttle"], places=3)
 
     def test_creep_throttle_setting(self):
-        """creep_throttle を書けばその強さ、0 なら creep_speed から計算した強さで、ゆっくり進む"""
+        """creep_throttle を書けばその強さ、0 なら creep_speed から計算した強さで、ゆっくり進む。
+        どちらも、いちばん弱いスロットル（speed_model.min_throttle）より弱くはしない（2026-12-16 から）"""
         c = copy.deepcopy(ROBOT_DEFAULTS)
+        c["safety"]["creep_throttle"] = 0.095
+        self.assertAlmostEqual(RobotCore(c).guard.creep_thr, 0.095)
         c["safety"]["creep_throttle"] = 0.065
-        self.assertAlmostEqual(RobotCore(c).guard.creep_thr, 0.065)
+        self.assertAlmostEqual(RobotCore(c).guard.creep_thr, c["speed_model"]["min_throttle"])
         c["safety"]["creep_throttle"] = 0.0
         core = RobotCore(c)
         self.assertAlmostEqual(core.guard.creep_thr, core.speed_model.speed_to_thr(c["safety"]["creep_speed"]))

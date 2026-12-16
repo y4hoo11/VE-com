@@ -25,7 +25,7 @@ from std_msgs.msg import String
 
 from .robot_node_base import RobotBridgeBase
 from .ros_utils import LATCHED, SENSOR, json_msg, parse_json, set_quat
-from .sim_world import SimEsp32, SimWorld
+from .sim_world import SimEsp32, SimWorld, sim_truth
 
 SIM_DEFAULTS = {
     "sim": {
@@ -37,8 +37,15 @@ SIM_DEFAULTS = {
         "publish_truth": True,
         "truth_frame": "map",
         "seed": 1,
+        # シミュレーターの車の「本当の」速さと曲がり方。0 = robot.yaml の speed_model・vehicle と同じ（2026-12-16 から）
+        #   robot.yaml に実機を測った値（marker_check）を書けば、シミュレーターも実機と同じ速さ・曲がり方で走る。
+        #   実機と換算がずれたときの動きを試すときだけ、ここに別の値を書く
+        "true_gain_mps": 0.0,
+        "true_deadband": 0.0,
+        "true_max_steer_deg": 0.0,
     }
 }
+
 
 
 def parse_obstacles(text: str) -> list[tuple[float, float, float]]:
@@ -90,10 +97,13 @@ class SimRobot(RobotBridgeBase):
         if not path:
             raise RuntimeError("シミュレーター用の地図がありません（sim.map を指定してください）")
         start = [float(v) for v in sc["start"]]
+        gain, deadband, steer_deg = sim_truth(sc, self.cfg["speed_model"], veh)
         self.world = SimWorld(path, start=start, obstacles=parse_obstacles(sc["obstacles"]),
-                              wheelbase=float(veh["wheelbase"]), max_steer_deg=float(veh["max_steer_deg"]),
-                              length=float(veh["length"]), width=float(veh["width"]), seed=int(sc["seed"]))
-        self.get_logger().info(f"シミュレーター: 地図 {path}, 初期位置 {start}, 障害物 {self.world.obstacles}")
+                              wheelbase=float(veh["wheelbase"]), max_steer_deg=steer_deg,
+                              length=float(veh["length"]), width=float(veh["width"]),
+                              true_gain=gain, deadband=deadband, seed=int(sc["seed"]))
+        self.get_logger().info(f"シミュレーター: 地図 {path}, 初期位置 {start}, 障害物 {self.world.obstacles}, "
+                               f"車の速さ gain {gain} deadband {deadband}, いっぱいの舵角 {steer_deg}°")
         return SimEsp32(self.world)
 
     def _scan_tick(self) -> None:
