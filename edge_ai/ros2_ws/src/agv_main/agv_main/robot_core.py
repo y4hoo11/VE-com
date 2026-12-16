@@ -15,7 +15,7 @@ import numpy as np
 
 from .autocal import DEFAULTS as AUTOCAL_DEFAULTS
 from .autocal import AutoCal, Snapshot
-from .drive_model import CmdVelConverter, SpeedModel, WheelOdometry
+from .drive_model import CmdVelConverter, SpeedModel, WheelOdometry, floor_throttle
 from .safety import ESTOP, NO_COMMAND, SafetyGuard, SafetyResult
 
 
@@ -118,11 +118,12 @@ class RobotCore:
         # creep_throttle（アクセルの強さ）を書いてあればそれを使う。0 なら creep_speed [m/s] から計算する
         #   （speed_model の換算は実測前なので、速さで指定すると実際より速くなることがある。2026-12-10）
         ct = float(safety_cfg.get("creep_throttle", 0.0))
-        ct = ct if ct > 0 else self.speed_model.speed_to_thr(float(safety_cfg.get("creep_speed", 0.08)))
-        safety_cfg["creep_throttle"] = max(ct, self.speed_model.min_throttle)   # いちばん弱いスロットルより弱くしない
-        # 減速の下限 = モーターが回る一番弱いスロットル（min_speed 分。min_throttle より弱くはならない）
-        safety_cfg["min_throttle"] = max(self.speed_model.speed_to_thr(self.speed_model.min_speed),
-                                         self.speed_model.min_throttle)
+        safety_cfg["creep_throttle"] = ct if ct > 0 else self.speed_model.speed_to_thr(float(safety_cfg.get("creep_speed", 0.08)))
+        # 減速の下限 = モーターが回る一番弱いスロットル（min_speed 分）
+        safety_cfg["min_throttle"] = self.speed_model.speed_to_thr(self.speed_model.min_speed)
+        # いちばん弱いスロットル（speed_model.min_throttle）。ESP32 へ送る直前（step の出口）の1か所でかけるので、
+        #   換算・後退・減速・ゆっくり進むのどの道でも、これより弱くならない（2026-12-16 から）
+        self.min_throttle = float(sm_cfg.get("min_throttle", 0.0))
         self.guard = SafetyGuard(safety_cfg)
         self.converter = CmdVelConverter(veh, self.speed_model)
         # ハンドルが 1 秒あたりに動ける量（1.0 = 真ん中からいっぱいまで）。0 なら上限なし。2026-12-11 から
@@ -229,6 +230,6 @@ class RobotCore:
         elif res.state == NO_COMMAND:
             d = DriveDecision("stop", 0.0, 0.0, res, res.events)
         else:
-            d = DriveDecision("drive", res.steer, res.throttle, res, res.events)
+            d = DriveDecision("drive", res.steer, floor_throttle(res.throttle, self.min_throttle), res, res.events)
         self.last = d
         return d

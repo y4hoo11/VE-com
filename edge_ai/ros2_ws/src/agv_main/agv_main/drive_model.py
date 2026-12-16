@@ -35,10 +35,6 @@ class SpeedModel:
         self.min_speed = float(cfg.get("min_speed", 0.12))   # これより遅い指令は、この速さに引き上げる（止まってしまうため）
         # 後退は前進のこの割合の速さにする（アクセルの「遊び」より上の分をこの倍にする。1.0 = 前進と同じ）。2026-12-11 から
         self.reverse_scale = float(cfg.get("reverse_scale", 1.0))
-        # いちばん弱いスロットル（0〜1）。走らせるときは、前進でも後退でもこれより弱くしない（2026-12-16 から）
-        #   弱すぎると TT-02 のモーターは回らずに電流だけ流れて焼けてしまう。速さ [m/s] ではなくスロットルで決めるので、
-        #   gain_mps を実測で直しても下がらない。0 = 決めない
-        self.min_throttle = float(cfg.get("min_throttle", 0.0))
 
     def thr_to_speed(self, thr: float) -> float:
         a = abs(thr)
@@ -50,15 +46,24 @@ class SpeedModel:
         if abs(v) < 0.01:
             return 0.0
         v = math.copysign(max(abs(v), self.min_speed), v)
-        return math.copysign(min(1.0, max(self.min_throttle, self.deadband + abs(v) / self.gain)), v)
+        return math.copysign(min(1.0, self.deadband + abs(v) / self.gain), v)
 
     def drive_thr(self, v: float) -> float:
         """走らせるときのスロットル。後退は reverse_scale の割合の速さにする
-        （min_speed の引き上げより後でかけるので、前進のいちばん遅い速さより遅く後退できる。ただし min_throttle より弱くはしない）"""
+        （min_speed の引き上げより後でかけるので、前進のいちばん遅い速さより遅く後退できる。
+        いちばん弱いスロットル min_throttle は、ここではなく RobotCore.step の出口でかける）"""
         thr = self.speed_to_thr(v)
         if thr < 0 and self.reverse_scale != 1.0:
-            thr = -max(self.min_throttle, self.deadband + (abs(thr) - self.deadband) * self.reverse_scale)
+            thr = -(self.deadband + (abs(thr) - self.deadband) * self.reverse_scale)
         return thr
+
+
+def floor_throttle(thr: float, floor: float) -> float:
+    """走らせるスロットル thr（-1〜1）を、いちばん弱いスロットル floor より弱くしない。0（止まる）はそのまま。
+    弱すぎると TT-02 のモーターは回らずに電流だけ流れて焼けてしまう（2026-12-16 から）"""
+    if abs(thr) < 1e-6 or abs(thr) >= floor:
+        return thr
+    return math.copysign(floor, thr)
 
 
 STEER_ONLY_FULL_W = 0.5   # 止まっているときの回転指令 [rad/s]。これ以上でハンドルいっぱい
