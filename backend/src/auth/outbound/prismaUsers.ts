@@ -82,6 +82,7 @@ export class PrismaUsers implements Users {
       await tx.$queryRaw`SELECT id FROM users WHERE role = 'ADMIN' ORDER BY id FOR UPDATE`;
       return work(new PrismaUsers(tx));
     };
-    return '$transaction' in this.prisma ? this.prisma.$transaction(run) : run(this.prisma);
+    // 既定（接続を待つ 2 秒・全体 5 秒）より長くする。削除が重なってロックを待つ間に期限が来ると、断る文ではなく 500 になるため
+    return '$transaction' in this.prisma ? this.prisma.$transaction(run, { maxWait: 5000, timeout: 15000 }) : run(this.prisma);
   }
 }

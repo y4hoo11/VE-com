@@ -70,17 +70,19 @@ export function makeManageUsers(deps: { users: Users; passwords: Passwords; noti
         change.passwordHash = await passwords.hash(body.password);
       }
 
-      // 確かめてから書き換えるまでを、管理者を減らすほかの操作と1つずつ順に行う（AUTH-029）
-      const outcome = await users.withAdminsLocked(async (locked): Promise<UserResult<PublicUser> & { roleChanged?: boolean }> => {
-        const currentRole: Role | null = await locked.findRole(id);
+      const apply = async (from: Users): Promise<UserResult<PublicUser> & { roleChanged?: boolean }> => {
+        const currentRole: Role | null = await from.findRole(id);
         if (!currentRole) return refused('USER_NOT_FOUND');
         const roleChanged = change.role !== undefined && change.role !== currentRole;
         if (roleChanged && id === actorId) return refused('OWN_ROLE');
-        if (roleChanged && currentRole === 'ADMIN' && (await isLastAdmin(locked, id))) return refused('LAST_ADMIN_ROLE');
-        const result = await locked.update(id, change);
+        if (roleChanged && currentRole === 'ADMIN' && (await isLastAdmin(from, id))) return refused('LAST_ADMIN_ROLE');
+        const result = await from.update(id, change);
         if (result.kind === 'duplicate') return result;
         return { kind: 'done', value: result.user, roleChanged };
-      });
+      };
+      // 役割を変えるときだけ、確かめてから書き換えるまでを、管理者を減らすほかの操作と1つずつ順に行う（AUTH-029）。
+      // 名前・メールアドレス・パスワードだけの変更は管理者の数を変えないので、ロックを取らない
+      const outcome = change.role === undefined ? await apply(users) : await users.withAdminsLocked(apply);
       if (outcome.kind !== 'done') return outcome;
       notifier.usersChanged();
       if (outcome.roleChanged) notifier.disconnectUser(id);
