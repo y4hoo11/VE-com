@@ -106,9 +106,14 @@ describe('予定の経路', () => {
     return render(<MapView mapKey="main" />).container;
   }
 
+  // openMap が変えた、ログイン中の利用者・表示の設定・車両を、テストごとに元に戻す
+  const atStart = { user: S.user, path: S.view.path, vehicles: S.vehicles };
   afterEach(() => {
     endSession();
     vi.restoreAllMocks();
+    S.user = atStart.user;
+    S.view.path = atStart.path;
+    S.vehicles = atStart.vehicles;
   });
 
   test('FLEET-084 車両から経路が届いたら、地図に、車両の今の位置からその経路を予定の経路として示す', () => {

@@ -26,6 +26,8 @@ function answer(params: Params) {
   return { data, headers: { 'x-total-count': String(TOTAL) } };
 }
 
+const userAtStart = S.user;
+
 beforeEach(() => {
   // 日時だけを止める（画面は、文字を打ち終わるのと、問い合わせを始めるのを、時間で待つので、待つ仕組みは本物を使う）
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -43,6 +45,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
+  S.user = userAtStart;
   S.vehicles = [];
   S.logs = [];
   S.toasts = [];

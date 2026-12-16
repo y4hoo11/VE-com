@@ -222,6 +222,10 @@ test('FLEET-084 車両から経路が届いたら、画面へ流すだけで、�
     points: [{ x: -1.5, y: 0 }, { x: 2.25, y: 1 }],
     goal: { x: 2.25, y: 1 },
   });
+  // 経路のあとに、記録に残る知らせ（地図を切り替えられなかった）を送り、それが DB に書かれるのを待つ。
+  // 経路を DB に書くなら、ここまでに書かれているはずなので、そのあとで位置と記録を見る
+  await world.vehicles.publish('AGV-01', 'map', { state: 'LOCKED', mapId: 'warehouse_a', reason: 'タスク実行中のため切り替えられません' });
+  await eventually(async () => expect(await testDb().vehicleLog.count({ where: { vehicleId: 'AGV-01' } })).toBe(1));
   expect(await position()).toEqual(before);
-  expect(await testDb().vehicleLog.count({ where: { vehicleId: 'AGV-01' } })).toBe(0);
+  expect((await testDb().vehicleLog.findMany({ where: { vehicleId: 'AGV-01' } })).map((l) => l.message)).toEqual(['地図: タスク実行中のため切り替えられません']);
 });
