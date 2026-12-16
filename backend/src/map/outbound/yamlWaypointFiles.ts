@@ -1,7 +1,7 @@
 // map/outbound/yamlWaypointFiles.ts
 // 地点のファイルを読む（WaypointSource の実装。前は map/waypointService.ts）。
 // 地点は ROS の mission_manager と同じ置き場所のファイルを読む：config/waypoints/<地図名>.yaml。
-// その地図のためのファイルが無ければ、地点は無いものとする（共通の config/waypoints.yaml は使わない。MAP-021。車両側の mission_manager は今も共通のファイルを使う）。
+// その地図のためのファイルが無ければ、地点は無いものとする（MAP-021。車両側の mission_manager も同じ）。
 // ファイルが書き換わっていたら読み直す（サーバーを再起動しなくてよいように）。中身から地点を作るルールは domain の map/waypoints.ts
 import fs from 'fs';
 import path from 'path';

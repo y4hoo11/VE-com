@@ -5,7 +5,7 @@
 // 作ったら、申請した人を除く管理者に、審査を待つ申請が来たことを知らせる（SETTINGS-076）
 import { CHANGE_REQUEST_PLEDGES, decideSubmit, isSettingKey, lacksApprovers, needsPledge, settingItem, settingValues } from '@ve-con/domain';
 import type { SettingsEventPublisher } from './events';
-import type { Actor, Approvers, Clock, Recipients, SettingsUnitOfWork } from './ports';
+import type { Actor, Approvers, Clock, KnownMaps, Recipients, SettingsUnitOfWork } from './ports';
 import { checkValue, invalidValue, refused, type ChangeRequestResult } from './settingChanges';
 
 export interface SubmitInput {
@@ -18,8 +18,8 @@ export interface SubmitInput {
   pledges: readonly string[];
 }
 
-export function makeSubmitChangeRequest(deps: { uow: SettingsUnitOfWork; approvers: Approvers; recipients: Recipients; events: SettingsEventPublisher; clock: Clock }) {
-  const { uow, approvers, recipients, events, clock } = deps;
+export function makeSubmitChangeRequest(deps: { uow: SettingsUnitOfWork; maps: KnownMaps; approvers: Approvers; recipients: Recipients; events: SettingsEventPublisher; clock: Clock }) {
+  const { uow, maps, approvers, recipients, events, clock } = deps;
   return async (actor: Actor, input: SubmitInput): Promise<ChangeRequestResult> => {
     if (!isSettingKey(input.key)) return refused('UNKNOWN_ITEM');
     const key = input.key;
@@ -27,7 +27,7 @@ export function makeSubmitChangeRequest(deps: { uow: SettingsUnitOfWork; approve
 
     const result = await uow.run(async (repos): Promise<ChangeRequestResult> => {
       await repos.lockSetting(key);
-      const invalid = await checkValue(repos, key, input.value);
+      const invalid = await checkValue(repos, maps, key, input.value);
       if (invalid) return invalidValue(invalid);
       const refusal = decideSubmit(item, input);
       if (refusal) return refused(refusal);
