@@ -209,21 +209,21 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
         </Section>
       )}
 
-      <div className="space-y-2">
-  {inDrawer && (
-    <Btn className="w-full" onClick={() => nav(`/vehicles/${v.id}`)}>
-      カメラ・操作
-    </Btn>
-  )}
-  <button
-    type="button"
-    disabled={off || v.status === 'ERROR'}
-    onClick={() => estop(v.id)}
-    className="w-full rounded-lg bg-red-600 py-3.5 text-base font-extrabold tracking-wider text-white hover:bg-red-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-red-300 dark:disabled:bg-red-950"
-  >
-    {v.status === 'ERROR' ? '停止中' : `■ ${v.name} を緊急停止`}
-  </button>
-</div>
+            {inDrawer && (
+        <div className="space-y-2">
+          <Btn className="w-full" onClick={() => nav(`/vehicles/${v.id}`)}>
+            カメラ・操作
+          </Btn>
+          <button
+            type="button"
+            disabled={off || v.status === 'ERROR'}
+            onClick={() => estop(v.id)}
+            className="w-full rounded-lg bg-red-600 py-3.5 text-base font-extrabold tracking-wider text-white hover:bg-red-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-red-300 dark:disabled:bg-red-950"
+          >
+            {v.status === 'ERROR' ? '停止中' : `■ ${v.name} を緊急停止`}
+          </button>
+        </div>
+      )}
     </>
   );
 }
