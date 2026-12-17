@@ -349,6 +349,8 @@ class RobotBridgeBase(Node):
             "front_mm": int((res.clearance if res else 5.0) * 1000),
             "steer": round(d.steer, 3) if d else 0.0, "throttle": round(d.throttle, 3) if d else 0.0,
             "approach_mps": round(res.approach, 2) if res else 0.0,   # LiDAR で測った、物に近づく速さ
+            # 止まる・減速を始める距離の計算に使っている今の値（marker_check が同じ式で止める所を決める。2026-12-18 から）
+            "guard": {k: round(v, 3) for k, v in g.params().items()},
         }))
 
     def battery_percent(self) -> int | None:

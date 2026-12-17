@@ -10,6 +10,8 @@ marker_check は、カメラの画像ごとに、カメラから見たマーカ�
               （C270 は左右の画角が約 45° と狭く、マーカーが映っている間に向きは 30° くらいしか変わらないので、
                 マーカーから出した車の位置に円を当てはめるやり方では足りない）
   - 止まっている: スロットルを出しているのにマーカーの位置が変わらない → モーターが回っていない（焼けないよう、すぐ止める）
+  - ブレーキ: 止める指令を送ったあとも記録を続け、「遅れの間はそのままの速さ → 一定の減速で止まる」を当てはめる
+              → 止める指令のときの速さ・減速が始まるまでの遅れ・減速 [m/s²]・止まるまでに進んだ距離（2026-12-18 から）
 """
 from __future__ import annotations
 
@@ -237,3 +239,70 @@ def recommend(gain: float, deadband: float, max_steer_deg: float | None, *, min_
         nav2_scaling_min=max(scaling_min_now, _up(max(floor, 0.0))),
         turning_radius=radius,
     )
+
+
+@dataclass
+class BrakeResult:
+    speed: float            # 止める指令を送ったときの速さ [m/s]
+    delay: float            # 止める指令から減速が始まるまで [s]（PC → ラズパイ → ESP32 → ESC の遅れ。当てはめた値）
+    decel: float            # 減速 [m/s²]（当てはめた値）
+    distance: float         # 止める指令から止まるまでに進んだ距離 [m]（止まったあとの位置から。当てはめではない）
+    decel_from_dist: float  # 進んだ距離と遅れから出した減速 [m/s²]（= 速さ² / (2 × (距離 − 速さ × 遅れ))）
+    stop_time: float        # 止める指令から止まるまで [s]（当てはめた値）
+    rms: float              # 当てはめたあとのずれ [m]
+    settled: bool           # 止まったのを見届けた（最後に still_s 秒動いていない）
+
+
+def _along(samples: list[PoseSample], ref: list[PoseSample]) -> np.ndarray:
+    """ref の最初の位置から、進んだ向き（ref の最初→最後でマーカーが近づいた向き）に沿って進んだ距離"""
+    p = np.array([[s.x, s.y] for s in samples])
+    r = np.array([[s.x, s.y] for s in ref])
+    d = r[0] - r[-1]
+    n = float(np.hypot(*d))
+    u = d / n if n > 1e-6 else np.array([1.0, 0.0])
+    return (r[0] - p) @ u
+
+
+def _brake_model(u: np.ndarray, v0: float, tau: np.ndarray, a: np.ndarray) -> np.ndarray:
+    """止める指令から u 秒後に進んだ距離（遅れ tau の間はそのままの速さ、そのあと一定の減速 a で止まる）。
+    tau・a の全部の組について出す（形: tau × a × u）"""
+    u = u[None, None, :]
+    tau = tau[:, None, None]
+    a = a[None, :, None]
+    w = np.minimum(np.clip(u - tau, 0.0, None), v0 / a)
+    return v0 * np.minimum(u, tau) + v0 * w - 0.5 * a * w * w
+
+
+def brake_fit(samples: list[PoseSample], t_stop: float, skip_s: float = 0.7, pre_s: float = 0.6,
+              still_s: float = 0.4, still_move: float = 0.02) -> BrakeResult | None:
+    """止める指令（カメラの時計で t_stop）の前後の記録から、ブレーキの効き方を出す。
+    前: 止める指令の前 pre_s 秒（走り出しの skip_s 秒は使わない）に直線を当てはめて、そのときの位置と速さ。
+    後: 遅れ（0〜1 秒・0.01 秒きざみ）と減速（0.2〜12 m/s²・0.05 きざみ）の組を全部試し、いちばん合う組（最小二乗）。
+    止める指令の前が 2 枚・後が 3 枚に足りない・止める前にほとんど動いていなければ None"""
+    if not samples:
+        return None
+    pre = [s for s in samples if t_stop - pre_s <= s.t <= t_stop and s.t >= samples[0].t + skip_s]
+    if len(pre) < 2:
+        pre = [s for s in samples if s.t <= t_stop][-3:]
+    post = [s for s in samples if s.t > t_stop]
+    if len(pre) < 2 or len(post) < 3:
+        return None
+    ref = [s for s in samples if s.t <= t_stop]
+    tp = np.array([s.t for s in pre]) - t_stop
+    v0, s0 = (float(c) for c in np.polyfit(tp, _along(pre, ref), 1))
+    if v0 <= 0.02:
+        return None
+    s_post = _along(post, ref) - s0
+    u = np.array([s.t for s in post]) - t_stop
+    tau = np.arange(0.0, 1.0, 0.01)
+    a = np.arange(0.2, 12.0, 0.05)
+    err = ((_brake_model(u, v0, tau, a) - s_post[None, None, :]) ** 2).mean(axis=2)
+    i, j = np.unravel_index(int(np.argmin(err)), err.shape)
+    d_tau, d_a = float(tau[i]), float(a[j])
+    tail = s_post[u >= u[-1] - still_s]
+    settled = u[-1] > still_s and len(tail) >= 2 and float(tail.max() - tail.min()) < still_move
+    dist = float(tail.mean()) if settled else float(s_post[-1])
+    coast = dist - v0 * d_tau
+    return BrakeResult(speed=v0, delay=d_tau, decel=d_a, distance=dist,
+                       decel_from_dist=v0 * v0 / (2.0 * coast) if coast > 0.01 else float("inf"),
+                       stop_time=d_tau + v0 / d_a, rms=math.sqrt(float(err[i, j])), settled=settled)

@@ -5,6 +5,9 @@
 
     cd edge_ai/ros2_ws/src/agv_vision
     python -m agv_vision.marker_report ../../marker_runs/20261218
+
+まとめの最後に「測るときと運行のずれ」を出す（2026-12-18 から）: 測った速さ・ブレーキで、Nav2 の速さ・安全ガードの
+止まる距離・走りながらの自動補正・/odom が、思っている通りに動くかを 1 行ずつ OK / 要確認 で見せる。
 """
 from __future__ import annotations
 
@@ -16,16 +19,20 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .marker_fit import PoseSample, TurnResult, recommend, straight_speed, turn_result
+from .marker_fit import BrakeResult, PoseSample, Recommendation, TurnResult, brake_fit, recommend, straight_speed, turn_result
+from .marker_guard import (AUTOCAL_DEFAULTS, LIDAR_DELAY_S, down, guard_distances, guard_params, intervention_text,
+                           robot_yaml_values, up)
 
 STALL = "STALL"
 STEER_ERR_MAX = 0.5      # 曲がる回の方向のずれ [度]。これより大きい回は、舵角のおすすめに使わない
 
 
 def save_run(out_dir: str | Path, run: dict) -> Path:
-    """1 回分を JSON に残す。run: kind（straight / turn）・throttle・steer・why・samples [[t, 前, 左]]・
+    """1 回分を JSON に残す。run: kind（straight / turn / brake）・throttle・steer・why・samples [[t, 前, 左]]・
     drive [[スロットル, ハンドル]]（ラズパイが実際に出した値）・output（ラズパイの robot_info の "drive"。
-    ESP32 へ送った ‰ と ESC のパルス幅。2026-12-18 から）・cfg（測ったときの robot.yaml の値）など"""
+    ESP32 へ送った ‰ と ESC のパルス幅。2026-12-18 から）・cfg（測ったときの robot.yaml の値）など。
+    2026-12-18 から: recv（画像ごとの、この PC で受け取った時刻）・guard（止める所の計算と、安全ガードの状態の移り変わり）・
+    ブレーキの回は stop_sent（止める指令を送った、この PC の時刻）"""
     d = Path(out_dir)
     d.mkdir(parents=True, exist_ok=True)
     name = f"{time.strftime('%H%M%S')}_{run['kind']}_{float(run['steer'] if run['kind'] == 'turn' else run['throttle']):+.2f}"
@@ -91,15 +98,64 @@ class RunResult:
     turn: TurnResult | None = None  # 曲がる: 当てはめた結果
     stalled: bool = False
     message: str = ""               # 人に見せる 1〜2 行
+    brake: BrakeResult | None = None   # ブレーキの回: 当てはめた結果（2026-12-18 から）
+    guard_hit: bool = False         # 安全ガードが途中で減速・停止させた（データはそのまま使う。理由は message に出す）
+
+
+def run_guard(cfg: dict) -> tuple[dict, dict, str]:
+    """その回の安全ガードの値・自動補正の範囲・どこからの値か。記録に無い古い回は今の robot.yaml の値"""
+    if cfg.get("safety"):
+        ac = cfg.get("autocal") or {}
+        return (guard_params(live=cfg["safety"]), {k: float(ac.get(k, v)) for k, v in AUTOCAL_DEFAULTS.items()},
+                str(cfg.get("guard_source", "測ったときの値")))
+    p, ac, src = robot_yaml_values()
+    return p, ac, f"記録に無いので{src}"
+
+
+def stop_on_camera_clock(run: dict) -> float | None:
+    """止める指令を送った時刻（この PC の時計）を、画像の時刻（カメラ = ラズパイの時計）に直す。
+    画像ごとに「受け取った時刻 − 撮った時刻」= 時計のずれ + 届くまでの時間。いちばん小さいものを時計のずれとみなす
+    （届くまでの時間の分だけ、止める指令が早く送られたことになる → 遅れは長め = 安全側に出る）"""
+    if run.get("stop_sent") is None:
+        return None
+    offs = [float(r) - float(s[0]) for r, s in zip(run.get("recv") or [], run.get("samples", []))]
+    return float(run["stop_sent"]) - (min(offs) if offs else 0.0)
 
 
 def analyze(run: dict) -> RunResult:
-    """1 回分の記録から、本当の速さ・曲がり方を出す。ESP32 へ送った ‰ とパルス幅の記録があれば、それも見せる"""
+    """1 回分の記録から、本当の速さ・曲がり方を出す。ESP32 へ送った ‰ とパルス幅の記録があれば、それも見せる。
+    安全ガードが途中で減速・停止させた回は、データを捨てずにそのまま使い、なぜそうなったかを数字で見せる（2026-12-18 から）"""
     r = _analyze(run)
+    why = str(run.get("why", ""))
+    if why.startswith("安全ガード") or (run.get("guard") or {}).get("hit"):
+        r.guard_hit = True
+        p, _, src = run_guard(run["cfg"])
+        txt = intervention_text(run, p, float(run["cfg"]["camera_xy"][0]), src)
+        if txt:
+            r.message += f"\n    安全ガード: {txt}"
     out = output_text(run.get("output"))
     if out:
         r.message += f"\n    出力: {out}"
     return r
+
+
+def _analyze_brake(run: dict, samples: list[PoseSample], thr: float, note: str, accel_s: float) -> RunResult:
+    why = str(run.get("why", ""))
+    t_stop = stop_on_camera_clock(run)
+    if t_stop is None:
+        return RunResult("brake", False, thr, 0.0, message=f"止める指令の時刻が記録に無い（{why}）")
+    v = straight_speed([s for s in samples if s.t <= t_stop], skip_s=accel_s)
+    b = brake_fit(samples, t_stop, skip_s=accel_s)
+    head = f"止める前の速さ {v:.3f} m/s（スロットル {thr:.3f}）。" if v is not None else ""
+    if b is None:
+        return RunResult("brake", v is not None, thr, 0.0, speed=v,
+                         message=f"{head}ブレーキは測れなかった（{why}。止める指令の前後の画像が足りない）。もっと遠くから、もう一度")
+    msg = (f"{head}止める指令のとき {b.speed:.2f} m/s → 遅れ {b.delay:.2f} 秒のあと減速 {b.decel:.1f} m/s²、"
+           f"止まるまで {b.distance:.2f}m 進んだ（約 {b.stop_time:.1f} 秒。距離から出した減速 {b.decel_from_dist:.1f} m/s²・"
+           f"当てはめのずれ {b.rms * 100:.1f}cm。{why}）{note}")
+    if not b.settled:
+        msg += "\n    ※ 止まりきる前に記録が終わった（マーカーが見えなくなった・時間切れ）。止まるまでの距離は短めに出ている"
+    return RunResult("brake", v is not None, thr, 0.0, speed=v, brake=b, message=msg)
 
 
 def _analyze(run: dict) -> RunResult:
@@ -113,6 +169,8 @@ def _analyze(run: dict) -> RunResult:
     if why == STALL:
         return RunResult(kind, False, thr, steer, stalled=True,
                          message=f"スロットル {thr:.3f} で動かなかったので止めた。モーターが焼けないよう、このスロットルは使わない")
+    if kind == "brake":
+        return _analyze_brake(run, samples, thr, note, accel_s)
     if kind == "straight":
         v = straight_speed(samples, skip_s=accel_s)
         if v is None:
@@ -144,19 +202,28 @@ def report_lines(cfg: dict, results: list[RunResult], vbats: list[float] | None 
     old_gain, old_db = float(sm["gain_mps"]), float(sm["deadband"])
     old_steer, L = float(veh["max_steer_deg"]), float(veh["wheelbase"])
     floor_thr = float(sm["min_throttle"])
-    straight = [(r.throttle, r.speed) for r in results if r.ok and r.kind == "straight"]
+    # ブレーキの回の、止める前の速さも使う（まっすぐ走っている間は同じ。2026-12-18 から）
+    straight = [(r.throttle, r.speed) for r in results if r.ok and r.kind in ("straight", "brake") and r.speed]
     turns = [r for r in results if r.ok and r.kind == "turn"]
+    brakes = [r.brake for r in results if r.kind == "brake" and r.brake is not None and r.brake.settled]
     out: list[str] = []
     for r in results:
         if r.stalled:
             out.append(f"※ {r.kind} の回で、スロットル {r.throttle:.3f} では動かなかった。min_throttle を上げるか相談する")
-    if not straight and not turns:
+    if not straight and not turns and not brakes:
         return out + ["測れた回が無いので、おすすめの値は出せない"]
     out.append("=== 結果 ===")
     if vbats:
         out.append(f"  電池 {min(vbats):.2f}〜{max(vbats):.2f} V で測った（電池が減ると遅くなる）")
     for thr, v in straight:
         out.append(f"  まっすぐ  スロットル {thr:.3f} → 本当の速さ {v:.3f} m/s（今の換算 {old_gain * (thr - old_db):.3f} m/s）")
+    for b in brakes:
+        out.append(f"  ブレーキ  {b.speed:.2f} m/s から → 遅れ {b.delay:.2f} 秒・減速 {b.decel:.1f} m/s²・"
+                   f"止まるまで {b.distance:.2f}m")
+    n_hit = sum(1 for r in results if r.guard_hit)
+    if n_hit:
+        out.append(f"  ※ {n_hit} 回は安全ガードが途中で減速・停止させた。その回のデータもそのまま使っている（理由は回ごとの行）。"
+                   "スロットルが途中で変わった回は、速さがそのぶん遅めに出る")
     for r in turns:
         w_now = old_gain * (r.throttle - old_db) * math.tan(r.steer * math.radians(old_steer)) / L
         out.append(f"  曲がる    ハンドル {r.steer:+.2f}・スロットル {r.throttle:.3f} → 回る速さ "
@@ -201,6 +268,11 @@ def report_lines(cfg: dict, results: list[RunResult], vbats: list[float] | None 
             out.append("    ※ 1 つのスロットルだけで測ったので、deadband は今のまま。2 つ以上で測るともっと正確")
     if steer_deg is not None:
         out.append(f"    vehicle.max_steer_deg: {steer_deg:.1f}")
+    brake_rec = recommend_brake(brakes)
+    if brake_rec:
+        lat, dec, why_lat, why_dec = brake_rec
+        out.append(f"    safety.approach_latency_s: {lat:.2f}   # {why_lat}")
+        out.append(f"    safety.brake_decel: {dec:.1f}          # {why_dec}")
     out.append("  シミュレーターは robot.yaml の値で走る（sim.true_* が 0 のとき）ので、書けば実機と同じ速さ・曲がり方になる")
     out.append("")
     out.append("nav2_params.yaml（agv_navigation/config）に書く値（おすすめ）:")
@@ -215,6 +287,108 @@ def report_lines(cfg: dict, results: list[RunResult], vbats: list[float] | None 
             out.append("      ※ Web の設定「最高速度」は 0.50 m/s までなので、届くと巡航は 0.50 m/s に下がる（driving_limits.py）")
     if rec.turning_radius is not None:
         out.append(f"    minimum_turning_radius: {rec.turning_radius:.2f}   # = ホイールベース / tan(舵角) + 余裕 0.05m")
+    if straight:
+        out.append("")
+        out += consistency_lines(cfg, rec, straight, brakes, brake_rec)
+    return out
+
+
+BRAKE_SAFETY = 0.8     # おすすめの brake_decel = 測った減速（いちばん弱い回）のこの割合（床・電池・タイヤで変わるので）
+
+
+def recommend_brake(brakes: list[BrakeResult]) -> tuple[float, float, str, str] | None:
+    """測ったブレーキから、safety.approach_latency_s・brake_decel のおすすめ（安全側）。(遅れ, 減速, 理由, 理由)。
+    遅れ: いちばん長い回 + LiDAR の 0.13 秒（安全ガードは LiDAR で気づいてから止めるため）。0.05 秒きざみで切り上げ。
+      測った遅れは PC → ラズパイの通信の分も入っている（安全ガードが止めるときは通信を通らない）ので、長めになる = 安全側。
+    減速: 当てはめた値と、止まるまでの距離から出した値の小さいほう。いちばん弱い回の 8 割。0.1 きざみで切り下げ"""
+    if not brakes:
+        return None
+    worst_delay = max(b.delay for b in brakes)
+    weakest = min(min(b.decel, b.decel_from_dist) for b in brakes)
+    lat = up(worst_delay + LIDAR_DELAY_S, 0.05)
+    dec = max(0.1, down(weakest * BRAKE_SAFETY, 0.1))
+    n = f"{len(brakes)} 回のうち" if len(brakes) > 1 else ""
+    return (lat, dec, f"{n}いちばん長い遅れ {worst_delay:.2f} 秒 + LiDAR の遅れ {LIDAR_DELAY_S} 秒",
+            f"{n}いちばん弱い減速 {weakest:.2f} m/s² の {BRAKE_SAFETY:.0%}")
+
+
+def _mark(ok: bool) -> str:
+    return "OK    " if ok else "要確認"
+
+
+def consistency_lines(cfg: dict, rec: Recommendation, straight: list[tuple[float, float]], brakes: list[BrakeResult],
+                      brake_rec: tuple[float, float, str, str] | None) -> list[str]:
+    """測った速さ・ブレーキで、運行（Nav2・安全ガード・自動補正・/odom）が思っている通りに動くかを確かめる（2026-12-18 から）。
+    1 行ずつ OK / 要確認。値は、速さはおすすめの換算（測った値）、運行側は測ったときの robot.yaml・安全ガードの値"""
+    sm = cfg["speed_model"]
+    gain0, db0 = float(sm["gain_mps"]), float(sm["deadband"])
+    min_speed0 = float(sm.get("min_speed", 0.0))
+    p, ac, src = run_guard(cfg)
+    cruise_cmd = float(cfg["nav2_desired_linear_vel"])
+    out = ["=== 測るときと運行のずれ（測った値で、運行が思っている通りに動くか）===",
+           f"  安全ガードの値: stop_distance {p['stop_distance']:.2f}・slow_distance {p['slow_distance']:.2f}・"
+           f"speed_gain {p['speed_gain']:.2f}・approach_latency_s {p['approach_latency_s']:.2f}・brake_decel "
+           f"{p['brake_decel']:.1f}（{src}）"]
+    if brake_rec:
+        lat_m, dec_m = brake_rec[0], brake_rec[1]
+        out.append(f"  ブレーキは測った値（おすすめの値: 遅れ {lat_m:.2f} 秒・減速 {dec_m:.1f} m/s²）で計算する")
+    else:
+        lat_m, dec_m = float(p["approach_latency_s"]), float(p["brake_decel"])
+        out.append("  ブレーキはまだ測っていないので、今の値で計算する（marker_check brake スロットル で測る）")
+
+    # 1. 速さ: Nav2 の巡航と、いちばん弱いスロットル
+    max_thr = max(t for t, _ in straight)
+    cruise_thr = db0 + cruise_cmd / gain0
+    extra = "（測ったスロットルより強いので、当てはめた換算からの見積もり）" if cruise_thr > max_thr + 0.01 else ""
+    ok = abs(rec.cruise_speed / cruise_cmd - 1.0) <= 0.15
+    out.append(f"  {_mark(ok)} 速さ（巡航）: Nav2 の desired_linear_vel {cruise_cmd:.2f} m/s の指令はスロットル {cruise_thr:.3f}。"
+               f"実機はそこで {rec.cruise_speed:.2f} m/s{extra}")
+    floor_thr = max(float(sm["min_throttle"]), db0 + min_speed0 / gain0) if gain0 > 0 else float(sm["min_throttle"])
+    near = [v for t, v in straight if abs(t - floor_thr) <= 0.003]
+    floor_real = statistics.median(near) if near else rec.gain_mps * (floor_thr - rec.deadband)
+    floor_model = gain0 * (floor_thr - db0)
+    how = f"測った {len(near)} 回" if near else "当てはめた換算"
+    ok = floor_model > 0 and abs(floor_real / floor_model - 1.0) <= 0.15
+    out.append(f"  {_mark(ok)} 速さ（いちばん遅い）: ラズパイがいちばん弱く出すスロットル {floor_thr:.3f} で、実機は {floor_real:.2f} m/s"
+               f"（{how}）。robot.yaml の換算では {floor_model:.2f} m/s"
+               + (f"（{floor_real / floor_model:.1f} 倍）" if floor_model > 0 else "")
+               + f"。Nav2 のいちばん遅い速さ min_approach_linear_velocity は {float(cfg['nav2_min_approach_linear_velocity']):.2f} m/s")
+
+    # 2. 止まる距離: 安全ガードが止める距離と、実際に止まるのに要る距離
+    for label, v, thr in (("いちばん遅い", floor_real, floor_thr), ("巡航", rec.cruise_speed, cruise_thr)):
+        if v <= 0:
+            continue
+        stop_d, slow_d, _ = guard_distances(p, thr, 0.0, v)
+        stop_gain = float(p["stop_distance"]) + float(p["speed_gain"]) * thr
+        brake = v * lat_m + v * v / (2.0 * dec_m)
+        left, left_gain = stop_d - brake, stop_gain - brake
+        ok = left >= float(p["stop_distance"]) - 0.05 and brake_rec is not None
+        out.append(f"  {_mark(ok)} 止まる距離（{label} {v:.2f} m/s）: 止まるのに要るのは {brake:.2f}m。安全ガードは LiDAR の近づく速さから"
+                   f"前端から {stop_d:.2f}m で止め、物まで {left:.2f}m 残る" + ("（ぶつかる）" if left < 0 else "")
+                   + f"。減速を始めるのは {slow_d:.2f}m" + ("" if brake_rec else "（ブレーキが未測定）"))
+        ok = left_gain >= 0.0
+        out.append(f"  {_mark(ok)}   近づく速さがまだ出ないとき（走り出し直後・物が急に現れたとき）は stop_distance + speed_gain × "
+                   f"スロットル = {stop_gain:.2f}m で止め、物まで {left_gain:.2f}m" + ("（ぶつかる）" if left_gain < 0 else ""))
+        if label == "いちばん遅い":
+            out.append("           ※ いちばん弱いスロットルでは、減速の区間でもスロットルは下がらない（min_throttle）。止まれるかは止まる距離だけで決まる")
+
+    # 3. 走りながらの自動補正で直せる範囲か
+    ratios = [v / (gain0 * (t - db0)) for t, v in straight if gain0 * (t - db0) > 0]
+    if ratios:
+        lo, hi = min(ratios), max(ratios)
+        ok = ac["scale_min"] <= lo and hi <= ac["scale_max"]
+        out.append(f"  {_mark(ok)} 自動補正: 本当の速さ ÷ robot.yaml の換算 = {lo:.2f}〜{hi:.2f} 倍。autocal の範囲は "
+                   f"{ac['scale_min']}〜{ac['scale_max']} 倍" + ("" if ok else "。範囲の外なので、走りながらでは直しきれない（端で頭打ち）"))
+        # 4. /odom のずれ（オドメトリは、ラズパイが出したスロットルを robot.yaml の換算で速さにする）
+        r = statistics.median(ratios)
+        odom = 1.0 / r
+        odom_ac = 1.0 / r * min(ac["scale_max"], max(ac["scale_min"], r))
+        ok = abs(odom - 1.0) <= 0.05
+        out.append(f"  {_mark(ok)} /odom: 実機が 1m 進むと、今の robot.yaml では /odom は {odom:.2f}m（{(odom - 1) * 100:+.0f}%）。"
+                   f"自動補正を使っても {odom_ac:.2f}m（{(odom_ac - 1) * 100:+.0f}%）")
+        fit = [rec.gain_mps * (t - rec.deadband) / v for t, v in straight if v > 0]
+        worst = max(abs(f - 1.0) for f in fit)
+        out.append(f"  {_mark(worst <= 0.05)}   おすすめの値を書けば、測った回では /odom のずれは最大 {worst * 100:.0f}%")
     return out
 
 
@@ -229,7 +403,7 @@ def report_dir(run_dir: str | Path) -> list[str]:
         results.append(r)
         if run.get("vbat"):
             vbats.append(float(run["vbat"]))
-        label = "まっすぐ" if r.kind == "straight" else f"曲がる（ハンドル {float(run['steer']):+.2f}）"
+        label = {"straight": "まっすぐ", "brake": "ブレーキ"}.get(r.kind, f"曲がる（ハンドル {float(run['steer']):+.2f}）")
         out.append(f"{run['_file']}  {label}: {r.message}")
     gains = {(run["cfg"]["speed_model"]["gain_mps"], run["cfg"]["speed_model"]["deadband"],
               run["cfg"]["vehicle"]["max_steer_deg"]) for run in runs}

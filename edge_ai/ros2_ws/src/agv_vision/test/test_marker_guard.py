@@ -1,0 +1,189 @@
+"""marker_check が安全ガードと同じ式で止める所を決める計算（marker_guard.py）・ブレーキの回（marker_fit.brake_fit）・
+まとめの「測るときと運行のずれ」（marker_report.consistency_lines）のテスト。2026-12-18 から。ROS もカメラもいらない。
+
+    cd edge_ai/ros2_ws/src/agv_vision
+    python3 -m pytest test/test_marker_guard.py -q -s     # -s で、出てくる文の例が見える
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agv_main"))
+
+from agv_vision.marker_fit import PoseSample, brake_fit  # noqa: E402
+from agv_vision.marker_guard import (GUARD_DEFAULTS, approach_speed, expected_speed, front_gap, guard_params,  # noqa: E402
+                                     marker_x_at, plan_stop, plan_text, robot_yaml_values, run_plan, start_problem)
+from agv_vision.marker_report import analyze, recommend_brake, report_dir, save_run  # noqa: E402
+from test_marker_report import CFG  # noqa: E402
+
+FIX = Path(__file__).resolve().parent / "fixtures" / "marker_runs_20261217"
+MC = {"guard_margin": 0.10, "guard_lookahead_s": 0.3, "stop_min": 1.0, "min_start": 2.7, "accel_s": 0.7, "measure_s": 0.8,
+      "brake_min_decel": 0.5, "brake_max_latency_s": 0.5}
+CAM_X = 0.215
+P = dict(GUARD_DEFAULTS)
+
+
+def approach_run(v: float, x0: float = 3.3, seconds: float = 2.0, hz: float = 5.0) -> list[PoseSample]:
+    return [PoseSample(100.0 + i / hz, x0 - v * i / hz, 0.0) for i in range(int(seconds * hz) + 1)]
+
+
+class TestDistanceBase:
+    def test_front_gap(self):
+        """カメラは中心から前へ 0.215m、前端は 0.225m → 前端から壁まで = マーカーまで − 0.01m"""
+        assert front_gap(2.0, CAM_X, 0.225) == pytest.approx(1.99)
+        assert marker_x_at(front_gap(2.0, CAM_X, 0.225), CAM_X, 0.225) == pytest.approx(2.0)
+
+    def test_robot_yaml_is_read(self):
+        p, ac, src = robot_yaml_values()
+        assert p["stop_distance"] == 0.45 and p["half_length"] == 0.225 and ac["scale_max"] == 4.0
+        assert "robot.yaml" in src
+
+    def test_live_values_win(self):
+        p = guard_params({"stop_distance": 0.45}, 0.45, {"stop_distance": 0.60, "slow_distance": 1.35})
+        assert (p["stop_distance"], p["slow_distance"], p["half_length"]) == (0.60, 1.35, 0.225)
+
+
+class TestPlan:
+    def test_approach_speed(self):
+        assert approach_speed(approach_run(1.0), 0.5) == pytest.approx(1.0)
+        assert approach_speed(approach_run(1.0)[:1], 0.5) == 0.0
+
+    def test_stop_before_guard_slows(self):
+        """1 m/s・スロットル 0.093: ガードは前端から 1.78m で減速を始める → その 0.1m + 0.3 秒ぶん手前（マーカーまで 2.19m）"""
+        plan = plan_stop(P, 0.093, 1.0, CAM_X, 0.10, 0.3)
+        assert plan.slow_d == pytest.approx(1.7833, abs=1e-3)
+        assert plan.stop_gap == pytest.approx(plan.slow_d + 0.4)
+        assert plan.stop_x == pytest.approx(plan.stop_gap + 0.01)
+
+    def test_slow_car_uses_floor(self):
+        plan = plan_stop(P, 0.093, 0.0, CAM_X, 0.10, 0.3, floor_x=1.0)
+        assert plan.stop_x == pytest.approx(1.2 + 0.8 * 0.093 + 0.1 + 0.01)
+
+    def test_brake_room(self):
+        """ブレーキの回: ブレーキが 0.5 m/s²・遅れ 0.5 秒でも壁まで 0.45m 残る所。1.5 m/s では、ガードの減速より遠い"""
+        x_s, _, _ = run_plan(P, "straight", 0.093, 1.5, CAM_X, MC)
+        x_b, _, _ = run_plan(P, "brake", 0.093, 1.5, CAM_X, MC)
+        assert x_b == pytest.approx(0.45 + 0.75 + 2.25 + 0.01) and x_b > x_s
+
+    def test_start_needed_and_look_text(self, capsys):
+        x, need, plan = run_plan(P, "straight", 0.093, 0.8, CAM_X, MC)
+        assert need == pytest.approx(x + 0.8 * (0.35 + 0.8 + 0.2))
+        line = plan_text(x, need, plan, "今日測った速さ")
+        assert start_problem(need + 0.01, x, need, plan, "今日測った速さ", 3.5, MC) is None
+        msg = start_problem(2.5, x, need, plan, "今日測った速さ", 3.5, MC)
+        assert f"{need:.2f}m 以上離す" in msg
+        # 2026-12-17 の実機（いちばん弱いスロットルで 1.05 m/s）: マーカーが使える 3.5m より遠くから走らないと測れない
+        x2, need2, plan2 = run_plan(P, "straight", 0.093, 1.05, CAM_X, MC)
+        line2 = plan_text(x2, need2, plan2, "今日測った速さ")
+        far = start_problem(3.4, x2, need2, plan2, "今日測った速さ", 3.5, MC)
+        assert need2 > 3.5 and "3.5m より遠い" in far
+        with capsys.disabled():
+            print("\n[look の例 0.8 m/s] 止める所（まっすぐ・スロットル 0.100）: " + line)
+            print("[look の例 0.8 m/s] まっすぐの回: 走れない（" + msg + "）")
+            print("[look の例 1.05 m/s] 止める所（まっすぐ・スロットル 0.100）: " + line2)
+            print("[look の例 1.05 m/s] まっすぐの回: 走れない（" + far + "）")
+
+    def test_expected_speed(self):
+        assert expected_speed(0.08, 0.093, [(0.093, 1.05), (0.10, 1.2)]) == (1.05, "今日測った速さ")
+        assert expected_speed(0.08, 0.093, []) == (0.08, "今の換算")
+
+
+def brake_samples(v0=1.0, delay=0.15, decel=2.0, t_stop=1.8, hz=5.0, noise=0.005, seed=3) -> list[PoseSample]:
+    """カメラ 5 枚/秒。0.5 秒で v0 まで加速 → t_stop に止める指令 → delay 秒そのまま → decel で止まる → 止まったまま"""
+    rng = np.random.default_rng(seed)
+    dt = 0.001
+    n = int((t_stop + delay + v0 / decel + 1.0) / dt)
+    s = np.zeros(n + 1)
+    v = 0.0
+    for i in range(n):
+        t = i * dt
+        v = min(v0, v0 * t / 0.5) if t < t_stop + delay else max(0.0, v - decel * dt)
+        s[i + 1] = s[i] + v * dt
+    step = int(round(1.0 / hz / dt))
+    return [PoseSample(100.0 + i * dt, 3.4 - s[i] + rng.normal(0, noise), 0.01 + rng.normal(0, noise))
+            for i in range(0, n + 1, step)]
+
+
+def brake_run(**kw) -> dict:
+    samples = brake_samples(**kw)
+    t_stop = 100.0 + kw.get("t_stop", 1.8)
+    # カメラの時計とこの PC の時計は 5 秒ずれていて、画像が届くのに 0.04〜0.08 秒かかる
+    recv = [s.t + 5.0 + 0.04 + 0.04 * (i % 2) for i, s in enumerate(samples)]
+    cfg = dict(CFG, safety=dict(P), guard_source="ラズパイの安全ガードが今使っている値", autocal={"scale_min": 0.3, "scale_max": 4.0})
+    return {"kind": "brake", "throttle": 0.10, "steer": 0.0, "why": "止める指令のあと、止まるまで記録した",
+            "samples": [[s.t, s.x, s.y] for s in samples], "recv": recv, "stop_sent": t_stop + 5.04,
+            "drive": [[0.093, 0.0]] * 3, "cfg": cfg}
+
+
+class TestBrake:
+    def test_fit(self):
+        samples = brake_samples(noise=0.0)
+        b = brake_fit(samples, 101.8)
+        assert b.speed == pytest.approx(1.0, abs=0.01)
+        assert b.delay == pytest.approx(0.15, abs=0.05)
+        assert b.decel == pytest.approx(2.0, rel=0.1)
+        assert b.distance == pytest.approx(0.15 + 0.25, abs=0.02) and b.settled
+
+    def test_fit_with_noise(self):
+        b = brake_fit(brake_samples(), 101.8)
+        assert b.speed == pytest.approx(1.0, abs=0.05)
+        assert b.distance == pytest.approx(0.40, abs=0.03)
+        assert b.decel == pytest.approx(2.0, rel=0.3)
+
+    def test_too_few(self):
+        assert brake_fit(brake_samples()[:10], 101.8) is None
+
+    def test_analyze_and_recommend(self, capsys):
+        r = analyze(brake_run())
+        assert r.kind == "brake" and r.ok and r.brake is not None
+        assert "遅れ" in r.message and "減速" in r.message
+        lat, dec, why_lat, why_dec = recommend_brake([r.brake])
+        assert lat >= r.brake.delay + 0.13 and lat == pytest.approx(round(lat / 0.05) * 0.05)
+        assert dec <= 0.8 * min(r.brake.decel, r.brake.decel_from_dist) + 1e-9
+        with capsys.disabled():
+            print("\n[ブレーキの回の例] " + r.message)
+            print(f"[おすすめの例] safety.approach_latency_s: {lat:.2f}   # {why_lat}")
+            print(f"[おすすめの例] safety.brake_decel: {dec:.1f}          # {why_dec}")
+
+    def test_not_settled_is_shown(self):
+        run = brake_run()
+        stop = run["stop_sent"] - 5.04
+        keep = [s for s in run["samples"] if s[0] <= stop + 0.65]
+        run["samples"], run["recv"] = keep, run["recv"][:len(keep)]
+        assert "止まりきる前に記録が終わった" in analyze(run).message
+
+    def test_report_uses_brake(self, tmp_path):
+        save_run(tmp_path, brake_run())
+        text = "\n".join(report_dir(tmp_path))
+        assert "safety.approach_latency_s:" in text and "safety.brake_decel:" in text
+        assert "ブレーキは測った値" in text
+
+
+class TestRealRuns:
+    """2026-12-17 の実機の 3 回（いちばん弱いスロットルで約 1 m/s。1 回目は安全ガードが減速させた）"""
+
+    def test_guard_run_is_kept_and_explained(self):
+        run = json.loads((FIX / "080909_straight_+0.10.json").read_text(encoding="utf-8"))
+        r = analyze(run)
+        assert r.ok and r.guard_hit and r.speed == pytest.approx(1.03, abs=0.05)    # データは捨てない
+        assert "安全ガード: 最後の画像で" in r.message and "減速を始めるのは" in r.message
+
+    def test_consistency_section(self, tmp_path, capsys):
+        for p in FIX.glob("*.json"):
+            shutil.copy(p, tmp_path / p.name)
+        lines = report_dir(tmp_path)
+        text = "\n".join(lines)
+        sec = text[text.index("=== 測るときと運行のずれ"):]
+        assert "要確認 速さ（いちばん遅い）" in sec
+        assert "要確認 自動補正" in sec and "範囲の外" in sec
+        assert "要確認 /odom" in sec
+        assert "ブレーキはまだ測っていない" in sec
+        with capsys.disabled():
+            print("\n[2026-12-17 の 3 回の report]\n" + text)

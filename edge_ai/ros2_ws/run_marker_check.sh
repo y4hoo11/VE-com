@@ -6,6 +6,7 @@
 #    docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh look            # 今の様子（走らない）
 #    docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh straight 0.13   # まっすぐを 1 回
 #    docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh turn -1.0       # 曲がるを 1 回（右いっぱい）
+#    docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh brake 0.10      # ブレーキを 1 回（止まるまでの遅れ・減速を測る）
 #    docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh report          # 今日の回をまとめる
 #    docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh build           # 初めてのとき・入口を足したとき
 #
