@@ -36,7 +36,7 @@ jobs:
         run: npx prisma generate
         working-directory: backend
       - name: 前回の結果を取り出す
-        uses: actions/cache/restore@v4.2.3
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ matrix.dir }}/reports/stryker-incremental.json
           key: stryker-incremental-${{ matrix.key }}-${{ github.run_id }}
@@ -65,7 +65,7 @@ jobs:
           ' >> "$GITHUB_STEP_SUMMARY"
       - name: 結果を残す（次の回で使う）
         if: always()
-        uses: actions/cache/save@v4.2.3
+        uses: actions/cache/save@v6.1.0
         with:
           path: ${{ matrix.dir }}/reports/stryker-incremental.json
           key: stryker-incremental-${{ matrix.key }}-${{ github.run_id }}
