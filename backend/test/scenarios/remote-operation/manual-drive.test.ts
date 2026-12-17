@@ -182,3 +182,76 @@ test('（今の動き）速さの形が正しくなければ断る', async () =>
   expect(await screen.emit('manual_drive', { vehicleId: id, linear: 'fast', angular: 0 })).toEqual({ ok: false, error: '速度の指定が正しくありません' });
   expect(await screen.emit('manual_drive', { linear: 0, angular: 0 })).toEqual({ ok: false, error: '車両IDが指定されていません' });
 });
+
+// ---- 手動操縦の終わり方（spec/remote-operation/manual-drive.feature）----
+// Background：AGV-01 が登録されていて、オペレーター「tanaka」と「suzuki」が、それぞれ別の端末でログインしている。
+// 車両の ID はテストごとに変える（緊急停止の覚えなど、backend がメモリに持つ状態は、同じファイルのテストの間で残る）
+
+/** 「tanaka」と「suzuki」が、それぞれ別の端末でログインしている */
+async function tanakaAndSuzuki() {
+  const tanaka = await world.api.loginAs('OPERATOR', 'tanaka');
+  const suzuki = await world.api.loginAs('OPERATOR', 'suzuki');
+  return { tanaka, suzuki, tanakaScreen: await world.openScreen(tanaka), suzukiScreen: await world.openScreen(suzuki) };
+}
+
+test('REMOTE-025 電池が 5% の車両でも、手動操縦を始めさせる', async () => {
+  const id = 'AGV-01-battery5';
+  await givenVehicle({ id, status: VehicleStatus.IDLE, batteryLevel: 5 });
+  const { tanakaScreen, suzukiScreen } = await tanakaAndSuzuki();
+
+  expect(await tanakaScreen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: true });
+  // 手動操縦中になり、操縦している端末は「tanaka」の端末（ほかの端末は始められず、tanaka の端末からは速さを送れる）
+  expect(await suzukiScreen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: false, error: 'tanaka さんが操縦中です' });
+  expect(await tanakaScreen.emit('manual_drive', { vehicleId: id, linear: 0.1, angular: 0 })).toEqual({ ok: true });
+  await world.vehicles.waitForCommand(id, (c) => c.action === 'MANUAL_DRIVE' && c.linear === 0.1);
+});
+
+test('REMOTE-061 速さの指示が数でなければ、断り、何も送らない（操縦は続く）', async () => {
+  const id = 'AGV-01-nan';
+  await givenVehicle({ id });
+  const { tanaka, tanakaScreen, suzukiScreen } = await tanakaAndSuzuki();
+  expect(await tanakaScreen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: true });
+
+  expect(await tanakaScreen.emit('manual_drive', { vehicleId: id, linear: '速く', angular: 0 })).toEqual({ ok: false, error: '速度の指定が正しくありません' });
+  await world.flushCommands(tanaka);
+  // 前のテストの命令が遅れて届くことがあるので、この車両の分だけを見る（16.1）
+  expect(world.vehicles.commandsFor(id)).toEqual([]);
+
+  // 「tanaka」の操縦は続く（ほかの端末は始められず、記録に終わりは残らない）
+  expect(await suzukiScreen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: false, error: 'tanaka さんが操縦中です' });
+  await eventually(async () => expect(await logsOf(id)).toEqual([{ level: LogLevel.INFO, message: '手動操縦を開始しました（操作: tanaka）' }]));
+});
+
+test.each([
+  ['「tanaka」の端末と運行管理システムの接続が切れる', 'disconnect', '画面の接続が切れた'],
+  ['「suzuki」が運行管理システムから AGV-01 に緊急停止をかける', 'estop', '緊急停止'],
+] as const)('REMOTE-043 操縦している端末の接続が切れた・緊急停止をかけたなら、すぐ車両を止め、操縦を終えて理由を記録する（%s）', async (_event, kind, reason) => {
+  const id = `AGV-01-end-${kind}`;
+  const other = `AGV-02-end-${kind}`;
+  await givenVehicle({ id });
+  await givenSetting('dispatch.auto_enabled', 'ON');
+  const { tanakaScreen, suzukiScreen } = await tanakaAndSuzuki();
+  expect(await tanakaScreen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: true });
+
+  // 自動割り当てが走ったことを見るための、割り当て待ちのタスクと空いている車両（DB に直接置くので、ここでは自動割り当ては走らない）。
+  // AGV-01 は緊急停止すると割り当てに使えないので、もう1台置く
+  const taskId = `X-end-${kind}`;
+  await givenVehicle({ id: other });
+  await givenTask({ id: taskId, title: 'タスクX', startLocation: 'Dock-A', targetLocation: 'Dock-B' });
+  expect((await testDb().task.findUniqueOrThrow({ where: { id: taskId } })).status).toBe(TaskStatus.PENDING);
+
+  if (kind === 'disconnect') tanakaScreen.close();
+  else expect(await suzukiScreen.emit('manual_emergency_stop', { vehicleId: id })).toEqual({ ok: true });
+
+  // 止まる指示（前へ 0 m/s・回転 0 rad/s）が送られる（操縦を始めただけで動かしていないので、見回りの止める指示は入らない）
+  await world.vehicles.waitForCommand(id, (c) => c.action === 'MANUAL_DRIVE' && c.linear === 0 && c.angular === 0);
+  // AGV-01 は手動操縦中でなくなる（手動操縦中の利用者は別の端末からログインできないが、終わったのでログインできる）
+  await eventually(async () => expect((await world.api.loginAs('OPERATOR', 'tanaka')).user?.username).toBe('tanaka'));
+  // 記録に、お知らせとして理由付きの終わりが残る
+  await eventually(async () =>
+    expect(await logsOf(id)).toContainEqual({ level: LogLevel.INFO, message: `手動操縦を終了しました（${reason}・操作: tanaka）` }),
+  );
+  // 見回り（テストでは1時間ごと）を待たずに自動割り当てが走り、割り当て待ちのタスクをどちらかの車両に割り当てる
+  const assigned = (c: Record<string, unknown>) => c.type === 'TASK_ASSIGN' && c.taskId === taskId;
+  await eventually(() => expect([...world.vehicles.commandsFor(id), ...world.vehicles.commandsFor(other)].some(assigned)).toBe(true));
+});

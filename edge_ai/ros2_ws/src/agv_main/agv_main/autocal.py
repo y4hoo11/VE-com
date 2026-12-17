@@ -207,6 +207,7 @@ class AutoCal:
                 "steerLearned": self.n_steer,
                 "imuSignOk": self.imu_ok_sign(),
                 "laserOk": None if total == 0 else round(self.matches / total, 2),
+                "applied": bool(self.enabled and (self.cfg["apply_speed"] or self.cfg["apply_steer"])),   # 学習した補正を走りに使う
             }
 
 

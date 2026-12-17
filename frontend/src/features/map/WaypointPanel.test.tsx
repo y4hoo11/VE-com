@@ -9,7 +9,6 @@ import { waypointNotice, type WaypointBook } from './waypoints';
 
 const DOCK_A = { name: 'Dock-A', x: -11.93, y: 20.47, thetaDeg: 90, aliases: ['入荷口A'], charger: false };
 const BOOK: WaypointBook = { mapId: 'warehouse_a', revision: 1, waypoints: [DOCK_A] };
-const VEHICLE_NOT_READY = '車両はまだ地点の一覧を受け取れません。ここで直した地点は、車両側の地点のファイルにも書いてください';
 
 function renderPanel(role: 'ADMIN' | 'OPERATOR' | 'VIEWER', sel: string | null = 'Dock-A', book: WaypointBook = BOOK) {
   S.user = { id: 'u1', name: 'kanri_a', role };
@@ -76,12 +75,13 @@ describe('だれが何をできるか', () => {
     for (const name of ['＋ 追加', '直す', '消す']) expect(screen.queryByRole('button', { name })).toBeNull();
   });
 
-  test('MAP-043・102 管理者が地点を足すときは、車両がまだ受け取れないことを示し、地図で選んだ場所で足す', async () => {
+  test('MAP-043 管理者が地点を足すときは、車両への注意を示さず、地図で選んだ場所で足す', async () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { ...BOOK, revision: 2 } });
     const { onSaved, onDraft, pick } = renderPanel('ADMIN', null);
     fireEvent.click(screen.getByRole('button', { name: '＋ 追加' }));
     expect(onDraft).toHaveBeenLastCalledWith({ editingName: undefined, name: '', x: undefined, y: undefined, thetaDeg: undefined, charger: false });
-    expect(screen.getByRole('note', { name: '車両への届き方' })).toHaveTextContent(VEHICLE_NOT_READY);
+    // 車両は地点の一覧を受け取れるので、車両側のファイルも直すようにという注意は出さない
+    expect(screen.queryByRole('note', { name: '車両への届き方' })).toBeNull();
     expect(screen.getByRole('status', { name: '置く場所の選び方' })).toHaveTextContent('地図を押して、置く場所を選んでください');
     pick(3, 1.5);
     // 地図で選んだ場所に、置こうとしている地点を描く
@@ -95,13 +95,13 @@ describe('だれが何をできるか', () => {
     expect(onDraft).toHaveBeenLastCalledWith(null);
   });
 
-  test('MAP-044・102 管理者が地点を直すときも、車両がまだ受け取れないことを示し、直す前の名前で頼む', async () => {
+  test('MAP-044 管理者が地点を直すときも、車両への注意を示さず、直す前の名前で頼む', async () => {
     const put = vi.spyOn(api, 'put').mockResolvedValue({ data: { ...BOOK, revision: 2 } });
     const { onDraft } = renderPanel('ADMIN');
     fireEvent.click(screen.getByRole('button', { name: '直す' }));
     // 直すときは、今の場所に置こうとしている地点を描き、元の地点を薄くするため直す前の名前を知らせる
     expect(onDraft).toHaveBeenLastCalledWith({ editingName: 'Dock-A', name: 'Dock-A', x: -11.93, y: 20.47, thetaDeg: 90, charger: false });
-    expect(screen.getByRole('note', { name: '車両への届き方' })).toHaveTextContent(VEHICLE_NOT_READY);
+    expect(screen.queryByRole('note', { name: '車両への届き方' })).toBeNull();
     fireEvent.change(screen.getByLabelText('名前'), { target: { value: 'Dock-A1' } });
     fireEvent.click(screen.getByLabelText('充電の印'));
     fireEvent.click(screen.getByRole('button', { name: '直す' }));

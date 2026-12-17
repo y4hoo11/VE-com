@@ -181,15 +181,24 @@ describe('接続が切れた（vehicleDisconnected）', () => {
 });
 
 describe('地図の切り替えの結果（reportMapSwitch）', () => {
-  test('知らない state・未登録の車両は残さない。理由が無ければ null', async () => {
+  test('知らない state・未登録の車両は車両の記録に残さず、開発者向けの記録に警告を残す。理由が無ければ null', async () => {
     const w = world();
     let exists = false;
     w.vehicles.exists = async () => exists;
-    await makeReportMapSwitch(w.deps)({ vehicleId: 'A', message: { state: 'NOPE' } });
-    await makeReportMapSwitch(w.deps)({ vehicleId: 'A', message: { state: 'FAILED' } });
+    const warns: unknown[] = [];
+    const logger = { info: () => {}, warn: (e: unknown) => void warns.push(e), error: () => {} };
+    const report = makeReportMapSwitch({ ...w.deps, logger });
+    await report({ vehicleId: 'A', message: { state: 'NOPE', mapId: 'm' } });
+    await report({ vehicleId: 'A', message: { state: 5 } });
+    await report({ vehicleId: 'A', message: { state: 'FAILED' } });
     expect(w.logs).toEqual([]);
+    expect(warns).toEqual([
+      expect.objectContaining({ event: 'MAP_SWITCH_UNKNOWN', vehicleId: 'A', detail: { mapId: 'm', state: 'NOPE' } }),
+      expect.objectContaining({ event: 'MAP_SWITCH_UNKNOWN', vehicleId: 'A', detail: { mapId: null, state: null } }),
+      expect.objectContaining({ event: 'MAP_SWITCH_FROM_UNKNOWN_VEHICLE', vehicleId: 'A', detail: { mapId: null, state: 'FAILED' } }),
+    ]);
     exists = true;
-    await makeReportMapSwitch(w.deps)({ vehicleId: 'A', message: { state: 'FAILED', mapId: 'm', reason: '' } });
+    await report({ vehicleId: 'A', message: { state: 'FAILED', mapId: 'm', reason: '' } });
     expect(w.logs).toEqual([{ kind: 'MAP_SWITCH', level: 'ERROR', state: 'FAILED', mapId: 'm', reason: null, details: { kind: 'MAP', state: 'FAILED', mapId: 'm', reason: '' } }]);
   });
 });

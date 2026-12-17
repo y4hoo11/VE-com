@@ -31,7 +31,7 @@ export function MapPage() {
             地図
             <select
               aria-label="表示する地図"
-              className={cx(inputCls, 'w-64 font-normal')}
+              className={cx(inputCls, 'w-64! font-normal')}
               value={MAP.id}
               onChange={(e) => {
                 setSel(null);

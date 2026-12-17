@@ -1,6 +1,7 @@
 // spec/fleet-monitoring/vehicle-status.feature のシナリオのテスト。外の窓口（HTTP の API・MQTT・画面の Socket.IO・DB）だけを通す（docs/architecture.md の 16.1）
 // シナリオはまだ @未確認（人間が仕分けていない）。ここでは、層に分ける前の今の動きを固定するために書いた。
-// シナリオの無いところ（telemetry の追加項目・経路・障害物の距離・地図の切り替えの結果を画面へ流す、など）は「（今の動き）」の名前で書く
+// シナリオの無いところ（telemetry の追加項目・経路・障害物の距離を画面へ流す、など）は「（今の動き）」の名前で書く。
+// 地図の切り替えの結果を車両の記録に残すことは、test/scenarios/map/map-switch.test.ts（MAP-013・014・037）が確かめる
 //
 // 書いていないもの：
 //   - FLEET-022 の「5秒ちょうど」の境目 … 本物の時計なので、最後の定期報告を 10 秒前にして起こす（境目は domain の単体テスト）
@@ -587,29 +588,6 @@ test('（今の動き）経路と障害物の距離は、画面へ流すだけ',
   await screen.waitForEvent('vehicle:clearance', (p: Record<string, unknown>) => p.id === id && (p.scan8 as number[])[0] === 9);
   expect(screen.eventsNamed<Record<string, unknown>>('vehicle:clearance').filter((p) => p.id === id)).toHaveLength(2);
   expect(await logsOf(id)).toEqual([]);
-});
-
-test('（今の動き）地図の切り替えの結果は、重さを付けて車両の記録に残す', async () => {
-  const id = 'A-map';
-  await givenVehicle({ id });
-  const operator = await world.api.loginAs('OPERATOR');
-  const screen = await world.openScreen(operator);
-  await world.vehicles.publish(id, 'map', { state: 'LOCKED', mapId: 'warehouse_a', reason: 'タスク実行中のため切り替えられません' });
-  await world.vehicles.publish(id, 'map', { state: 'UNKNOWN_STATE', mapId: 'warehouse_a' }); // 知らない state は残さない
-  await world.vehicles.publish(id, 'map', { state: 'CHANGED', mapId: 'warehouse_a' });
-  await eventually(async () =>
-    expect(await logsOf(id)).toEqual([
-      { level: LogLevel.WARN, message: '地図: タスク実行中のため切り替えられません' },
-      { level: LogLevel.INFO, message: '地図: 地図 warehouse_a: CHANGED' },
-    ]),
-  );
-  const log = await screen.waitForEvent<Record<string, unknown>>('log:new', (p) => p.vehicleId === id && p.level === 'INFO');
-  expect(log.details).toEqual({ kind: 'MAP', state: 'CHANGED', mapId: 'warehouse_a' });
-  // 未登録の車両からの結果は残さない
-  await world.vehicles.publish('AGV-60', 'map', { state: 'FAILED', mapId: 'x' });
-  await world.vehicles.telemetry('AGV-60', { battery: 50 });
-  await eventually(async () => expect(await vehicle('AGV-60')).not.toBeNull());
-  expect(await logsOf('AGV-60')).toEqual([]);
 });
 
 test('（今の動き）壊れたメッセージは捨て、そのあとのメッセージは処理する', async () => {
