@@ -38,6 +38,8 @@ export type DriveRefusal =
   | { code: 'VEHICLE_OFFLINE' }
   | { code: 'VEHICLE_IN_EMERGENCY' }
   | { code: 'VEHICLE_HAS_TASK' }
+  /** 地点へ移動・ホームへ戻るの途中（REMOTE-076） */
+  | { code: 'VEHICLE_MOVING' }
   | { code: 'INVALID_SPEED' };
 
 /** ほかの画面が操縦中なら、その理由（同じ画面なら null） */
@@ -55,11 +57,26 @@ export interface DriveVehicleFacts {
   latched: () => boolean;
   /** 受け持っている（割り当て済み・実行中の）タスクの数 */
   activeTasks: () => Promise<number>;
+  /** やりかけの移動（地点へ移動・ホームへ戻るなど）があるか。まだ分からなければ null */
+  pendingMove: () => boolean | null;
 }
 
 /**
- * 操縦を始めてよいか（だめなら理由）。順番も今のまま：役割 → 車両ID → 占有 → 車両の有無 → 通信断 → 異常停止中 → タスク。
- * 自己位置を見失った・障害物で進めないなど自動で戻る異常のときは、手で動かして立て直せるようにする
+ * 車両の状態だけで、操縦を続けられないか（だめなら理由）。順番：通信断 → 異常停止中。
+ * 始めるとき（decideDrive）と、操縦の途中で車両の状態が変わったとき（REMOTE-064）に使う
+ */
+export async function decideDriveByVehicleState(facts: Pick<DriveVehicleFacts, 'status' | 'recoverable' | 'latched'>): Promise<DriveRefusal | null> {
+  if (facts.status === 'OFFLINE') return { code: 'VEHICLE_OFFLINE' };
+  if (facts.latched()) return { code: 'VEHICLE_IN_EMERGENCY' };
+  if (facts.status === 'ERROR' && !(await facts.recoverable())) return { code: 'VEHICLE_IN_EMERGENCY' };
+  return null;
+}
+
+/**
+ * 操縦を始めてよいか（だめなら理由）。順番：役割 → 車両ID → 占有 → 車両の有無 → 通信断 → 異常停止中 → タスク → やりかけの移動。
+ * 自己位置を見失った・障害物で進めないなど自動で戻る異常のときは、手で動かして立て直せるようにする。
+ * やりかけの移動は、始めるときだけ見る（操縦中は地点へ移動を送れない：REMOTE-004。古い知らせで操縦を打ち切らないため）。
+ * あるか分からない（PC1 の定期報告がまだ届いていない）ときは、断らない
  */
 export async function decideDrive(
   input: { role: string; vehicleId: string; screenId: string; current: DriveSession | undefined },
@@ -71,10 +88,10 @@ export async function decideDrive(
   if (occupied) return occupied;
   const facts = await vehicle();
   if (facts.status === null) return { code: 'VEHICLE_NOT_FOUND' };
-  if (facts.status === 'OFFLINE') return { code: 'VEHICLE_OFFLINE' };
-  if (facts.latched()) return { code: 'VEHICLE_IN_EMERGENCY' };
-  if (facts.status === 'ERROR' && !(await facts.recoverable())) return { code: 'VEHICLE_IN_EMERGENCY' };
+  const byState = await decideDriveByVehicleState(facts);
+  if (byState) return byState;
   if ((await facts.activeTasks()) > 0) return { code: 'VEHICLE_HAS_TASK' };
+  if (!input.current && facts.pendingMove() === true) return { code: 'VEHICLE_MOVING' };
   return null;
 }
 

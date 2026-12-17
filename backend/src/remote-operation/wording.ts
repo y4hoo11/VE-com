@@ -20,6 +20,8 @@ export function driveRefusalText(r: DriveRefusal): string {
       return '異常中の車両は操縦できません。先に緊急状態を解除してください';
     case 'VEHICLE_HAS_TASK':
       return 'タスクを実行中の車両は操縦できません。先にタスクを中止してください';
+    case 'VEHICLE_MOVING':
+      return '地点へ移動中は操縦できません';
     case 'INVALID_SPEED':
       return '速度の指定が正しくありません';
   }

@@ -46,6 +46,9 @@ export const LOG_EVENTS = [
   // ---- 車両の状態監視 ----
   'OFFLINE_CHECK_FAILED', // 通信断の見回りが失敗した
 
+  // ---- 遠隔操作 ----
+  'MANUAL_DRIVE_CHECK_FAILED', // 車両の状態が変わったときに、手動操縦を続けられるかの確かめ（または操縦の終了）が失敗した（REMOTE-064）
+
   // ---- 運行管理 ----
   'TASK_ASSIGNED', // タスクを車両に割り当てた
   'TASK_PROGRESS_IGNORED', // 担当でない車両からの進捗を無視した

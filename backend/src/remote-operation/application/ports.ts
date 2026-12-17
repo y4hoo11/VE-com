@@ -13,6 +13,12 @@ export interface RemoteVehicles {
   countActiveTasks(vehicleId: string): Promise<number>;
 }
 
+/** やりかけの移動（地点へ移動・ホームへ戻るなど）。車両の状態監視が PC1 の定期報告から覚えている。main/ で渡す */
+export interface PendingMoves {
+  /** やりかけの移動があるか（まだ分からなければ null） */
+  pendingMove(vehicleId: string): boolean | null;
+}
+
 /** 使用する地図と、その地点（地点へ移動の行き先を、送る前に確かめる。REMOTE-079） */
 export interface RemoteMap {
   activeMapId(): Promise<string>;

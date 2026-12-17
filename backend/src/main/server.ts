@@ -69,6 +69,12 @@ export function startBackend() {
   inbox.on('clearance', fleet.clearance);
   inbox.on('map', fleet.map);
   inbox.init();
+  // 車両が通信断になったら、遠隔操作がその車両の手動操縦を終える（REMOTE-064）。
+  // 異常停止中は、原因（自動で戻る異常か）が分かる安全の知らせ（EmergencyReported。main/remoteOperation.ts）で確かめる。
+  // 定期報告の異常停止中で確かめると、原因の知らせより先に届いたとき、自動で戻る異常でも操縦を終えてしまうため
+  fleetMonitoring.events.subscribe((e) => {
+    if (e.type === 'VehicleCopyChanged' && e.change.status === 'OFFLINE') remoteOperation.vehicleChanged(e.change.id);
+  });
   // DB に持っている地点を読んで覚える（地点を引くのは同期なので）。読めなければ、読めるまで地点のファイルの地点を使い、5 秒ごとに読み直す（MAP-103）
   const ready = map.loadWaypoints().catch((err) => {
     log.error({ event: 'DB_UNREACHABLE', msg: '起動のとき、DB の地点を読めなかった（読めるまで 5 秒ごとに読み直す）', err });
