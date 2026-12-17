@@ -5,7 +5,7 @@
 // それは応答と DB の形が変わるので別の PR にする（12.0）。そのときにこのファイルは消す
 import { TASK_TITLE_MAX, type NewTaskDecision, type TaskPhase, type TaskStatus, type VehicleBlocker } from '@ve-con/domain';
 import type { AutoWaitingReason } from './application/runAutoDispatch';
-import type { AssignBasis, TaskHistoryEvent, VehicleLogEvent } from './application/ports';
+import type { AssignBasis, TaskContent, TaskHistoryEvent, VehicleLogEvent } from './application/ports';
 
 /** 割り当てられない理由（「この車両は〈理由〉のため割り当てられません」の〈理由〉） */
 export function blockerText(b: VehicleBlocker): string {
@@ -36,12 +36,12 @@ export function blockerText(b: VehicleBlocker): string {
 export const cannotAssignText = (b: VehicleBlocker) => `この車両は${blockerText(b)}のため割り当てられません`;
 
 /** 編集・状態の手動の変更・再発行を断った理由 */
-export function taskRejectionText(r: { code: 'TASK_NOT_EDITABLE' | 'TASK_NOT_REISSUABLE' | 'ALREADY_REISSUED' } | { code: 'BAD_TRANSITION'; from: string; to: string }): string {
+export function taskRejectionText(r: { code: 'TASK_NOT_EDITABLE' | 'TASK_NOT_REISSUABLE' | 'ALREADY_REISSUED' } | { code: 'BAD_TRANSITION'; from: TaskStatus; to: TaskStatus }): string {
   switch (r.code) {
     case 'TASK_NOT_EDITABLE':
       return '配車済みのタスクは内容を編集できません';
     case 'BAD_TRANSITION':
-      return `ステータスを ${r.from} から ${r.to} には変更できません`;
+      return `状態を ${TASK_STATUS_LABEL[r.from]} から ${TASK_STATUS_LABEL[r.to]} には変更できません`;
     case 'TASK_NOT_REISSUABLE':
       return '失敗・取り消し済みのタスクだけ再発行できます';
     case 'ALREADY_REISSUED':
@@ -117,6 +117,26 @@ function progressLabel(status: TaskStatus, phase: TaskPhase | null): string {
 /** タスクでない移動の名前 */
 const MOVE_LABEL = { GOTO: '地点へ移動', RETURN_HOME: 'ホームへ戻る' } as const;
 
+/** タスクの状態の名前（断る文と履歴の文。画面の名前とそろえる。DISPATCH-100〜102） */
+const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
+  PENDING: '割り当て待ち',
+  ASSIGNED: '割り当て済み',
+  IN_PROGRESS: '実行中',
+  COMPLETED: '完了',
+  FAILED: '失敗',
+  CANCELLED: '取り消し済み',
+};
+
+/** タスクの内容の項目の名前（内容を変えたときの履歴の文。DISPATCH-110） */
+const TASK_FIELD_LABEL: Record<keyof TaskContent, string> = {
+  title: 'タイトル',
+  priority: '優先度',
+  startLocation: '出発地',
+  targetLocation: '目的地',
+  scheduledAt: '予定日時',
+  autoAssign: '自動割り当ての対象',
+};
+
 /** タスクの履歴の文（無ければ null） */
 export function taskHistoryNote(e: TaskHistoryEvent): string | null {
   switch (e.kind) {
@@ -131,9 +151,9 @@ export function taskHistoryNote(e: TaskHistoryEvent): string | null {
     case 'REISSUED':
       return `タスク「${e.sourceTitle}」から再発行しました（操作: ${e.actorName}）`;
     case 'STATUS_CHANGED':
-      return `ステータスを ${e.from} → ${e.to} に変更しました (実行ユーザーID: ${e.actorId})`;
+      return `状態を ${TASK_STATUS_LABEL[e.from]} → ${TASK_STATUS_LABEL[e.to]} に変えました（操作: ${e.actorName}）`;
     case 'EDITED':
-      return `タスク内容を編集しました: ${e.fields.join(', ')} (実行ユーザーID: ${e.actorId})`;
+      return `タスクの内容を変えました：${e.fields.map((f) => TASK_FIELD_LABEL[f]).join('・')}（操作: ${e.actorName}）`;
     case 'PROGRESS':
       return progressNote(e.phase, e.message);
     case 'ACK_TIMEOUT':
