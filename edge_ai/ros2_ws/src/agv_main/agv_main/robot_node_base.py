@@ -10,7 +10,7 @@
   imu/data         sensor_msgs/Imu       ESP32 の IMU（ヨー角・角速度）
   battery_state    sensor_msgs/BatteryState
   ultrasonic       sensor_msgs/Range     超音波（付いていれば）
-  agv/safety       std_msgs/String(JSON) 安全ガードの状態（変化時 + 1Hz）
+  agv/safety       std_msgs/String(JSON) 安全ガードの状態（状態・出すスロットルが変わったとき + 1Hz）
   agv/events       std_msgs/String(JSON) Web に知らせる異常（mqtt_bridge が agv/{id}/emergency へ）
   agv/robot_info   std_msgs/String(JSON) 電池・温度など 1Hz（mqtt_bridge が agv/{id}/telemetry へ）
                    "drive" = 今送っているスロットルの途中の値と ESC のパルス幅（drive_chain.py。2026-12-18 から）
@@ -43,7 +43,7 @@ from .driving_limits import parse_driving_limits
 from .esc_pulse import parse_params
 from .robot_core import ROBOT_DEFAULTS, RobotCore, deep_merge
 from .ros_utils import EVENTS, LATCHED, SENSOR, declare_tree, json_msg, parse_json, rpy_to_quat, set_quat
-from .safety import CLEAR, ESTOP
+from .safety import CLEAR, ESTOP, safety_publish_key
 
 
 def read_cpu_temp() -> float | None:
@@ -338,7 +338,7 @@ class RobotBridgeBase(Node):
         res = d.result if d else None
         state = ESTOP if g.estop_latched else (res.state if res else CLEAR)
         reason = g.estop_reason if g.estop_latched else (res.reason if res else "")
-        key = (state, reason.split(" ")[0] if reason else "")
+        key = safety_publish_key(state, reason, d.throttle if d else 0.0)
         now = time.time()
         if not force and key == self._last_safety_key and now - self._last_safety_pub < 1.0:
             return

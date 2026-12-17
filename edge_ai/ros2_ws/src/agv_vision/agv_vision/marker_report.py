@@ -146,7 +146,7 @@ class Segment:
 
 def throttle_timeline(run: dict) -> list[tuple[float, float]] | None:
     """ラズパイが実際に出したスロットルの、時刻（この PC で受け取った時刻）つきの並び。
-    agv/safety の throttle（安全ガードが変わるとすぐ届く）と robot_info の drive.thrOut（1 秒に 1 回）から。
+    agv/safety の throttle（出すスロットルが変わるとすぐ届く。減速中も LiDAR のたびに届く）と robot_info の drive.thrOut（1 秒に 1 回）から。
     記録が無い古い回は None。走り出す前の 0 は飛ばす"""
     ev = []
     for e in (run.get("guard") or {}).get("safety_log", []):

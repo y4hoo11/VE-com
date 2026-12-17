@@ -355,3 +355,10 @@ class SafetyGuard:
                 self._blocked_reported = False
         self.state = res.state
         return res
+
+
+def safety_publish_key(state: str, reason: str, throttle: float) -> tuple:
+    """agv/safety を知らせ直すかを決める値。これが前と変わったらすぐ知らせる（変わらなければ 1 秒に 1 回）。
+    状態・理由の最初の語に加えて、出すスロットル（0.001 の単位）も入れる。減速中はスロットルが LiDAR のたびに変わるので、
+    marker_check が各時点で実際に出したスロットルを知れるようにする（2026-12-18 から）"""
+    return (state, reason.split(" ")[0] if reason else "", round(float(throttle), 3))
