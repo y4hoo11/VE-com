@@ -128,7 +128,7 @@ function makeTask(title: string, start: string, target: string, priority: number
     createdAt: iso(createdAt),
     createdByUser: { username: 'demo' },
     progress: null,
-    histories: [{ status: 'PENDING', note: 'タスクが新規作成されました', timestamp: iso(createdAt) }],
+    histories: [{ status: 'PENDING', note: 'タスクを作りました（操作: demo）', timestamp: iso(createdAt) }],
   };
 }
 function setTaskStatus(t: DemoTask, status: TStatus, note: string) {

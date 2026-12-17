@@ -27,6 +27,8 @@ export const LOG_EVENTS = [
   'MAP_PUBLISHED', // 使う地図を全車両へ配った
   'MARKERS_PUBLISHED', // 地図のマーカーの位置の一覧を全車両へ送った（MAP-073）
   'WAYPOINTS_PUBLISHED', // 地図の地点の一覧を全車両へ送った（MAP-052）
+  'DRIVING_LIMITS_PUBLISHED', // 最高速度と障害物の距離を全車両へ送った（SETTINGS-064・108）
+  'DRIVING_LIMITS_READ_FAILED', // 最高速度と障害物の距離を設定から読めず、送れなかった
 
   // ---- 画面とのやりとり（Socket.IO・HTTP） ----
   'SOCKET_CONNECTED', // 画面がつながった
@@ -63,6 +65,8 @@ export const LOG_EVENTS = [
   'WAYPOINTS_LOADED', // 地点のファイルを読んだ
   'WAYPOINTS_READ_FAILED', // 地点のファイルを読めなかった
   'WAYPOINTS_RELOADED', // 起動のときに読めなかった DB の地点を、あとから読めた（MAP-103）
+  'MAP_SWITCH_UNKNOWN', // 車両から、知らない種類の地図の切り替えの知らせが届いた。車両の記録には残さない（MAP-037）
+  'MAP_SWITCH_FROM_UNKNOWN_VEHICLE', // 登録されていない車両から、地図の切り替えの知らせが届いた。車両の記録には残さない（MAP-014）
 ] as const;
 
 export type LogEvent = (typeof LOG_EVENTS)[number];

@@ -9,7 +9,6 @@ waypoints:
     x: 2.75
     y: 2.25
     theta_deg: 0
-    charger: true
     aliases: ["home", "スタート"]
 
   - name: "Goal"            # ゴール（E、左上）。左を向く
