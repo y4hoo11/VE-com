@@ -1,7 +1,7 @@
 // spec/map/marker-editing.feature のシナリオ（docs/architecture.md の 16.1）。地図は本物の warehouse_a・demo_map のファイルを読む。
 // 画面だけが決めること（MAP-065・067 の消す前の確かめ、直した人を除いて知らせを出すこと）は、frontend のテストが確かめる。
 // MAP-078（新しい地図）は、本物の地図のファイルを足せないので、application の単体テスト（src/map/application/markerEditing.test.ts）で確かめる。
-// MAP-075・076（車両が受け取って補正に使う）は @実機。車両の側を作る PR で扱う
+// MAP-075・076（車両が受け取って補正に使う）は @実機。車両の側の決まりは edge_ai の agv_vision/test が確かめる
 import { readFileSync } from 'fs';
 import path from 'path';
 import { expect, test } from 'vitest';
@@ -199,7 +199,7 @@ test('MAP-077 この機能を入れたとき、今のマーカーの位置（マ
   // 見本の下辺の高さを 0.05 m に上げる（2026-12-10）
   await testDb().$executeRawUnsafe(migration('20261210000000_demo_markers_bottom_height'));
   // 入れる前の中身：自律走行PC のマーカーの位置のファイル
-  const file = parse(readFileSync(path.join(__dirname, '../../../../edge_ai/ros2_ws/src/agv_vision/config/markers.yaml'), 'utf-8')) as {
+  const file = parse(readFileSync(path.join(__dirname, '../../../../edge_ai/ros2_ws/src/agv_vision/config/markers/demo_map.yaml'), 'utf-8')) as {
     markers: { id: number; mount: string; x: number; y: number; z: number; facing_deg: number }[];
   };
   const res = await admin.get<{ markers: unknown[] }>('/maps/demo_map/markers');

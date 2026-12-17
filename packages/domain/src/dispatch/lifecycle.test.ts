@@ -114,6 +114,12 @@ test('DISPATCH-173 タイトルの前後の空白を取って作り、空白だ�
   expect(newTask({ title: '   ' })).toEqual({ kind: 'reject', code: 'TITLE_BLANK' });
 });
 
+test('DISPATCH-133 タイトルは前後の空白を取って 50 文字までなら作り、51 文字以上なら断る', () => {
+  expect(newTask({ title: 'あ'.repeat(50) })).toEqual({ kind: 'accept', title: 'あ'.repeat(50) });
+  expect(newTask({ title: `  ${'あ'.repeat(50)}  ` })).toEqual({ kind: 'accept', title: 'あ'.repeat(50) });
+  expect(newTask({ title: 'あ'.repeat(51) })).toEqual({ kind: 'reject', code: 'TITLE_TOO_LONG' });
+});
+
 test('DISPATCH-135 使用する地図に無い出発地・目的地なら断る', () => {
   expect(newTask({ startLocation: 'Dock-Z' })).toEqual({ kind: 'reject', code: 'START_NOT_ON_MAP', location: 'Dock-Z', mapId: 'demo_map' });
   expect(newTask({ targetLocation: 'Dock-Z' })).toEqual({ kind: 'reject', code: 'TARGET_NOT_ON_MAP', location: 'Dock-Z', mapId: 'demo_map' });

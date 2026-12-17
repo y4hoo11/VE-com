@@ -1,6 +1,7 @@
 // spec/fleet-monitoring/vehicle-status.feature のシナリオのテスト。外の窓口（HTTP の API・MQTT・画面の Socket.IO・DB）だけを通す（docs/architecture.md の 16.1）
 // シナリオはまだ @未確認（人間が仕分けていない）。ここでは、層に分ける前の今の動きを固定するために書いた。
-// シナリオの無いところ（telemetry の追加項目・経路・障害物の距離・地図の切り替えの結果を画面へ流す、など）は「（今の動き）」の名前で書く
+// シナリオの無いところ（telemetry の追加項目・経路・障害物の距離を画面へ流す、など）は「（今の動き）」の名前で書く。
+// 地図の切り替えの結果を車両の記録に残すことは、test/scenarios/map/map-switch.test.ts（MAP-013・014・037）が確かめる
 //
 // 書いていないもの：
 //   - FLEET-022 の「5秒ちょうど」の境目 … 本物の時計なので、最後の定期報告を 10 秒前にして起こす（境目は domain の単体テスト）
@@ -398,22 +399,23 @@ test('FLEET-030 異常停止中の車両の緊急状態を解除すると、車�
   expect(await screen.waitForEvent('vehicle:update', (p: Record<string, unknown>) => p.id === id)).toEqual({ id, status: 'IDLE', emergencyReason: null });
 });
 
-test('（今の動き）やりかけの移動が無いと分かっている車両の解除では、一時停止を送らない', async () => {
+test('FLEET-030 やりかけの移動が無いと分かっている車両の解除では、一時停止を送らずに待機中に戻す', async () => {
   const id = 'A030-nomove';
   await givenVehicle({ id, status: VehicleStatus.ERROR, batteryLevel: 80 });
-  const admin = await world.api.loginAs('ADMIN');
+  const operator = await world.api.loginAs('OPERATOR');
   // PC1 の定期報告（taskId・goal が入っている）で、やりかけの移動が無いと分かる
   await world.vehicles.telemetry(id, { battery: 70, taskId: null, goal: null, queued: 0 });
   await eventually(async () => expect((await vehicle(id))?.batteryLevel).toBe(70));
-  const screen = await world.openScreen(admin);
+  const screen = await world.openScreen(operator);
 
   expect(await screen.emit('acknowledge_emergency', { vehicleId: id })).toEqual({ ok: true });
   await world.vehicles.waitForCommand(id, (c) => c.action === 'CLEAR_EMERGENCY');
   expect(world.vehicles.commandsFor(id)).toEqual([{ action: 'CLEAR_EMERGENCY' }]);
-  expect(await logsOf(id)).toEqual([{ level: LogLevel.INFO, message: `緊急状態を解除しました（操作: ${admin.user!.username}）` }]);
+  expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE);
+  expect(await logsOf(id)).toEqual([{ level: LogLevel.INFO, message: `緊急状態を解除しました（操作: ${operator.user!.username}）` }]);
 });
 
-test('（今の動き）やりかけの移動がある車両の解除では、一時停止を送る', async () => {
+test('FLEET-030 やりかけの移動がある車両の解除では、解除の命令の前に一時停止を送る', async () => {
   const id = 'A030-queued';
   await givenVehicle({ id, status: VehicleStatus.ERROR, batteryLevel: 80 });
   const operator = await world.api.loginAs('OPERATOR');
@@ -424,6 +426,7 @@ test('（今の動き）やりかけの移動がある車両の解除では、�
   expect((await screen.emit('acknowledge_emergency', { vehicleId: id })).note).toBeDefined();
   await world.vehicles.waitForCommand(id, (c) => c.action === 'CLEAR_EMERGENCY');
   expect(world.vehicles.commandsFor(id)).toEqual([{ action: 'PAUSE' }, { action: 'CLEAR_EMERGENCY' }]);
+  expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE);
 });
 
 test('FLEET-031 異常停止中でない車両は、解除できない', async () => {
@@ -501,6 +504,34 @@ test('FLEET-032 Web から緊急停止した車両は、解除するまで自動
   expect((await operator.post<{ assigned: number }>('/dispatch/auto/run')).body.assigned).toBe(1);
 });
 
+test('FLEET-032 Web から緊急停止を押したら、手動操縦中の車両は、緊急停止の命令のあとに操縦を止める', async () => {
+  const id = 'A032-drive';
+  await givenVehicle({ id });
+  const driver = await world.api.loginAs('OPERATOR');
+  const driverScreen = await world.openScreen(driver);
+  expect(await driverScreen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: true });
+  expect(await driverScreen.emit('manual_drive', { vehicleId: id, linear: 0.2, angular: 0 })).toEqual({ ok: true });
+  await world.vehicles.waitForCommand(id, (c) => c.action === 'MANUAL_DRIVE' && c.linear === 0.2);
+
+  const viewer = await world.api.loginAs('VIEWER');
+  const viewerScreen = await world.openScreen(viewer);
+  expect(await viewerScreen.emit('manual_emergency_stop', { vehicleId: id })).toEqual({ ok: true });
+  // 緊急停止の命令のあとに、速さ 0 の命令（操縦を止める）が届く。
+  // 緊急停止より前の命令は見ない（手動操縦の見回りが、速さが途切れたとして速さ 0 を送ることがあるため。本物の時計）
+  await eventually(async () => {
+    const commands = world.vehicles.commandsFor(id);
+    expect(commands.slice(commands.findIndex((c) => c.action === 'EMERGENCY_STOP'))).toEqual([
+      { action: 'EMERGENCY_STOP' },
+      { action: 'MANUAL_DRIVE', linear: 0, angular: 0 },
+    ]);
+  });
+  await eventually(async () =>
+    expect(await logsOf(id)).toContainEqual({ level: LogLevel.INFO, message: `手動操縦を終了しました（緊急停止・操作: ${driver.user!.username}）` }),
+  );
+  // 手動操縦は終わったので、続けて速さを送っても断られる
+  expect((await driverScreen.emit('manual_drive', { vehicleId: id, linear: 0.2, angular: 0 })).ok).toBe(false);
+});
+
 test('FLEET-033 未登録の車両には、緊急停止を送れない', async () => {
   const operator = await world.api.loginAs('OPERATOR');
   const screen = await world.openScreen(operator);
@@ -529,8 +560,12 @@ test('FLEET-040 管理者が車両を登録すると、通信断で登録され�
 test('FLEET-041 登録済みの車両 ID は、もう一度登録できない', async () => {
   await givenVehicle({ id: 'AGV-41' });
   const admin = await world.api.loginAs('ADMIN');
+  const countBefore = await testDb().vehicle.count();
   const res = await admin.post('/vehicles', { id: 'AGV-41', name: '1号機' });
   expect(res).toEqual({ status: 409, body: { error: 'その車両IDはすでに登録されています' } });
+  // 車両は増えず、登録済みの車両の表示名も変わらない
+  expect(await testDb().vehicle.count()).toBe(countBefore);
+  expect((await vehicle('AGV-41'))?.name).toBe('車両AGV-41');
 });
 
 // ---- 画面へ流すだけのもの（DB に保存しない） ----
@@ -553,29 +588,6 @@ test('（今の動き）経路と障害物の距離は、画面へ流すだけ',
   await screen.waitForEvent('vehicle:clearance', (p: Record<string, unknown>) => p.id === id && (p.scan8 as number[])[0] === 9);
   expect(screen.eventsNamed<Record<string, unknown>>('vehicle:clearance').filter((p) => p.id === id)).toHaveLength(2);
   expect(await logsOf(id)).toEqual([]);
-});
-
-test('（今の動き）地図の切り替えの結果は、重さを付けて車両の記録に残す', async () => {
-  const id = 'A-map';
-  await givenVehicle({ id });
-  const operator = await world.api.loginAs('OPERATOR');
-  const screen = await world.openScreen(operator);
-  await world.vehicles.publish(id, 'map', { state: 'LOCKED', mapId: 'warehouse_a', reason: 'タスク実行中のため切り替えられません' });
-  await world.vehicles.publish(id, 'map', { state: 'UNKNOWN_STATE', mapId: 'warehouse_a' }); // 知らない state は残さない
-  await world.vehicles.publish(id, 'map', { state: 'CHANGED', mapId: 'warehouse_a' });
-  await eventually(async () =>
-    expect(await logsOf(id)).toEqual([
-      { level: LogLevel.WARN, message: '地図: タスク実行中のため切り替えられません' },
-      { level: LogLevel.INFO, message: '地図: 地図 warehouse_a: CHANGED' },
-    ]),
-  );
-  const log = await screen.waitForEvent<Record<string, unknown>>('log:new', (p) => p.vehicleId === id && p.level === 'INFO');
-  expect(log.details).toEqual({ kind: 'MAP', state: 'CHANGED', mapId: 'warehouse_a' });
-  // 未登録の車両からの結果は残さない
-  await world.vehicles.publish('AGV-60', 'map', { state: 'FAILED', mapId: 'x' });
-  await world.vehicles.telemetry('AGV-60', { battery: 50 });
-  await eventually(async () => expect(await vehicle('AGV-60')).not.toBeNull());
-  expect(await logsOf('AGV-60')).toEqual([]);
 });
 
 test('（今の動き）壊れたメッセージは捨て、そのあとのメッセージは処理する', async () => {

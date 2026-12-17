@@ -23,6 +23,12 @@
   font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif;
 }
 
+/* 運行管理の画面は最低 1280px の幅にしてある（index.css の body）。ログイン画面は狭い画面にも合わせて作ってあるので、その下限を外す
+   （外さないと、ウィンドウが狭いとき、ログインの枠が 1280px の真ん中に置かれて右が切れる） */
+body:has(.login-screen) {
+  min-width: 0;
+}
+
 /* 背景の斜めの縞（装飾） */
 .stripe {
   position: absolute;

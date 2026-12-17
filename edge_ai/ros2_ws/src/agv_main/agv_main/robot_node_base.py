@@ -4,6 +4,7 @@
   cmd_vel          geometry_msgs/Twist   Nav2（velocity_smoother）からの速度指令
   scan             sensor_msgs/LaserScan 安全ガード用（rplidar_ros / lidar_node / sim_robot）
   emergency_stop   std_msgs/Bool         true = 緊急停止（ラッチ）, false = 解除（mqtt_bridge が出す）
+  agv/driving_config std_msgs/String(JSON) 運行管理システムの設定「障害物の距離」（ラッチ。mqtt_bridge が出す。SETTINGS-108）
 配信:
   odom             nav_msgs/Odometry     + TF odom→base_link
   imu/data         sensor_msgs/Imu       ESP32 の IMU（ヨー角・角速度）
@@ -33,8 +34,9 @@ from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
+from .driving_limits import parse_driving_limits
 from .robot_core import ROBOT_DEFAULTS, RobotCore, deep_merge
-from .ros_utils import EVENTS, LATCHED, SENSOR, declare_tree, json_msg, rpy_to_quat, set_quat
+from .ros_utils import EVENTS, LATCHED, SENSOR, declare_tree, json_msg, parse_json, rpy_to_quat, set_quat
 from .safety import CLEAR, ESTOP
 
 
@@ -93,6 +95,8 @@ class RobotBridgeBase(Node):
         # 人が手で操縦している合図（drive_window・wasd_teleop・mission_manager の Web 操縦が出す）。
         # 届いている間だけ、狭い所で「ゆっくり進む」を許す（Nav2 の自動運転では出ない）
         self.create_subscription(Bool, "manual_drive", self._on_manual, 10)
+        # 運行管理システムの設定「障害物検知で減速・停止を始める距離」。届いたら robot.yaml の safety の値に代えて使う（SETTINGS-108）
+        self.create_subscription(String, "agv/driving_config", self._on_driving_config, LATCHED)
         self.create_service(Trigger, "zero_yaw", self._on_zero_yaw)
 
         rates = self.cfg["rates"]
@@ -152,6 +156,17 @@ class RobotBridgeBase(Node):
     def _on_manual(self, msg: Bool) -> None:
         if msg.data:
             self.core.set_manual(time.time())
+
+    def _on_driving_config(self, msg: String) -> None:
+        limits = parse_driving_limits(parse_json(msg))
+        if limits is None:
+            self.get_logger().warn(f"障害物の距離の形が違うので使いません: {msg.data}")
+            return
+        g = self.core.guard
+        if g.stop_d == limits.obstacle_distance:
+            return
+        g.set_obstacle_distance(limits.obstacle_distance)
+        self.get_logger().info(f"障害物の距離を {limits.obstacle_distance} m にしました（止まる距離 {g.stop_d:.2f} m・減速を始める距離 {g.slow_d:.2f} m）")
 
     def _on_estop_topic(self, msg: Bool) -> None:
         if msg.data:
