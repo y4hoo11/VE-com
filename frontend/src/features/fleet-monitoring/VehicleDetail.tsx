@@ -2,7 +2,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { canOperate, closeDrawer, estop, manualDrive, manualDriveEnd, manualDriveStart, nav, openLog, S, toast, useStore, veh } from '../../shared/store/store';
-import { isRecoverableEmergencyCode } from '@ve-con/domain';
 import type { Vehicle } from '../../shared/store/data';
 import { VehiclePanel } from './Drawer';
 import { Camera } from './Camera';
@@ -185,7 +184,7 @@ function driveLabel(linear: number) {
 
 function whyCannotDrive(v: Vehicle) {
   if (!v.online) return '通信断の車両は操縦できません';
-  if (v.status === 'ERROR' && !(v.err && !v.err.latched && isRecoverableEmergencyCode(v.err.code))) {
+  if (v.status === 'ERROR' && !(v.err && !v.err.latched)) {
     return '異常停止中は操縦できません（先に緊急状態を解除してください）';
   }
   if (v.taskId) return 'タスクを実行中は操縦できません（先にタスクを中止してください）';
