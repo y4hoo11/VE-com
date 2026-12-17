@@ -4,10 +4,16 @@
 // ロック（ほぼ同時の操作。SETTINGS-080・081・087〜089・101・112）：申請・承認・不承認・取り下げ・反映・直接の変更は、
 //   UnitOfWork の中でロックを取ってから、読み直して確かめ、書く。あとから来た操作は、先の操作が終わるのを待ち、その結果を読んで判断する。
 //   ロックを取る順番は、いつも 項目 → 申請（デッドロックを避けるため。shared/application/unitOfWork.ts）
-import type { ChangeRequestStatus, ReviewDecision, SettingKey, StoredSettings } from '@ve-con/domain';
+import type { ChangeRequestStatus, DrivingLimits, ReviewDecision, SettingKey, StoredSettings } from '@ve-con/domain';
 import type { UnitOfWork } from '../../shared/application/unitOfWork';
 
 export type { Clock } from '../../shared/application/clock';
+export type { Logger } from '../../shared/application/logger';
+
+/** 走行の設定（最高速度・障害物の距離）を全車両に送る口。あとからつながった車両も受け取れるように送る（SETTINGS-064・108） */
+export interface DrivingLimitsPublisher {
+  publish(limits: DrivingLimits): void;
+}
 
 /** 項目を最後に変えた人と日時（SETTINGS-100）。変えた人が消された・記録が無いときは byName が null */
 export interface SettingChange {
@@ -118,6 +124,11 @@ export interface Recipients {
   adminsExcept(userId: string): Promise<string[]>;
   /** その人を除いた全員（管理者・オペレーター・閲覧者）の利用者 ID */
   everyoneExcept(userId: string): Promise<string[]>;
+}
+
+/** 画面で示せる地図の一覧（地図のファイル）を見る口。「使用する地図」は、この一覧にある地図だけにする（SETTINGS-119） */
+export interface KnownMaps {
+  has(mapId: string): boolean;
 }
 
 /** サイン（自分のパスワードを入れ直すこと）を確かめる口（利用者のパスワードは認証が持つ） */

@@ -11,7 +11,7 @@ description: VE-con の仕様（spec/ の .feature・状態遷移表・screens.m
 
 1. **見本を読む。** `spec/dispatch/cancel-task.feature`・`spec/dispatch/reissue-task.feature`・`spec/fleet-monitoring/vehicle-status.feature` と、関係する状態遷移表（`spec/**/states/*.md`）
 2. **事実はコードで確かめてから書く。** 値・条件・断るときの文言・記録に残る文は、コード（`backend/src/<文脈>/wording.ts`、`packages/domain/src/`、`frontend/src/`、車両側は `edge_ai/`・`esp32_firmware/`）から写す。見つからないものは作らない。文言を省くか、`# 問い:` にする
-3. **言葉は用語集（`spec/glossary.md`）の言葉だけを使う。** 技術の言葉（HTTP の番号・API の道・通信の名前・コードの名前・部品の名前（LiDAR・ESP32 など）・URL・CSV など）はシナリオに書かない
+3. **言葉は用語集（`spec/glossary.md`）の言葉だけを使う。** 技術の言葉（HTTP の番号・API の道・通信の名前・コードの名前・部品の名前（LiDAR・ESP32 など）・CSV など）はシナリオに書かない。ただし、業務の言葉に言い換えるとかえって分かりにくいものは、用語集に載せて使う（例：「カメラの URL」。2026-12-16 に決めた）
    - **画面のことは3つに分ける**（README の 4章）
      - 振る舞いと情報の決まり（一度に示す件数・並び順・だれに何を示すか・確かめを求めるか）は書く。言葉は用語集に載せたものだけ（無ければ案として足す）
      - 見せ方（カード・ポップアップ・帯・色・配置）は書かない。スクリーンショットで決める

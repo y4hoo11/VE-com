@@ -24,8 +24,8 @@ jobs:
       # prisma generate が読む。DB にはつながない（テストは DB を使わない）
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
     steps:
-      - uses: actions/checkout@v4.2.2
-      - uses: actions/setup-node@v4.4.0
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -53,8 +53,8 @@ jobs:
       # prisma generate が読む。テストは Testcontainers が立てた DB を使う
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
     steps:
-      - uses: actions/checkout@v4.2.2
-      - uses: actions/setup-node@v4.4.0
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -71,18 +71,20 @@ jobs:
     runs-on: ubuntu-24.04
     container: python:3.10-slim
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v7.0.1
       - run: pip install --disable-pip-version-check -r ci/requirements-ros-test.txt
       - name: pytest
         working-directory: edge_ai/ros2_ws/src
         run: python -m pytest -q -p no:cacheprovider agv_main/test agv_navigation/test agv_vision/test
+      - name: pytest（Excel から地図を作る道具。map/README.md）
+        run: python -m pytest -q -p no:cacheprovider map
 
   # 2：ESP32 のファームウェアのロジック（PC 上で g++ でビルドして回す）
   firmware:
     name: ESP32 のテスト（test_host）
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v7.0.1
       - run: bash esp32_firmware/test_host/run.sh
 
   # 5：PR の題名が Conventional Commits の形か
@@ -93,6 +95,6 @@ jobs:
     permissions:
       pull-requests: read
     steps:
-      - uses: amannn/action-semantic-pull-request@v5.5.3
+      - uses: amannn/action-semantic-pull-request@v6.1.4
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
