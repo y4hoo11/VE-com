@@ -1,6 +1,7 @@
 # =====================================================================
 #  ラズパイ（車両）で動かす:  docker compose -f edge_ai/docker/docker-compose.robot.yml up -d --build
-#  （edge_ai/scripts/start_robot.sh がこれを実行する）
+#  （edge_ai/scripts/start_robot.sh がこれを実行する。NO_BUILD=1 のときは --build なし）
+#  ラズパイで作れないとき（Docker Hub につながらない）は、PC1 で作って送る: edge_ai/scripts/send_robot_image.sh
 #
 #  先に edge_ai/docker/.env を作る（robot.env.example をコピーして PC1_IP を書く）
 # =====================================================================
@@ -27,6 +28,12 @@ services:
       - CAMERA=${CAMERA:-true}
       - MEASURE=${MEASURE:-false}        # true: 走りながらの自動補正を止める（start_robot.sh measure）
     shm_size: 512mb
+    # コアファイル（プログラムが落ちたときに残るファイル）を作らない（2026-12-18 から）。
+    # rplidar_node はこのコンテナの中で /workspace/ros2_ws から動くので、落ちるとラズパイの edge_ai/ros2_ws に
+    # core.<番号> ができる。2026-12-17 は 2〜3 秒ごとに落ちて 2063 個・5.7 GB たまった（issue #215）。
+    # 落ちた理由を core で調べたいときだけ、ここを消して start_robot.sh で起動し直す
+    ulimits:
+      core: 0
 
   # 2. Zenoh ブリッジ: このラズパイの ROS トピックを PC1 へ（TCP 1本で Wi-Fi・Docker Desktop 越しでも届く）
   zenoh:
