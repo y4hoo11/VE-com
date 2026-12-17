@@ -136,6 +136,69 @@ describe('定期報告（receiveTelemetry）', () => {
     expect(w.current?.status).toBe('OFFLINE');
   });
 
+  test.each([
+    [150, 100],
+    [-5, 0],
+    [0, 0],
+    [100, 100],
+    [75, 75],
+  ])('FLEET-081 電池 %s が届いたら、%s で保存する', async (sent, saved) => {
+    const w = world('IDLE');
+    await receive(w, 'A', { status: 'IDLE', battery: sent });
+    expect(w.upserts[0].change).toMatchObject({ batteryLevel: saved });
+  });
+
+  test('FLEET-081 未登録の車両の電池も、0〜100 に丸めて登録する', async () => {
+    const w = world(null);
+    await receive(w, 'AGV-05', { battery: 150 });
+    expect(w.upserts[0].create).toMatchObject({ batteryLevel: 100 });
+  });
+
+  test('FLEET-110 入っていない項目は、変えない（undefined で渡す）', async () => {
+    const w = world('IDLE');
+    await receive(w, 'A', { status: 'IDLE', battery: 88 });
+    expect(w.upserts[0].change).toEqual({
+      batteryLevel: 88,
+      status: 'IDLE',
+      currentX: undefined,
+      currentY: undefined,
+      currentTheta: undefined,
+      currentMapId: undefined,
+      lastHeartbeat: NOW,
+    });
+  });
+
+  test('FLEET-083 状態の入っていない報告（車体の安全装置から）では、最後に届いた時刻を変えない', async () => {
+    const w = world('IDLE');
+    await receive(w, 'A', { battery: 70 });
+    expect(w.upserts[0].change).toMatchObject({ batteryLevel: 70, lastHeartbeat: undefined });
+  });
+
+  test('FLEET-083 状態の入った報告が、列の中で状態の入っていない報告に置き換わって捨てられても、届いた時刻は書く', async () => {
+    const w = world('IDLE');
+    const t = makeReceiveTelemetry(w.deps);
+    t.arrived('A', { status: 'IDLE', battery: 71 }); // 自律走行PC から（列で待つうちに捨てられる）
+    t.arrived('A', { battery: 70 }); // 車体の安全装置から（これだけが列で走る）
+    await t.write({ vehicleId: 'A', message: { battery: 70 }, telemetry: undefined });
+    expect(w.upserts[0].change).toMatchObject({ batteryLevel: 70, lastHeartbeat: NOW });
+    // 書いたら忘れる。次の状態の入っていない報告では、最後に届いた時刻を変えない
+    await receive(w, 'A', { battery: 69 });
+    expect(w.upserts[1].change).toMatchObject({ batteryLevel: 69, lastHeartbeat: undefined });
+  });
+
+  test('FLEET-083 知らない状態の値でも、状態の入った報告として最後に届いた時刻を今にする（状態は変えない）', async () => {
+    const w = world('IDLE');
+    await receive(w, 'A', { status: 'MANUAL' });
+    expect(w.upserts[0].change).toMatchObject({ status: undefined, lastHeartbeat: NOW });
+  });
+
+  test('FLEET-083 異常停止中のままにした報告（状態は入っている）では、最後に届いた時刻を今にする', async () => {
+    const w = world('ERROR');
+    w.latched.add('A');
+    await receive(w, 'A', { status: 'IDLE' });
+    expect(w.upserts[0].change).toMatchObject({ status: undefined, lastHeartbeat: NOW });
+  });
+
   test('未登録の車両は、届いた値で登録する（無いものは既定の値）', async () => {
     const w = world(null);
     await receive(w, 'AGV-05', { name: '5号機' });
