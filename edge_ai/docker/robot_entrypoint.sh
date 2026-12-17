@@ -19,4 +19,5 @@ exec ros2 launch agv_main robot.launch.py \
   lidar_driver:="${LIDAR_DRIVER:-rplidar_ros}" \
   lidar_port:="${LIDAR_PORT:-/dev/ttyUSB0}" \
   rplidar_executable:="${RPLIDAR_EXECUTABLE:-rplidar_node}" \
-  camera:="${CAMERA:-true}" \n  measure:="${MEASURE:-false}"
+  camera:="${CAMERA:-true}" \
+  measure:="${MEASURE:-false}"
