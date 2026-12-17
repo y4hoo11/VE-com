@@ -3,7 +3,7 @@
 // 使うのは入口（応答の文）と出口（履歴・記録に保存する文）。
 // 画面の文言は frontend だけで作り、backend はコードを返す・保存する形に移す（docs/architecture.md の 11章・11.4）。
 // それは応答と DB の形が変わるので別の PR にする（12.0）。そのときにこのファイルは消す
-import type { NewTaskDecision, TaskPhase, TaskStatus, VehicleBlocker } from '@ve-con/domain';
+import { TASK_TITLE_MAX, type NewTaskDecision, type TaskPhase, type TaskStatus, type VehicleBlocker } from '@ve-con/domain';
 import type { AutoWaitingReason } from './application/runAutoDispatch';
 import type { AssignBasis, TaskHistoryEvent, VehicleLogEvent } from './application/ports';
 
@@ -49,11 +49,16 @@ export function taskRejectionText(r: { code: 'TASK_NOT_EDITABLE' | 'TASK_NOT_REI
   }
 }
 
-/** タスクを作るのを断った理由（DISPATCH-135・173・175。地図に無い地点は、割り当ての待ちの理由と同じ文） */
+/** タイトルの長さが上限を超えたときの文（作るとき・内容を変えるとき。車両の表示名の文にそろえた。DISPATCH-133） */
+export const TITLE_TOO_LONG_TEXT = `タイトルは1〜${TASK_TITLE_MAX}文字で入力してください`;
+
+/** タスクを作るのを断った理由（DISPATCH-133・135・173・175。地図に無い地点は、割り当ての待ちの理由と同じ文） */
 export function newTaskRejectionText(r: Extract<NewTaskDecision, { kind: 'reject' }>): string {
   switch (r.code) {
     case 'TITLE_BLANK':
       return 'タイトルを入力してください';
+    case 'TITLE_TOO_LONG':
+      return TITLE_TOO_LONG_TEXT;
     case 'SAME_START_AND_TARGET':
       return '出発地と目的地が同じです';
     case 'START_NOT_ON_MAP':
@@ -73,8 +78,10 @@ export function waitingText(r: AutoWaitingReason): string {
       return `目的地「${r.location ?? '未設定'}」が地図 ${r.mapId} にありません`;
     case 'NO_FREE_VEHICLE':
       return '空いている車両がありません';
+    case 'OUTSIDE_OPERATING_HOURS':
+      return `稼働時間帯（${r.hours}）の外です`;
     case 'BROKER_DISCONNECTED':
-      return 'MQTTブローカーにつながっていないため待っています';
+      return '車両との通信網につながっていないため待っています';
     case 'REPLANNING':
       return '割り当てを決め直しています';
     case 'ASSIGN_FAILED':
@@ -84,6 +91,9 @@ export function waitingText(r: AutoWaitingReason): string {
 
 /** 自動割り当てで選んだ根拠（「（Dock-A まで約 5.0 m、電池 80%）」）。無ければ空 */
 const basisText = (b: AssignBasis | null) => (b ? `（${b.startLocation} まで約 ${b.distanceM.toFixed(1)} m、電池 ${b.batteryLevel}%）` : '');
+
+/** 稼働時間帯の外で、手動の割り当てを断る文（SETTINGS-105） */
+export const outsideOperatingHoursText = (hours: string) => `稼働時間帯（${hours}）の外なので割り当てできません`;
 
 /** 段階の名前（車両の phase） */
 export const PHASE_LABEL: Record<TaskPhase, string> = {
@@ -117,7 +127,7 @@ export function taskHistoryNote(e: TaskHistoryEvent): string | null {
     case 'ABORTED':
       return `タスク「${e.title}」を中止しました（CANCEL_TASK, 操作: ${e.actorName}）`;
     case 'CREATED':
-      return `タスクが作成されました (ユーザーID: ${e.userId || '不明'})`;
+      return `タスクを作りました（操作: ${e.actorName}）`;
     case 'REISSUED':
       return `タスク「${e.sourceTitle}」から再発行しました（操作: ${e.actorName}）`;
     case 'STATUS_CHANGED':

@@ -1,6 +1,7 @@
 // モーダル。重ねて開かない（1つの枠の中で中身を切り替える）。
 // 背景は暗くなるが、ヘッダーの「全車停止」と異常のお知らせ帯はモーダルより前に出ている
 import { useState, type ReactNode } from 'react';
+import { TASK_TITLE_MAX, isTaskTitleTooLong } from '@ve-con/domain';
 import { WAYPOINTS, type Role } from '../shared/store/data';
 import {
   candidates,
@@ -147,6 +148,7 @@ function TaskFormModal({ mode, taskId }: { mode: 'create' | 'edit'; taskId?: str
   const submit = async () => {
     if (busy) return;
     if (!title.trim()) return setError('タイトルを入力してください');
+    if (isTaskTitleTooLong(title)) return setError(`タイトルは1〜${TASK_TITLE_MAX}文字で入力してください`); // DISPATCH-133（運行管理システムと同じ文）
     if (!start) return setError('出発地を選んでください'); // DISPATCH-192
     if (!target) return setError('目的地を選んでください');
     if (start === target) return setError('出発地と目的地が同じです');

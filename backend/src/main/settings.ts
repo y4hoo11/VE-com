@@ -19,7 +19,14 @@ import { makeSocketSettingsNotifier } from '../settings/outbound/socketSettingsN
 import { makeSettingsHttpHandlers } from '../settings/inbound/httpHandlers';
 import { makeEventBus } from './eventBus';
 import { auth } from './auth';
-import type { Signatures } from '../settings/application/ports';
+import type { KnownMaps, Signatures } from '../settings/application/ports';
+import { DEFAULT_MAPS_DIR } from '../map/outbound/fileMapGrids';
+import { FileMapCatalog } from '../map/outbound/fileMapCatalog';
+import { mqttClient } from '../shared/config/mqtt';
+import { log as settingsLog } from '../settings/log';
+import { makeDistributeDrivingLimits } from '../settings/application/distributeDrivingLimits';
+import { MqttDrivingLimitsPublisher } from '../settings/outbound/mqttDrivingLimitsPublisher';
+import { startDrivingLimitsPublishing } from '../settings/inbound/drivingLimitsPublishing';
 
 function createSettings() {
   // ---- 出口 ----
@@ -31,6 +38,8 @@ function createSettings() {
   const notices = new PrismaSettingNotices(prisma);
   const signatures: Signatures = { matches: (userId, password) => auth.checkPassword(userId, password) };
   const clock = systemClock;
+  // 「使用する地図」にできるのは、画面で示せる地図だけ（地図のファイルがそろっているもの。SETTINGS-119）
+  const maps: KnownMaps = new FileMapCatalog(process.env.MAPS_DIR || DEFAULT_MAPS_DIR);
 
   // ---- イベント：画面に知らせる（＋ main/map.ts が地図を配り、main/dispatch.ts が自動割り当てをやり直す） ----
   const events = makeEventBus<SettingsEvent>();
@@ -46,18 +55,26 @@ function createSettings() {
   // 認証が、ログインのたびに「ログインが有効な時間」を読む（SETTINGS-104）
   auth.useLoginHours(() => queries.loginHours());
 
+  // 最高速度・障害物の距離が変わったら、全車両に送る（SETTINGS-064・108）
+  const drivingLimits = makeDistributeDrivingLimits({ store, publisher: new MqttDrivingLimitsPublisher(mqttClient), logger: settingsLog });
+  events.subscribe((e) => {
+    if (e.type === 'SettingsChanged') drivingLimits.publishIfChanged(e.key, e.values);
+  });
+
   return {
     events,
+    /** MQTT につながるたびに、最高速度・障害物の距離を送る（main/server.ts が、MQTT の購読のあとに呼ぶ） */
+    startPublishing: () => startDrivingLimitsPublishing(mqttClient, drivingLimits),
     /** 設定の値を読む口（ほかのコンテキストの問い合わせ口） */
     queries,
     httpHandlers: makeSettingsHttpHandlers({
       queries,
       notices: makeNoticeQueries({ notices, requests, clock }),
-      submit: makeSubmitChangeRequest({ uow, approvers, recipients, events, clock }),
+      submit: makeSubmitChangeRequest({ uow, maps, approvers, recipients, events, clock }),
       review: makeReviewChangeRequest({ uow, requests, events, clock }),
       withdraw: makeWithdrawChangeRequest({ uow, requests, events, clock }),
-      apply: makeApplyChangeRequest({ uow, store, requests, signatures, recipients, events, clock }),
-      direct: makeChangeSettingDirectly({ uow, store, signatures, recipients, events, clock }),
+      apply: makeApplyChangeRequest({ uow, store, maps, requests, signatures, recipients, events, clock }),
+      direct: makeChangeSettingDirectly({ uow, store, maps, signatures, recipients, events, clock }),
     }),
   };
 }

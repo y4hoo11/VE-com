@@ -6,6 +6,8 @@ import { makeManualDrive, type Driver } from './manualDrive';
 import { makeSendVehicleCommand } from './sendVehicleCommand';
 import type { RemoteOperationEvent } from './events';
 import type { RemoteLogEvent } from './ports';
+import { presentCommandResult } from '../inbound/presenters';
+import { remoteLogEntry } from '../wording';
 
 function world(opts: { status?: VehicleStatus | null; tasks?: number; recoverable?: boolean; connected?: boolean } = {}) {
   let now = 1_000_000;
@@ -168,12 +170,35 @@ describe('手動操縦（manualDrive）', () => {
 });
 
 describe('単発の命令（sendVehicleCommand）', () => {
-  test('送ってから記録し、つながっていなければそう返す', async () => {
+  // 運行管理システムとブローカーの接続だけを切る手段は、シナリオのテストに無いので、ここで確かめる
+  test('REMOTE-007 車両との通信網につながっていなくても、記録に残して送り、届いていないと返す', async () => {
     const w = world({ connected: false });
     const send = makeSendVehicleCommand({ ...w.deps, isManualDriving: () => false });
-    expect(await send({ role: 'OPERATOR', actorName: '太郎', data: { vehicleId: 'A', type: 'GOTO', target: 'Dock-B' } })).toEqual({ ok: false, notDelivered: true });
-    expect(w.commands).toEqual([{ type: 'GOTO', target: 'Dock-B' }]);
-    expect(w.logs).toEqual([{ kind: 'COMMAND_SENT', command: { type: 'GOTO', target: 'Dock-B' }, actorName: '太郎' }]);
+    const result = await send({ role: 'OPERATOR', actorName: 'tanaka', data: { vehicleId: 'AGV-01', type: 'PAUSE' } });
+    expect(result).toEqual({ ok: false, notDelivered: true });
+    expect(presentCommandResult(result)).toEqual({ ok: false, error: '車両との通信網につながっていないため、命令がまだ車両に届いていません' });
+    expect(w.logs).toEqual([{ kind: 'COMMAND_SENT', command: { type: 'PAUSE' }, actorName: 'tanaka' }]);
+    expect(remoteLogEntry(w.logs[0]!)).toEqual({ level: 'INFO', message: '一時停止を指示しました（操作: tanaka）' });
+    expect(w.commands).toEqual([{ type: 'PAUSE' }]);
+  });
+
+  test('REMOTE-053 先に記録してから送る。記録できなければ送らない', async () => {
+    const w = world();
+    const order: string[] = [];
+    w.deps.vehicleLog.record = async (_id: string, e: RemoteLogEvent) => void order.push(`記録:${e.kind}`);
+    w.deps.commands.send = (_id: string, c: unknown) => void order.push(`送る:${JSON.stringify(c)}`);
+    const send = makeSendVehicleCommand({ ...w.deps, isManualDriving: () => false });
+    expect(await send({ role: 'OPERATOR', actorName: 'tanaka', data: { vehicleId: 'AGV-01', type: 'RETURN_HOME' } })).toEqual({ ok: true });
+    expect(order).toEqual(['記録:COMMAND_SENT', '送る:{"type":"RETURN_HOME"}']);
+
+    // 記録を保存できない（保存先が応答しない）なら、何も送らずに失敗する（画面には「命令を送れませんでした」と返す：socketHandlers.ts）
+    const failing = world();
+    failing.deps.vehicleLog.record = async () => {
+      throw new Error('保存先が応答しない');
+    };
+    const sendFailing = makeSendVehicleCommand({ ...failing.deps, isManualDriving: () => false });
+    await expect(sendFailing({ role: 'OPERATOR', actorName: 'tanaka', data: { vehicleId: 'AGV-01', type: 'RETURN_HOME' } })).rejects.toThrow('保存先が応答しない');
+    expect(failing.commands).toEqual([]);
   });
 
   test('断ったら何も送らない', async () => {
