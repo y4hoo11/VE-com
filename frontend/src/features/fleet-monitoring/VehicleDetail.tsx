@@ -3,13 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { canOperate, closeDrawer, estop, manualDrive, manualDriveEnd, manualDriveStart, nav, openLog, S, toast, useStore, veh } from '../../shared/store/store';
 import { isRecoverableEmergencyCode } from '@ve-con/domain';
-import { canOperate, closeDrawer, manualDrive, manualDriveEnd, manualDriveStart, nav, openLog, S, toast, useStore, veh } from '../../shared/store/store';
 import type { Vehicle } from '../../shared/store/data';
 import { VehiclePanel } from './Drawer';
 import { Camera } from './Camera';
 import { MapView } from '../map/MapView';
 import { SonarView } from './SonarView';
-import { DRIVE_SEND_MS, LINEAR_DEFAULT, LINEAR_MAX, LINEAR_MIN, LINEAR_STEP, TURN_DEFAULT, TURN_SPEEDS, clampLinear, driveVelocity, type DriveKey } from './manualDriveSpeed';
+import { DRIVE_SEND_MS, LINEAR_DEFAULT, LINEAR_MAX, LINEAR_MIN, LINEAR_STEP, clampLinear, driveVelocity, turnSpeedFor, type DriveKey } from './manualDriveSpeed';
 import { Btn, Card, LvChip, Tag, VChip } from '../../shared/ui/ui';
 import { cx, fmtT } from '../../shared/ui/uiUtils';
 
@@ -169,29 +168,13 @@ export function VehicleDetail() {
 // 画面は、カメラ映像の上に重ねるレースゲーム風の HUD（DriveHud）
 // ---------------------------------------------------------------
 const KEY_OF: Record<string, DriveKey> = { KeyW: 'W', KeyA: 'A', KeyS: 'S', KeyD: 'D' };
-// TT-02 は 0.12 m/s より遅いと車両側で 0.12 に上がるので、低速は 0.12 にしておく（docs/agv_protocol.md の MANUAL_DRIVE）
-const SEND_MS = 200;
-const MIN_LINEAR = 0.08; // TT-02 の最小速度
-const MAX_LINEAR = 0.30; // サーバーの上限速度（メーターとバーの端）
-const MIN_ANGULAR = 0.5;
-const MAX_ANGULAR = 1.0;
-
-// 押しているキーとスライダーの速度（m/s）から、車両に送る指令を求める
-function driveCommand(k: Set<DriveKey>, linearSpeed: number) {
-  const ratio = (linearSpeed - MIN_LINEAR) / (MAX_LINEAR - MIN_LINEAR);
-  const angularSpeed = MIN_ANGULAR + ratio * (MAX_ANGULAR - MIN_ANGULAR);
-  return {
-    linear: ((k.has('W') ? 1 : 0) - (k.has('S') ? 1 : 0)) * linearSpeed,
-    angular: ((k.has('A') ? 1 : 0) - (k.has('D') ? 1 : 0)) * angularSpeed,
-  };
-}
 
 // 指令を、矢印と言葉にする
 function driveLabel(linear: number) {
   if (linear === 0) return { arrow: '■', text: '停止' };
   return linear > 0 ? { arrow: '↑', text: '前進' } : { arrow: '↓', text: '後退' };
 }
-// 前後の速さはスライダー、曲がる速さは3段階（manualDriveSpeed.ts。REMOTE-031・071）
+// 前後の速さはスライダーで選び、曲がる速さは前後の速さから決める（manualDriveSpeed.ts。REMOTE-031・071）
 
 // 自動で戻る異常（自己位置を見失った・障害物で進めないなど。SAFETY-020）は、手で動かして立て直せるよう、操縦は許す
 
@@ -211,17 +194,16 @@ function useManualDrive(v: Vehicle) {
   const [armed, setArmed] = useState(false);
   const [keys, setKeys] = useState<Set<DriveKey>>(new Set());
   const [linear, setLinear] = useState(LINEAR_DEFAULT);
-  const [turn, setTurn] = useState(TURN_DEFAULT);
   const reason = whyCannotDrive(v);
   const active = armed && !reason; // 車両が止められない状態になったら、操縦も自動で終わる
 
   // 送信ループから最新の値を読むための入れ物
   const keysRef = useRef(keys);
-  const speedRef = useRef({ linear, angular: TURN_SPEEDS[turn].angular });
+  const speedRef = useRef({ linear, angular: turnSpeedFor(linear) });
   const movingRef = useRef(false);
   useEffect(() => {
     keysRef.current = keys;
-    speedRef.current = { linear, angular: TURN_SPEEDS[turn].angular };
+    speedRef.current = { linear, angular: turnSpeedFor(linear) };
   });
 
   useEffect(() => {
@@ -291,8 +273,9 @@ function useManualDrive(v: Vehicle) {
   };
 
   const shown = active ? keys : new Set<DriveKey>();
-  const { linear, angular } = driveCommand(shown, speed);
-  return { active, armed, shown, speed, setSpeed, reason, toggle, linear, angular };
+  // いま送っている指令（HUD のメーターとバーに出す）
+  const cmd = driveVelocity(shown, linear, turnSpeedFor(linear));
+  return { active, armed, shown, linear, setLinear, reason, toggle, cmd };
 }
 
 type Drive = ReturnType<typeof useManualDrive>;
@@ -379,11 +362,12 @@ function useEased(target: number) {
 }
 
 function DriveHud({ v, drive }: { v: Vehicle; drive: Drive }) {
-  const { active, shown, speed, setSpeed, reason, linear } = drive;
+  const { active, shown, linear: speed, setLinear, reason } = drive;
+  const linear = drive.cmd.linear;
   // 車両から速度は届かないので、針と数字は「送っている指令の速さ（想定）」。黄色の点が、指令そのもの
   const shownSpeed = useEased(active ? Math.abs(linear) : 0);
-  const frac = Math.min(1, shownSpeed / MAX_LINEAR);
-  const cmdFrac = Math.min(1, Math.abs(linear) / MAX_LINEAR);
+  const frac = Math.min(1, shownSpeed / LINEAR_MAX);
+  const cmdFrac = Math.min(1, Math.abs(linear) / LINEAR_MAX);
   const th = (f: number) => Math.PI - f * Math.PI; // 0 が左端、1 が右端の半円
   const needle = { x: 100 + 66 * Math.cos(th(frac)), y: 100 - 66 * Math.sin(th(frac)) };
   const mark = { x: 100 + 90 * Math.cos(th(cmdFrac)), y: 100 - 90 * Math.sin(th(cmdFrac)) };
@@ -409,32 +393,32 @@ function DriveHud({ v, drive }: { v: Vehicle; drive: Drive }) {
 
           <div className="pointer-events-auto w-44 px-1 pt-0.5">
             <div className="mb-1 flex items-baseline justify-between text-[11px]">
-              <span className="text-white/70">速度設定</span>
+              <span className="text-white/70">前後の速さ</span>
               <span className="font-mono font-bold text-cyan-300">{speed.toFixed(2)} m/s</span>
             </div>
             <input
               type="range"
-              min={MIN_LINEAR}
-              max={MAX_LINEAR}
-              step={0.01}
+              min={LINEAR_MIN}
+              max={LINEAR_MAX}
+              step={LINEAR_STEP}
               value={speed}
-              aria-label="速度設定"
-              onChange={(e) => setSpeed(Number(e.target.value))}
+              aria-label="前後の速さ"
+              onChange={(e) => setLinear(clampLinear(Number(e.target.value)))}
               onMouseUp={(e) => e.currentTarget.blur()} // フォーカスが残ると SPACE の緊急停止に干渉するので外す
               onKeyUp={(e) => e.currentTarget.blur()}
               className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-white/25 accent-cyan-400"
             />
             <div className="mt-1 flex justify-between font-mono text-[9px] text-white/50">
-              <span>{MIN_LINEAR.toFixed(2)}</span>
-              <span>{((MIN_LINEAR + MAX_LINEAR) / 2).toFixed(2)}</span>
-              <span>{MAX_LINEAR.toFixed(2)}</span>
+              <span>{LINEAR_MIN.toFixed(2)}</span>
+              <span>{((LINEAR_MIN + LINEAR_MAX) / 2).toFixed(2)}</span>
+              <span>{LINEAR_MAX.toFixed(2)}</span>
             </div>
           </div>
         </div>
 
         {/* 中央：スピードメーター・加速／後退（左右の操舵バーは出さない） */}
         <div className={cx(GLASS, 'flex items-end gap-3 px-3 py-2')}>
-          <VBar value={linear > 0 ? linear / MAX_LINEAR : 0} className="bg-emerald-400" label="W" />
+          <VBar value={linear > 0 ? linear / LINEAR_MAX : 0} className="bg-emerald-400" label="W" />
           <div className="w-44">
                      <svg viewBox="0 0 200 112" className="w-full" aria-label="指令の速さのメーター（想定）">
               <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="rgba(255,255,255,0.15)" strokeWidth={10} strokeLinecap="round" />
@@ -448,7 +432,7 @@ function DriveHud({ v, drive }: { v: Vehicle; drive: Drive }) {
               {active ? label.text : '操縦待ち'}
             </div>
           </div>
-          <VBar value={linear < 0 ? -linear / MAX_LINEAR : 0} className="bg-amber-400" label="S" />
+          <VBar value={linear < 0 ? -linear / LINEAR_MAX : 0} className="bg-amber-400" label="S" />
         </div>
 
         {/* 右：緊急停止 */}
