@@ -26,8 +26,8 @@ jobs:
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci # prisma generate が読む。DB にはつながない
       JWT_SECRET: ci
     steps:
-      - uses: actions/checkout@v4.2.2
-      - uses: actions/setup-node@v4.4.0
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -36,7 +36,7 @@ jobs:
         run: npx prisma generate
         working-directory: backend
       - name: 前回の結果を取り出す
-        uses: actions/cache/restore@v4.2.3
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ matrix.dir }}/reports/stryker-incremental.json
           key: stryker-incremental-${{ matrix.key }}-${{ github.run_id }}
@@ -65,13 +65,13 @@ jobs:
           ' >> "$GITHUB_STEP_SUMMARY"
       - name: 結果を残す（次の回で使う）
         if: always()
-        uses: actions/cache/save@v4.2.3
+        uses: actions/cache/save@v6.1.0
         with:
           path: ${{ matrix.dir }}/reports/stryker-incremental.json
           key: stryker-incremental-${{ matrix.key }}-${{ github.run_id }}
       - name: 結果の HTML を残す
         if: always()
-        uses: actions/upload-artifact@v4.6.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: stryker-report-${{ matrix.key }}
           path: ${{ matrix.dir }}/reports/mutation/
@@ -82,7 +82,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: python:3.10-slim # ci.yml の pytest と同じ（ROS 2 Humble と同じ Python 3.10）
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v7.0.1
       - run: pip install --disable-pip-version-check -r ci/requirements-mutation.txt
       # 対象とテストは、各パッケージの setup.cfg の [mutmut] で絞っている（docs/architecture.md の 13章の中心部だけ）
       - name: 変異テスト（agv_main）
@@ -129,7 +129,7 @@ jobs:
               s.write("\n".join(out) + "\n")
       - name: 結果を残す（変異の中身は、手元で mutmut show <名前> で見る）
         if: always()
-        uses: actions/upload-artifact@v4.6.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: mutmut-report
           path: |

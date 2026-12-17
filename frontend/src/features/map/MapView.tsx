@@ -7,6 +7,7 @@ import { askGoto, cancelMapMode, closePop, mapModeClick, nearestWp, setMapCursor
 import { cx } from '../../shared/ui/uiUtils';
 import type { MarkerDraft } from './markers';
 import type { WaypointDraft } from './waypoints';
+import { labelRows } from './vehicleLabels';
 
 // 車両の見た目（ログイン画面の AGV と同じ形。原点が中心で、前方が +x）
 // 前方のセンサーと中央の点だけ、車両の状態の色にする
@@ -237,6 +238,8 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel,
   // 別の地図にいる車両は描かない（座標の意味が違うため）。地図が分からない車両は描く
   const onMap = s.vehicles.filter((v) => !v.mapId || v.mapId === map.id);
   const vehicles = [...onMap].sort((a) => (a.id === selected ? 1 : -1));
+  // 重なった車両は、名前を上へ積んで、下の車両も見えるようにする（印 1 つ分＝0.8m × 文字の大きさ より近いとき）
+  const rows = labelRows(vehicles, 0.8 * K);
   const snap = mm?.type === 'goto' && mm.cursor ? nearestWp(mm.cursor) : undefined;
 
   return (
@@ -369,7 +372,7 @@ export function MapView({ mapKey, focusId, wpSel, onWpClick, markers, markerSel,
     <AgvIcon color={col} />
   </g>
 </g>
-              <text y={-50} textAnchor="middle" fontSize={28} fontWeight={800} fill={col} stroke="white" strokeWidth={6} paintOrder="stroke">
+              <text y={-50 - 34 * (rows.get(v.id) ?? 0)} textAnchor="middle" fontSize={28} fontWeight={800} fill={col} stroke="white" strokeWidth={6} paintOrder="stroke">
                 {v.name}
                 {v.paused && v.status === 'RUNNING' ? ' ⏸' : ''}
               </text>

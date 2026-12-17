@@ -137,7 +137,7 @@ export function Logs() {
     <div className="flex h-full flex-col gap-3 p-3">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="m-0 mr-2 text-xl font-bold whitespace-nowrap">記録</h2>
-        <select className={cx(inputCls, 'w-40')} value={vid} onChange={(e) => setVid(e.target.value)}>
+        <select className={cx(inputCls, 'w-40!')} value={vid} onChange={(e) => setVid(e.target.value)}>
           <option value="all">すべての車両</option>
           {s.vehicles.map((v) => (
             <option key={v.id} value={v.id}>
@@ -153,7 +153,7 @@ export function Logs() {
             </label>
           ))}
         </div>
-        <select className={cx(inputCls, 'w-36')} value={period} onChange={(e) => setPeriod(e.target.value as Period)}>
+        <select className={cx(inputCls, 'w-36!')} value={period} onChange={(e) => setPeriod(e.target.value as Period)}>
           <option value="hour">直近1時間</option>
           <option value="day">直近24時間</option>
           <option value="week">直近7日</option>
@@ -162,12 +162,12 @@ export function Logs() {
         </select>
         {period === 'custom' && (
           <div className="flex items-center gap-1.5 text-sm">
-            <input type="datetime-local" className={cx(inputCls, 'w-52')} value={from} onChange={(e) => setFrom(e.target.value)} />
+            <input type="datetime-local" className={cx(inputCls, 'w-52!')} value={from} onChange={(e) => setFrom(e.target.value)} />
             〜
-            <input type="datetime-local" className={cx(inputCls, 'w-52')} value={to} onChange={(e) => setTo(e.target.value)} />
+            <input type="datetime-local" className={cx(inputCls, 'w-52!')} value={to} onChange={(e) => setTo(e.target.value)} />
           </div>
         )}
-        <input className={cx(inputCls, 'w-64')} placeholder="メッセージで検索" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className={cx(inputCls, 'w-64!')} placeholder="メッセージで検索" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="flex-1" />
         <span className="text-sm text-slate-500">
           {total.toLocaleString()}件{loading && ' ・ 読み込み中…'}

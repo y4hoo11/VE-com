@@ -3,10 +3,10 @@
  * @description アプリの入口。ログイン前はログイン画面、ログイン後は運行管理の画面を出す。
  */
 import { useEffect } from 'react';
-import { HashRouter, Route, Routes } from 'react-router-dom';
+import { HashRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from '../features/auth/AuthContext';
 import { Login } from '../features/auth/Login';
-import { cancelMapMode, closeDrawer, closeModal, closePop, endSession, estop, S, startSession, useStore } from '../shared/store/store';
+import { cancelMapMode, closeDrawer, closeDrawerOnPageChange, closeModal, closePop, endSession, estop, S, startSession, useStore } from '../shared/store/store';
 import { AlertBanner, Header, PopoverHost, Toasts } from './Shell';
 import { DrawerHost } from '../features/fleet-monitoring/Drawer';
 import { ModalHost } from './Modals';
@@ -73,6 +73,7 @@ function Main() {
 
   return (
     <HashRouter>
+      <CloseDrawerOnPageChange />
       <div className="flex h-full flex-col bg-slate-100 text-slate-800 dark:bg-slate-950 dark:text-slate-100">
         <Header />
         <AlertBanner />
@@ -97,4 +98,11 @@ function Main() {
       <Toasts />
     </HashRouter>
   );
+}
+
+// ページを移ったら、前のページで開いた詳細（車両・タスク・記録）を閉じる
+function CloseDrawerOnPageChange() {
+  const { pathname } = useLocation();
+  useEffect(() => closeDrawerOnPageChange(), [pathname]);
+  return null;
 }

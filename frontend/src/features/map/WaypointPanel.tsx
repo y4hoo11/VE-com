@@ -3,7 +3,7 @@
 // 地点が無い地図では、見る人の役割で文を変えて示す（MAP-041）。
 // 地図を押すと置く場所が埋まる。足している・直している間は、置く姿を地図に描く（onDraft で MapPage に渡し、MapView が描く。MarkerPanel と同じ形）。値の決まり（名前・別名の重なり、通れる場所か、タスクが使っているか）は運行管理システムが確かめ、断る文をそのまま出す
 import { useEffect, useState } from 'react';
-import type { Pt } from '../../shared/store/data';
+import { countOpenTasksAt, type Pt } from '../../shared/store/data';
 import { isAdmin, toast, useStore } from '../../shared/store/store';
 import { Btn, Card, Kv, inputCls, Tag } from '../../shared/ui/ui';
 import { cx } from '../../shared/ui/uiUtils';
@@ -28,8 +28,6 @@ const fromForm = (f: Form): Partial<WaypointItem> => ({
   thetaDeg: num(f.thetaDeg),
   charger: f.charger,
 });
-
-const OPEN = ['PENDING', 'ASSIGNED', 'IN_PROGRESS'];
 
 export function WaypointPanel(props: {
   mapId: string;
@@ -112,7 +110,7 @@ export function WaypointPanel(props: {
   };
 
   const set = (k: Exclude<keyof Form, 'charger'>) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const usedBy = (w: WaypointItem) => s.tasks.filter((t) => OPEN.includes(t.status) && [w.name, ...w.aliases].some((n) => n === t.start || n === t.target)).length;
+  const usedBy = (w: WaypointItem) => countOpenTasksAt(w, s.tasks);
 
   const errorBox = err && (
     <div role="alert" className="space-y-1 text-sm text-red-600">

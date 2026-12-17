@@ -20,7 +20,7 @@ test('作成：割り当て待ちで作り、優先度を丸め、いないユ�
   if (result.kind !== 'done') throw new Error(result.code);
   const { task, events } = result;
   expect(task).toMatchObject({ status: 'PENDING', priority: 5, autoAssign: true, createdByUserId: null });
-  expect(w.histories).toEqual([{ taskId: task.id, status: 'PENDING', event: { kind: 'CREATED', userId: null } }]);
+  expect(w.histories).toEqual([{ taskId: task.id, status: 'PENDING', event: { kind: 'CREATED', actorName: '不明' } }]);
   expect(eventTypes(events)).toEqual(['TasksChanged', 'TaskCreated']);
 });
 

@@ -25,6 +25,7 @@ services:
       - LIDAR_DRIVER=${LIDAR_DRIVER:-rplidar_ros}
       - LIDAR_PORT=${LIDAR_PORT:-/dev/ttyUSB0}
       - CAMERA=${CAMERA:-true}
+      - MEASURE=${MEASURE:-false}        # true: 走りながらの自動補正を止める（start_robot.sh measure）
     shm_size: 512mb
 
   # 2. Zenoh ブリッジ: このラズパイの ROS トピックを PC1 へ（TCP 1本で Wi-Fi・Docker Desktop 越しでも届く）

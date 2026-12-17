@@ -1,17 +1,14 @@
 // safety/wording.ts
 // 【仮置き】安全の言葉の表。domain と application はコードで返し、ここで今までと同じ日本語の文にする（記録・画面への返事）。
 // frontend で文にする形へ移すのは、返事と DB の形が変わるので別の PR（docs/architecture.md の 11章・12.3。dispatch/wording.ts と同じ）
-import type { ReleaseRefusal } from '@ve-con/domain';
+import { RELEASE_LOG_PREFIX, type ReleaseRefusal } from '@ve-con/domain';
 import type { SafetyLogEvent } from './application/ports';
 
 /** 理由の無い緊急停止の知らせの、既定の理由 */
 export const DEFAULT_EMERGENCY_REASON = '障害物接近による緊急制動';
 
-/**
- * 「緊急状態を解除」したときの記録の書き出し。
- * 再起動したあとに「解除済みか」を記録から判断するのに使う（safety/outbound/prismaSafety.ts）。変えると古い記録を読めなくなる
- */
-export const RELEASE_LOG_PREFIX = '緊急状態を解除しました';
+// 「緊急状態を解除」したときの記録の書き出しは、画面も使うので domain に置く（safety/emergency.ts）
+export { RELEASE_LOG_PREFIX };
 
 export function safetyLogEntry(event: SafetyLogEvent): { level: 'INFO' | 'ERROR'; message: string } {
   switch (event.kind) {
