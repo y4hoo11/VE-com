@@ -82,7 +82,7 @@ REUSE=0
 if [ "${SKIP_BUILD:-0}" = "1" ]; then
   [ -f "$TAR" ] && [ -f "$META" ] || die "前に作ったファイルがありません: $TAR" "SKIP_BUILD=1 を外して実行してください"
   REUSE=1
-elif [ "${FORCE_BUILD:-0}" != "1" ] && [ "$DIRTY" = "0" ] && [ -f "$TAR" ] && [ "$(meta TREE)" = "$DOCKER_TREE" ]; then
+elif [ "${FORCE_BUILD:-0}" != "1" ] && [ "$DIRTY" = "0" ] && [ -f "$TAR" ] && [ "$(meta TREE)" = "$DOCKER_TREE" ] && [ "$(meta DIRTY)" = "0" ]; then
   # 材料が同じなら作り直さない（作り直すとファイルが変わり、ラズパイに届いた分を最初から送り直すことになるため）
   REUSE=1
   info "前に作ったファイルと材料（edge_ai/docker）が同じなので、作り直さずに使います（作り直すなら FORCE_BUILD=1）"
@@ -148,7 +148,8 @@ else
         "apt-get で止まったときは、少し待ってから実行し直す（ほとんどはネットワークの一時的な失敗）"
   fi
   mv -f "$TAR.tmp" "$TAR"
-  printf 'COMMIT=%s\nTREE=%s\n' "$COMMIT" "$DOCKER_TREE" > "$META"
+  # DIRTY=1: commit していない変更を入れて作った。中身が TREE と合わないので、あとで使い回さない
+  printf 'COMMIT=%s\nTREE=%s\nDIRTY=%s\n' "$COMMIT" "$DOCKER_TREE" "$DIRTY" > "$META"
   ok "作りました（$(( ($(date +%s) - START) / 60 )) 分）"
 fi
 SIZE_MB=$(( $(stat -c %s "$TAR") / 1024 / 1024 ))
@@ -181,20 +182,25 @@ if [ "$PI_CHECKED" = "0" ]; then
 fi
 
 REMOTE="$PI_DIR/${SUM:0:12}"
-# ラズパイの空きを確かめる（分けたファイル + 読み込んだあとのイメージで、ファイルのおよそ 3 倍）
+# 前に送りかけた別のイメージの分は消す（空きを確かめる前に。消した分も空きに数えるため）。届いている分の値を調べる
+pi "mkdir -p ~/$REMOTE && cd ~/$PI_DIR && for d in */; do [ \"\${d%/}\" = \"${SUM:0:12}\" ] || rm -rf -- \"\$d\"; done" \
+  || die "ラズパイにフォルダを作れませんでした（~/$REMOTE）"
+HAVE="$(pi "cd ~/$REMOTE && sha256sum part.* 2>/dev/null" | sed "s/ \*/  /" || true)"
+
+# ラズパイの空きを確かめる。要るのは、まだ届いていない部品の分 + 読み込んだあとのイメージの分（ファイルのおよそ 2 倍）
+REMAIN_B=0
+while read -r sum name; do
+  grep -q "^$sum  $name\$" <<< "$HAVE" || REMAIN_B=$(( REMAIN_B + $(stat -c %s "$PART_DIR/$name") ))
+done < "$PART_DIR/SHA256SUMS"
+NEED_MB=$(( REMAIN_B / 1024 / 1024 + SIZE_MB * 2 ))
 FREE_MB=$(pi "df -Pm ~ | awk 'NR==2{print \$4}'" 2>/dev/null || echo 0)
-info "ラズパイの空き: ${FREE_MB} MB"
-if [ "$FREE_MB" -lt $(( SIZE_MB * 3 )) ]; then
-  ng "ラズパイの空きが足りないかもしれません（${SIZE_MB} MB の 3 倍ほど要る）"
+info "ラズパイの空き: ${FREE_MB} MB（要るのは ${NEED_MB} MB ほど）"
+if [ "$FREE_MB" -lt "$NEED_MB" ]; then
+  ng "ラズパイの空きが足りないかもしれません"
   info "コアファイルがたまっていないか確かめる（edge_ai/README.md「コアファイル」）。古いイメージを消すなら、ラズパイで:"
   info "  docker image prune"
   [ "${FORCE:-0}" = "1" ] || exit 1
 fi
-
-# 前に送りかけた別のイメージの分は消す。届いている分の値を調べる
-pi "mkdir -p ~/$REMOTE && cd ~/$PI_DIR && for d in */; do [ \"\${d%/}\" = \"${SUM:0:12}\" ] || rm -rf -- \"\$d\"; done" \
-  || die "ラズパイにフォルダを作れませんでした（~/$REMOTE）"
-HAVE="$(pi "cd ~/$REMOTE && sha256sum part.* 2>/dev/null" | sed "s/ \*/  /" || true)"
 
 i=0
 while read -r sum name <&3; do   # 一覧は 3 番から読む（ループの中の ssh・scp が標準入力を読んでも、一覧が減らないように）
