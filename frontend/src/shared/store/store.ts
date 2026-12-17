@@ -239,6 +239,13 @@ export function pickMap(id: string) {
   emit();
 }
 
+/** 地図の表示の項目（グリッド・経路・名前）を切り替えて、ブラウザに保存する */
+export function toggleView(k: keyof typeof S.view) {
+  S.view[k] = !S.view[k];
+  savePrefs();
+  emit();
+}
+
 export function emit() {
   setActiveMap(wantedMapId());
   version++;
