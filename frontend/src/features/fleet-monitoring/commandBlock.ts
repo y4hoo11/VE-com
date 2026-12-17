@@ -12,3 +12,19 @@ export function commandBlock(v: Pick<Vehicle, 'online' | 'status'>, command: Pan
   if (command === 'PAUSE') return null;
   return v.status === 'ERROR' ? EMERGENCY_BLOCK : null;
 }
+
+export const POSE_TASK_BLOCK = 'タスクを実行中です。先にタスクを中止してください';
+export const POSE_MOVING_BLOCK = '移動中は現在地を設定できません';
+
+/**
+ * 「現在地を設定する」のボタンを押せないときの理由。押せるなら null
+ * 異常停止中でも、原因が自然に戻るものだけなら送れる（REMOTE-006）。解除が要る原因が残っていれば断られる（REMOTE-054）。タスクの途中も断られる（REMOTE-004）。
+ * タスクでない移動の途中は、車両が別の場所へ動いている最中なので、画面からは送らせない
+ */
+export function poseBlock(v: Pick<Vehicle, 'online' | 'status' | 'err' | 'taskId' | 'mode'>): string | null {
+  if (!v.online) return OFFLINE_BLOCK;
+  if (v.status === 'ERROR' && (!v.err || v.err.latched)) return EMERGENCY_BLOCK;
+  if (v.taskId) return POSE_TASK_BLOCK;
+  if (v.mode === 'GOTO') return POSE_MOVING_BLOCK;
+  return null;
+}
