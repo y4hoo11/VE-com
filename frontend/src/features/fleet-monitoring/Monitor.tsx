@@ -207,7 +207,7 @@ export function Monitor() {
             <tbody>
               {s.logs.slice(0, 8).map((l) => (
                 <tr key={l.id} className="cursor-pointer border-b border-slate-100 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800" onClick={() => openLog(l.id)}>
-                  <td className="w-20 px-4 py-1.5 text-slate-500">{fmtT(l.at)}</td>
+                  <td className="w-32 px-4 py-1.5 whitespace-nowrap text-slate-500">{fmtT(l.at)}</td>
                   <td className="w-16 py-1.5">
                     <LvChip l={l.level} />
                   </td>

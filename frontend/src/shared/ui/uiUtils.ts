@@ -3,9 +3,13 @@
 import type { TStatus } from '../store/data';
 
 const pad = (n: number) => String(n).padStart(2, '0');
-export const fmtT = (ts: number) => {
+// 今日なら時刻だけ、今日より前（や後）なら日付も付ける（前の日の出来事を、今日のものと見間違えないように）
+export const fmtT = (ts: number, now: number = Date.now()) => {
   const d = new Date(ts);
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const n = new Date(now);
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const today = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  return today ? time : `${d.getMonth() + 1}/${d.getDate()} ${time}`;
 };
 export const fmtDT = (ts: number | null) => {
   if (!ts) return '—';

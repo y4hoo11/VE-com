@@ -205,7 +205,7 @@ function ConnPop() {
         {s.vehicles.map((v) => (
           <div key={v.id} className="flex items-center gap-2 py-0.5">
             <Dot ok={v.online && s.mqtt} /> {v.name}
-            <span className="ml-auto text-xs text-slate-500">{v.online && v.lastHb ? `最終受信 ${fmtT(v.lastHb)}` : 'データなし'}</span>
+            <span className="ml-auto text-xs text-slate-500">{v.lastHb ? `最終受信 ${fmtT(v.lastHb)}` : 'データなし'}</span>
           </div>
         ))}
       </div>
