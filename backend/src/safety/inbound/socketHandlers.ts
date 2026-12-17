@@ -8,6 +8,8 @@ import type { ReleaseEmergency } from '../application/releaseEmergency';
 import type { RequestEmergencyStop } from '../application/requestEmergencyStop';
 import { presentEmergencyStop, presentRelease } from './presenters';
 import { ESTOP_FAILED, RELEASE_FAILED, SAFETY_ERRORS } from '../wording';
+import { log } from '../log';
+import { socketFailure } from '../../shared/outbound/logEntries';
 
 // イベントのデータから車両IDを安全に取り出す（文字で、空でないものだけ）
 const getVehicleId = (data: unknown): string | undefined => {
@@ -22,10 +24,10 @@ export function makeSafetySocketHandlers(deps: { emergencyStop: RequestEmergency
       const vehicleId = getVehicleId(data);
       if (!vehicleId) return ack?.({ ok: false, error: SAFETY_ERRORS.NO_VEHICLE_ID });
       try {
-        console.warn(`[緊急] Webからの停止命令を受信: ${vehicleId} (${user.username})`);
+        log.error({ event: 'WEB_ESTOP', msg: `画面から ${vehicleId} の緊急停止を受けた`, vehicleId, userId: user.id });
         ack?.(presentEmergencyStop(await deps.emergencyStop({ vehicleId, actorName: user.username })));
       } catch (e) {
-        console.error('緊急停止の処理エラー:', e);
+        log.error(socketFailure('緊急停止の処理が失敗した', e, user, vehicleId));
         ack?.({ ok: false, error: ESTOP_FAILED });
       }
     });
@@ -35,7 +37,7 @@ export function makeSafetySocketHandlers(deps: { emergencyStop: RequestEmergency
       try {
         ack?.(presentRelease(await deps.release({ vehicleId: getVehicleId(data), role: user.role, actorName: user.username })));
       } catch (e) {
-        console.error('緊急解除の処理エラー:', e);
+        log.error(socketFailure('緊急状態の解除が失敗した', e, user, getVehicleId(data)));
         ack?.({ ok: false, error: RELEASE_FAILED });
       }
     });

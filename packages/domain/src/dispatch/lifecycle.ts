@@ -65,6 +65,34 @@ export function decideTaskEdit(current: TaskStatus, change: { contentChange: boo
   return { kind: 'accept', statusTo: to };
 }
 
+// ---- 作成（DISPATCH-135・173・175）----
+
+export type NewTaskDecision =
+  | { kind: 'accept'; title: string }
+  | { kind: 'reject'; code: 'TITLE_BLANK' | 'SAME_START_AND_TARGET' }
+  | { kind: 'reject'; code: 'START_NOT_ON_MAP' | 'TARGET_NOT_ON_MAP'; location: string; mapId: string };
+
+/**
+ * タスクを作ってよいか。タイトルは前後の空白を取ってから確かめ、取ったものを返す（DISPATCH-173）。
+ * 指定された出発地・目的地が使用する地図に無ければ断る（DISPATCH-135）。出発地と目的地が同じなら断る（DISPATCH-175）。
+ * 地点を指定しないタスクは今どおり作る（割り当てのときに待ちの理由を付ける。DISPATCH-010・011）
+ */
+export function decideNewTask(
+  task: { title: string; startLocation: string | null; targetLocation: string | null },
+  map: { mapId: string; has: (name: string) => boolean },
+): NewTaskDecision {
+  const title = task.title.trim();
+  if (!title) return { kind: 'reject', code: 'TITLE_BLANK' };
+  // 空の文字は、指定していないのと同じに扱う
+  const start = task.startLocation || null;
+  const target = task.targetLocation || null;
+  // 確かめる順は端末の側と同じ（タイトル → 出発地と目的地が同じ → 地図に無い）
+  if (start !== null && start === target) return { kind: 'reject', code: 'SAME_START_AND_TARGET' };
+  if (start !== null && !map.has(start)) return { kind: 'reject', code: 'START_NOT_ON_MAP', location: start, mapId: map.mapId };
+  if (target !== null && !map.has(target)) return { kind: 'reject', code: 'TARGET_NOT_ON_MAP', location: target, mapId: map.mapId };
+  return { kind: 'accept', title };
+}
+
 // ---- 再発行（DISPATCH-120〜125）----
 
 /** 再発行できる状態（失敗・取り消し済み） */
@@ -85,6 +113,25 @@ export function decideReissue(status: TaskStatus, alreadyReissued: boolean): Rei
 export const TASK_PHASES = ['TO_START', 'LOADING', 'TO_TARGET', 'UNLOADING'] as const;
 export type TaskPhase = (typeof TASK_PHASES)[number];
 export const isTaskPhase = (v: unknown): v is TaskPhase => typeof v === 'string' && (TASK_PHASES as readonly string[]).includes(v);
+
+/**
+ * 車両が進捗として知らせてよい状態（実行中・完了・失敗・中止）。
+ * 状態が入っていない・知らない値・割り当て待ち・割り当て済み（前に戻る状態）は、受け付けずに無視する（DISPATCH-078）
+ */
+export const REPORTABLE_PROGRESS_STATUSES: readonly TaskStatus[] = [TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED];
+export const isReportableProgressStatus = (v: unknown): v is TaskStatus => (REPORTABLE_PROGRESS_STATUSES as readonly unknown[]).includes(v);
+
+/**
+ * 割り当ての受け取りを待つ時間 [ミリ秒]。割り当ての命令からこの間に車両の受け取りが確かめられなければ、割り当て待ちに戻す（DISPATCH-027）。
+ * 戻したあとも同じ時間は、その車両から届く進捗を行き違いとして無視し、過ぎたら異常とする（DISPATCH-029・028）
+ */
+export const ASSIGN_ACK_TIMEOUT_MS = 5000;
+
+/**
+ * 中止の命令の受け取りを待つ時間 [ミリ秒]。過ぎても中止の知らせが無ければ警告する（DISPATCH-040）。
+ * この間に届いた実行中の進捗は行き違いとして無視し、過ぎたら異常とする（DISPATCH-041・042）
+ */
+export const CANCEL_ACK_TIMEOUT_MS = 5000;
 
 export type ProgressDecision = { kind: 'accept' } | { kind: 'ignore'; code: 'NOT_ASSIGNED_TO_VEHICLE' | 'TASK_FINISHED' };
 

@@ -21,6 +21,7 @@ import {
 } from '../shared/store/store';
 import { Battery, Btn, Field, inputCls, Tag, VChip } from '../shared/ui/ui';
 import { cx } from '../shared/ui/uiUtils';
+import { vehicleInputError } from '../features/fleet-monitoring/vehicleInput';
 
 export function ModalHost() {
   const s = useStore();
@@ -130,8 +131,9 @@ const toLocalInput = (ts: number | null) => {
 function TaskFormModal({ mode, taskId }: { mode: 'create' | 'edit'; taskId?: string }) {
   const t = taskId ? task(taskId) : undefined;
   const [title, setTitle] = useState(t?.title ?? '');
-  const [start, setStart] = useState(t?.start ?? 'Dock-A');
-  const [target, setTarget] = useState(t?.target ?? 'Station-1');
+  // 作り始めは出発地・目的地を空にして選ばせる（DISPATCH-174。管理者が地点を消せるので決め打ちしない）
+  const [start, setStart] = useState(t?.start ?? '');
+  const [target, setTarget] = useState(t?.target ?? '');
   const [priority, setPriority] = useState(t?.priority ?? 3);
   const [sched, setSched] = useState(toLocalInput(t?.scheduledAt ?? null));
   const [autoAssign, setAutoAssign] = useState(t?.autoAssign ?? true);
@@ -145,6 +147,8 @@ function TaskFormModal({ mode, taskId }: { mode: 'create' | 'edit'; taskId?: str
   const submit = async () => {
     if (busy) return;
     if (!title.trim()) return setError('タイトルを入力してください');
+    if (!start) return setError('出発地を選んでください'); // DISPATCH-192
+    if (!target) return setError('目的地を選んでください');
     if (start === target) return setError('出発地と目的地が同じです');
     const d = { title: title.trim(), start, target, priority, scheduledAt: sched ? new Date(sched).getTime() : null, autoAssign };
     if (mode === 'edit' && taskId) {
@@ -166,11 +170,16 @@ function TaskFormModal({ mode, taskId }: { mode: 'create' | 'edit'; taskId?: str
     }
   };
 
-  const wpOpts = WAYPOINTS.map((w) => (
-    <option key={w.name} value={w.name}>
-      {w.name}（{w.label}）
-    </option>
-  ));
+  const wpOpts = [
+    <option key="" value="" disabled>
+      選んでください
+    </option>,
+    ...WAYPOINTS.map((w) => (
+      <option key={w.name} value={w.name}>
+        {w.name}（{w.label}）
+      </option>
+    )),
+  ];
 
   return (
     <Frame
@@ -454,9 +463,8 @@ function VehicleModal({ vehicleId }: { vehicleId?: string }) {
   const submit = async () => {
     if (!v && !/^AGV-\d{2}$/.test(id)) return setError('車両IDは「AGV-数字2桁」の形にしてください（例: AGV-05）');
     if (!v && veh(id)) return setError('その車両IDはすでに登録されています');
-    if (!name.trim()) return setError('名前を入力してください');
-    const badUrl = [cam, cam2].map((u) => u.trim()).some((u) => u && !/^https?:\/\/\S+$/i.test(u));
-    if (badUrl) return setError('カメラの URL は http:// か https:// で始まる形にしてください');
+    const inputError = vehicleInputError({ name, cameraUrl: cam, camera2Url: cam2 });
+    if (inputError) return setError(inputError);
     setBusy(true);
     try {
       await saveVehicle({ id, name: name.trim(), cameraUrl: cam.trim(), camera2Url: cam2.trim() }, !v);

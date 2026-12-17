@@ -2,8 +2,8 @@
 // 作成・編集・状態の手動の変更・再発行・車両からの進捗のルール
 import { expect, test } from 'vitest';
 import { TaskStatus } from './task.js';
-import { VehicleStatus, shouldReleaseAfterManualFinish, shouldReturnToIdle } from './vehicle.js';
-import { decideProgress, decideReissue, decideTaskEdit, isTaskPhase, normalizePriority, statusStamps } from './lifecycle.js';
+import { VehicleStatus, shouldReturnToIdle } from './vehicle.js';
+import { decideNewTask, decideProgress, decideReissue, decideTaskEdit, isReportableProgressStatus, isTaskPhase, normalizePriority, statusStamps } from './lifecycle.js';
 
 const NOW = new Date('2026-12-02T10:00:00Z');
 const EARLIER = new Date('2026-12-02T09:00:00Z');
@@ -67,11 +67,11 @@ test('DISPATCH-110 割り当て待ちのタスクは内容を変えられる。�
   });
 });
 
-test('DISPATCH-103・104 手で終わらせたら、ほかに受け持ちが無ければ、車両の状態によらず待機中に戻す', () => {
-  expect(shouldReleaseAfterManualFinish(0)).toBe(true);
-  expect(shouldReleaseAfterManualFinish(1)).toBe(false);
-  // 取り消しとの違い（DISPATCH-033）
+test('DISPATCH-103・104 手で終わらせたら、取り消しと同じく、ほかに受け持ちが無く作業中の車両だけを待機中に戻す', () => {
+  expect(shouldReturnToIdle(VehicleStatus.RUNNING, 0)).toBe(true);
+  expect(shouldReturnToIdle(VehicleStatus.RUNNING, 1)).toBe(false);
   expect(shouldReturnToIdle(VehicleStatus.ERROR, 0)).toBe(false);
+  expect(shouldReturnToIdle(VehicleStatus.OFFLINE, 0)).toBe(false);
 });
 
 test.each([TaskStatus.FAILED, TaskStatus.CANCELLED])('DISPATCH-120 %s のタスクは再発行できる', (status) => {
@@ -103,4 +103,36 @@ test.each([TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS])('DISPATCH-070 %s のタ
 test('段階は TO_START・LOADING・TO_TARGET・UNLOADING だけ', () => {
   expect(['TO_START', 'LOADING', 'TO_TARGET', 'UNLOADING'].every(isTaskPhase)).toBe(true);
   expect([null, 3, 'DOCKING', ''].some(isTaskPhase)).toBe(false);
+});
+
+const DEMO_MAP = { mapId: 'demo_map', has: (name: string) => ['Dock-A', 'Dock-B', 'Station-1'].includes(name) };
+const newTask = (t: Partial<{ title: string; startLocation: string | null; targetLocation: string | null }>) =>
+  decideNewTask({ title: '部品運搬', startLocation: 'Dock-A', targetLocation: 'Dock-B', ...t }, DEMO_MAP);
+
+test('DISPATCH-173 タイトルの前後の空白を取って作り、空白だけなら断る', () => {
+  expect(newTask({ title: '  部品運搬  ' })).toEqual({ kind: 'accept', title: '部品運搬' });
+  expect(newTask({ title: '   ' })).toEqual({ kind: 'reject', code: 'TITLE_BLANK' });
+});
+
+test('DISPATCH-135 使用する地図に無い出発地・目的地なら断る', () => {
+  expect(newTask({ startLocation: 'Dock-Z' })).toEqual({ kind: 'reject', code: 'START_NOT_ON_MAP', location: 'Dock-Z', mapId: 'demo_map' });
+  expect(newTask({ targetLocation: 'Dock-Z' })).toEqual({ kind: 'reject', code: 'TARGET_NOT_ON_MAP', location: 'Dock-Z', mapId: 'demo_map' });
+});
+
+test('DISPATCH-175 出発地と目的地が同じなら、地図に無い地点でも先に「同じ」で断る（端末の側と同じ順）', () => {
+  expect(newTask({ targetLocation: 'Dock-A' })).toEqual({ kind: 'reject', code: 'SAME_START_AND_TARGET' });
+  expect(newTask({ startLocation: 'Dock-Z', targetLocation: 'Dock-Z' })).toEqual({ kind: 'reject', code: 'SAME_START_AND_TARGET' });
+});
+
+test('地点を指定しないタスクは、今どおり作る（割り当てのときに待ちの理由を付ける）', () => {
+  expect(newTask({ startLocation: null })).toEqual({ kind: 'accept', title: '部品運搬' });
+  expect(newTask({ startLocation: null, targetLocation: null })).toEqual({ kind: 'accept', title: '部品運搬' });
+  // 空の文字も、指定していないのと同じ
+  expect(newTask({ startLocation: '', targetLocation: '' })).toEqual({ kind: 'accept', title: '部品運搬' });
+  expect(newTask({ startLocation: '' })).toEqual({ kind: 'accept', title: '部品運搬' });
+});
+
+test('DISPATCH-078 車両が進捗として知らせてよいのは、実行中・完了・失敗・中止だけ', () => {
+  expect(ALL.filter(isReportableProgressStatus)).toEqual([TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED, TaskStatus.CANCELLED, TaskStatus.FAILED]);
+  for (const v of [undefined, null, '', 'PAUSED', 'in_progress', 1]) expect(isReportableProgressStatus(v)).toBe(false);
 });

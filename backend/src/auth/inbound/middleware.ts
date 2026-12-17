@@ -8,6 +8,8 @@ import type { Request, Response, NextFunction } from 'express';
 import type { Authenticate } from '../application/login';
 import type { Role } from '../application/ports';
 import { AUTH_MIDDLEWARE_MESSAGES as M } from '../wording';
+import { log } from '../log';
+import { httpFailure } from '../../shared/outbound/logEntries';
 
 export function makeRequireAuth(authenticate: Authenticate) {
   return async (req: Request, res: Response, next: NextFunction) => {
@@ -21,7 +23,7 @@ export function makeRequireAuth(authenticate: Authenticate) {
       req.user = user;
       next();
     } catch (error) {
-      console.error('認証エラー:', error);
+      log.error({ ...httpFailure('API の認証の確かめが失敗した', error, req), event: 'AUTH_CHECK_FAILED' });
       res.status(500).json({ error: M.failed });
     }
   };

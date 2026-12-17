@@ -2,7 +2,7 @@
 // トークン（Tokens の実装。JWT）。中身は { sub: 利用者の ID, username, role, sid: ログインの番号 }
 import jwt from 'jsonwebtoken';
 import type { Role, TokenClaims, Tokens } from '../application/ports';
-import { JWT_EXPIRES_IN_SECONDS, JWT_SECRET } from './authConfig';
+import { JWT_SECRET } from './authConfig';
 
 interface TokenPayload {
   sub: string; // 利用者の ID
@@ -12,10 +12,10 @@ interface TokenPayload {
 }
 
 export class JwtTokens implements Tokens {
-  issue(claims: TokenClaims & { sid: string }): string {
+  issue(claims: TokenClaims & { sid: string }, opts: { expiresInSeconds: number }): string {
     return jwt.sign({ username: claims.username, role: claims.role, sid: claims.sid }, JWT_SECRET, {
       subject: claims.userId,
-      expiresIn: JWT_EXPIRES_IN_SECONDS,
+      expiresIn: opts.expiresInSeconds,
     });
   }
 

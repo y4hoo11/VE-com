@@ -4,13 +4,11 @@
 //   taskId が null のときは、タスクではない単発の移動（GOTO / RETURN_HOME）の結果（command・goal が付く）
 // MQTT の受信（shared/mqttInbox.ts。車両ごとに1列）は、ここを呼ぶだけ（main/server.ts でつなぐ）。
 // 受け取る（形を確かめて運行管理の型に直す）→ ユースケースを呼ぶ → イベントを送る。判断は持たない
-import { TaskStatus, isTaskPhase } from '@ve-con/domain';
+import { TaskStatus, isReportableProgressStatus, isTaskPhase } from '@ve-con/domain';
 import type { DispatchEventPublisher } from '../application/events';
 import type { TaskProgress } from '../application/taskProgress';
 
 export type TaskProgressReceiver = (vehicleId: string, message: Record<string, unknown>) => Promise<void>;
-
-const isTaskStatus = (s: unknown): s is TaskStatus => (Object.values(TaskStatus) as unknown[]).includes(s);
 
 export function makeTaskProgressReceiver({ progress, events }: { progress: TaskProgress; events: DispatchEventPublisher }): TaskProgressReceiver {
   return async (vehicleId, msg) => {
@@ -26,15 +24,21 @@ export function makeTaskProgressReceiver({ progress, events }: { progress: TaskP
       return;
     }
 
+    // 状態が入っていない・知らない値・前に戻る状態は、無視して開発者向けの記録に残す（DISPATCH-078）
+    if (!isReportableProgressStatus(msg.status)) {
+      progress.unknownStatus({ vehicleId, taskId, status: typeof msg.status === 'string' ? msg.status : null });
+      return;
+    }
     const report = {
       vehicleId,
       taskId,
-      status: isTaskStatus(msg.status) ? msg.status : TaskStatus.IN_PROGRESS,
+      status: msg.status,
       phase: isTaskPhase(msg.phase) ? msg.phase : null,
       progress: typeof msg.progress === 'number' && Number.isFinite(msg.progress) ? Math.max(0, Math.min(100, msg.progress)) : null,
       message,
     };
     const accepted = await progress.accept(report);
+    if (accepted.kind === 'handled') events.publish(accepted.events);
     if (accepted.kind !== 'accepted') return;
     // 画面には毎回送る（進捗バー用）。DB に書く前に送る
     events.publish(accepted.events);

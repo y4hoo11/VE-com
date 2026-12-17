@@ -122,6 +122,12 @@ export interface VehicleLogView {
   timestamp: string;
 }
 
+/** 古い車両の記録を消す口（SETTINGS-103） */
+export interface VehicleLogCleaner {
+  /** その時刻より前の車両の記録を消し、消した件数を返す（削除した車両の記録も消す） */
+  deleteBefore(time: Date): Promise<number>;
+}
+
 export interface VehicleLogReader {
   /** 新しい順。条件に合う全件数も返す */
   list(query: VehicleLogQuery): Promise<{ logs: VehicleLogView[]; total: number }>;
@@ -142,8 +148,10 @@ export interface TestOnlineStore {
 
 /** 安全が覚えている異常の原因（安全のコンテキスト。main/ で渡す） */
 export interface EmergencyCauses {
-  /** 車両が異常以外を知らせた：原因を全部忘れる */
-  forgetAll(vehicleId: string): void;
+  /** 車両が異常以外を知らせた：自動で戻る原因を忘れる（解除の操作が要る原因は、解除されるまで残す。FLEET-003・009） */
+  forgetRecovered(vehicleId: string): void;
+  /** 解除の操作が要る原因を覚えているか（FLEET-009） */
+  hasLatched(vehicleId: string): boolean;
 }
 
 /** 車両の記録に残す出来事（文は fleet-monitoring/wording.ts） */
@@ -152,7 +160,8 @@ export type FleetLogEvent =
   | { kind: 'PC1_DISCONNECTED' }
   | { kind: 'HEARTBEAT_LOST'; afterMs: number }
   | { kind: 'MAP_SWITCH'; level: 'INFO' | 'WARN' | 'ERROR'; state: string; mapId: unknown; reason: string | null; details: Record<string, unknown> }
-  | { kind: 'TEST_ONLINE'; online: boolean; actorName: string };
+  | { kind: 'TEST_ONLINE'; online: boolean; actorName: string }
+  | { kind: 'KEPT_IN_EMERGENCY'; vehicleName: string };
 
 /** 車両の記録（DB の vehicle_logs）に書く。画面への知らせは、ユースケースがイベントで送る */
 export interface FleetVehicleLog {

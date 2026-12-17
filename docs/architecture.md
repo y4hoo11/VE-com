@@ -162,12 +162,14 @@ MQTT と Socket.IO は、受信が入口、送信が出口と、両方に出て�
   | やりかけの移動（地点へ移動など） | `fleet-monitoring/outbound/inMemoryStores.ts` の `InMemoryPendingMoves`（`main/shared.ts` で1つ作り、安全と運行管理も読む） | 消える |
   | 進捗の前回の値（同じ内容を何度も書かないため） | `dispatch/application/taskProgress.ts` | 消える。次の進捗をもう一度書く |
   | 自動割り当ての待ちの理由 | `dispatch/inbound/autoDispatchScheduler.ts` | 消える。次の見回りで作り直す |
+  | 受け取りが確かめられず割り当て待ちに戻したタスクと、戻した時刻（DISPATCH-028・029） | `dispatch/application/assignAck.ts` | 消える。そのあとその車両から届く進捗は、担当でない車両の進捗として無視し、開発者向けの記録に警告を残す（DISPATCH-076）。戻すかどうか（DISPATCH-027）は DB の履歴の時刻で決めるので、消えない |
+  | 取り消し・手で完了・失敗にして中止の命令を送ったタスクと、送った時刻・中止の知らせが届いたか（DISPATCH-039〜042・105〜107。1 時間で忘れる） | `dispatch/application/cancelAck.ts` | 消える。そのあとその車両から届く実行中・取り消し済みの進捗は、終わったタスクの進捗として黙って無視する（届いていない警告も出ない）。取り消したあとの完了の知らせ（DISPATCH-043）は DB だけで決めるので、消えても完了にする |
   | 緊急停止のラッチ | `safety/outbound/inMemoryEmergencyCauses.ts`（覚え方は `safety/application/emergencyLatch.ts`） | ログの文字列から一部を戻す（上の表の問題。#63 で SAFETY-001〜004 が @ready になった：再起動しても時間がたっても、解除されるまで覚えておく） |
-  | 地点の一覧 | `map/outbound/yamlWaypointFiles.ts` | ファイルから読み直す |
+  | 地点の一覧 | DB に持つ地点（管理者が直した地図）は `map/application/waypointEditing.ts`、まだ直していない地図は `map/outbound/yamlWaypointFiles.ts` | 起動のときに DB から読み直す（地点を引くのは同期なので、DB の中身を覚えておく。spec/map/waypoint-editing.feature）。読めなければ、読めるまで 5 秒ごとに読み直す（`map/inbound/waypointReloadWatcher.ts`。MAP-103）。ファイルは読み直す |
   | 【仮】テスト用に手動でオンラインにした車両 | `fleet-monitoring/outbound/inMemoryStores.ts` の `InMemoryTestOnline` | 消える。その車両は telemetry が無ければオフラインになる |
   | MQTT の受信の列（まだ処理していないメッセージ） | `shared/mqttInbox.ts`・`shared/keyedSerialQueue.ts` | 消える（たまっていた分は処理されない） |
 
-  メモリの状態のほかにも、2つ動かすと困ることがある：見回り（オフライン検知・自動割り当て・手動操縦のタイムアウト）のタイマーが両方で走る。自動割り当ての「今走っている」の排他がプロセスごと。画面への通知（Socket.IO）が、同じプロセスにつながった画面にしか届かない。MQTT の受信を両方が処理する
+  メモリの状態のほかにも、2つ動かすと困ることがある：見回り（オフライン検知・自動割り当て・割り当てと中止の受け取り・手動操縦のタイムアウト）のタイマーが両方で走る。自動割り当ての「今走っている」の排他がプロセスごと。画面への通知（Socket.IO）が、同じプロセスにつながった画面にしか届かない。MQTT の受信を両方が処理する
 
   このうち、消えてよいものと DB に移すものを決める（手動操縦の占有・やりかけの移動・緊急停止のラッチは動きが変わるので、人間に確認する。README の 9章）
 
@@ -211,15 +213,139 @@ frontend には、全従業員がそれぞれの端末から入る。**送った
 |---|---|---|
 | 置き場所 | DB（`VehicleLog`・`TaskHistory`） | サーバーのコンソール・ログファイル |
 | 読む人 | オペレーター・現場の担当・保守の担当（画面で見る） | 開発者 |
-| 目的 | 何が起きたかを知り、現場で対応する | 不具合の原因を調べる |
+| 目的 | 何が起きたかを知り、現場で対応する。あとから、欠陥が無かったことを示す | 不具合の原因を調べる。車両の記録に入らないトラブル（`docs/troubles.md`）では、あとから欠陥が無かったことを示す |
 | 言葉 | 画面の言葉（`spec/glossary.md`）。frontend が文にする | 技術の語のまま |
 | 画面に返すか | 返す（入口の出し方の関数を通す。11.3） | 返さない |
 
-- **車両の記録・タスクの履歴は、コードと値で保存する**（例: `{ level: 'WARN', code: 'DISCONNECTED', vehicleId: 'AGV-01' }`）。frontend が言葉の表で文にする。言葉を変えても、古い記録まで今の言葉で出る
+- **車両の記録・タスクの履歴は、コードと値で保存する**（例: `{ level: 'WARN', code: 'HEARTBEAT_LOST', vehicleId: 'AGV-01' }`）。frontend が言葉の表で文にする。言葉を変えても、古い記録まで今の言葉で出る
 - **技術の詳細は、別に持つ。** 部品の名前（ESP32・LiDAR など）、車両が付けてくる説明の文、内部のコードは、記録の「技術の詳細」に入れる。保守に必要なため捨てない
 - **技術の詳細は、役割で見せる相手を絞る。** 管理者（保守の役割を作るなら、その役割も）にだけ返す。オペレーター・閲覧者には返さない。入口の出し方の関数で外し、単体テストで固定する（11.3）
 - 開発者向けの記録にも、パスワード・鍵・トークンは書かない
 - 今は、車両の記録・タスクの履歴を文のまま保存している。リファクタリングで、コード・値・技術の詳細を保存する形に変える（**DB の形の変更なので、チームへの連絡が要る**）。それより前の記録は、文のまま表示する
+
+### 11.5 開発者向けの記録の形
+
+（2026-12-07 の案。書き先と口の形は 2026-12-08 に人間が決めた。どのトラブルを記録するかは `docs/troubles.md`）
+
+開発者向けの記録は、**ファイルには1件を1行の JSON で書く**。あとから、時刻・車両・タスク・出来事の種類で絞り込めるようにするため。標準出力には、同じ中身を人が読める1行で出す（開発中にターミナルで読むため。絞り込みにはファイルを使う）。ただし、DB につながらないあいだの失敗は、標準出力では短くする（下の「DB につながらないあいだの標準出力」）。
+
+```json
+{"time":"2026-12-07T10:00:00.123+09:00","level":"warn","event":"HEARTBEAT_LOST","context":"fleet-monitoring","vehicleId":"AGV-01","msg":"AGV-01 の定期報告が 5 秒届いていないので、通信断にした"}
+```
+
+| 項目 | 中身 | 必ず入れるか |
+|---|---|---|
+| `time` | 書いた時刻。ISO 8601、ミリ秒と時差付き | 必ず |
+| `level` | `error`・`warn`・`info` のどれか（下の表） | 必ず |
+| `event` | 出来事の種類。英大文字と `_`。車両の記録にも残す出来事は、車両の記録と同じコードにする | 必ず |
+| `context` | どのコンテキストが書いたか（`dispatch`・`safety` など。10章） | 必ず |
+| `vehicleId`・`taskId`・`userId` | 関わる車両・タスク・利用者 | 関わるときは必ず |
+| `msg` | 何が起きたかを日本語で1文。技術の語のままでよい | 必ず |
+| `err` | 例外の名前・文・スタック | 例外があるとき |
+| `detail` | そのほかの値 | 任意 |
+
+`level` の分け方：
+
+| level | 当てはまるもの | 例 |
+|---|---|---|
+| `error` | 人が手を入れないと直らない | DB につながらない、地点のファイルを読めない |
+| `warn` | 運行管理システムが受け流したが、続くなら人が見る | 担当でない車両からの進捗を無視した、知らせの処理が時間切れになった |
+| `info` | 状態が変わった・起動した・止まった | 起動した、車両が通信断から戻った、タスクを割り当てた |
+
+車両の記録にも残す出来事は、車両の記録と同じ重さにする（たとえば、通信断になった `HEARTBEAT_LOST` は、車両の記録で警告なので `warn`）。
+
+決まり：
+
+- `console` に直に書かない。`shared/application/logger.ts` の口を通す（テストで、何が書かれたかを確かめられるようにするため）。ESLint の `no-console` で止める
+- 同じ出来事は、どこで書いても同じ `event` にする。`msg` の言い回しで探さない
+- パスワード・鍵・トークン・ログインの要求の中身は書かない（11.4）
+- 仕様（`.feature`）には、開発者向けの記録の文を書かない。外から分かるのが記録だけの場面では、「開発者向けの記録に `event` が残る」とだけ書く
+- 開発者向けの記録は、全部を標準出力とファイルの両方に書く（標準出力だけは、DB につながらないあいだの失敗を短くする。下の「DB につながらないあいだの標準出力」）。ファイルは設定「ログの保存期間」を過ぎたら消す。それ以上の管理の仕組みは作らない（`docs/troubles.md` の「集め方」）。車両の記録に入らないトラブルでは、この記録で欠陥が無かったことを示す
+- ログインの失敗には、実在する利用者のときだけ `userId` を書く。打たれた名前は書かない（パスワードを名前の欄に打ち間違えることがあるため）
+
+口と書き先：
+
+```ts
+// shared/application/logger.ts
+export interface LogEntry {
+  event: LogEvent; // shared/application/logEvents.ts の一覧から選ぶ
+  msg: string;
+  vehicleId?: string;
+  taskId?: string;
+  userId?: string;
+  err?: unknown;
+  detail?: Record<string, unknown>;
+}
+export interface Logger {
+  info(entry: LogEntry): void;
+  warn(entry: LogEntry): void;
+  error(entry: LogEntry): void;
+}
+```
+
+| 決めたこと | ほかにあり得た案 | 理由 |
+|---|---|---|
+| `event` は一覧（`logEvents.ts`）から選ぶ型にする | 自由な文字列 | 打ち間違えると、同じ出来事が別の `event` に分かれる。一覧の型なら、型のチェックで止まる |
+| `context` を付けた口は、コンテキストごとの `log.ts`（`src/dispatch/log.ts` など。`src/shared/log.ts` は shared と main の分）が1つずつ作る。入口・出口はそこから import し、application には main がそれを渡す（2026-12-08 に人間が決めた） | 書く側で毎回 `loggerFor('dispatch')` と書く。main から全部に渡す | コンテキストの名前を書くのが、コンテキストごとに1か所になる。ほかのコンテキストの `log.ts` を使ったり、`loggerFor` を直接使ったりしたら、依存のチェック（`log-only-own-context`・`context-log-via-log-ts`。CI で回る）で止まる。main から全部に渡すより、入口・出口の作り方を変えずに済む |
+| ファイルは日ごとに分ける（`backend/logs/backend-2026-12-08.jsonl`。置き場所は環境変数 `LOG_DIR` で変えられる） | 1本にし、大きさで分ける | 保存期間を過ぎたら、日付で選んでファイルごと消すだけで済む |
+| 1件ずつ書き終えてから次へ進む（同期） | ためて、まとめて書く | 運行管理システムが落ちる直前の行まで残り、止まった時刻（`docs/troubles.md` の T-03）を示しやすい。定期報告は記録しないので件数は少なく、運行を待たせない |
+| 自前で書く | pino などのライブラリ | 形はこの節で決まっていて、日ごとのファイルと保存期間で消すだけなら短く書ける。依存も増えない |
+
+- 古いファイルは、日付が替わってその日の最初の記録を書いたときに消す（消すためのタイマーは持たない。ずっと動かし続けても1日1回、日付が替わった直後に走る。SETTINGS-118）。日数は、main が設定「ログの保存期間」を読む関数を渡す。記録を書く処理は、消し終わるのを待たない
+- ファイルに書けないとき（ディスクが埋まったなど）は、標準出力にだけ出して続ける。記録のせいで運行を止めない
+- **同じ失敗（例外の付いた記録）の繰り返しは、書き先で1分ごとにまとめる**（2026-12-08 に人間が決めた）。同じ失敗とは、重さ・コンテキスト・`event`・車両・タスク・利用者・`msg`・例外の文・`detail` が全部同じもの。最初の1件は全部書き、続くあいだは1分ごとに、同じ `event` で `detail` に `repeated`・`from`・`to`（何回・いつからいつまで）を足した1行だけ書く（利用者・例外の名前と文も残す。スタックは最初の1件だけ）。1分間1回も起きなければまとめるのをやめ、次はまた最初の1件として書く。**例外の付いていない記録（緊急停止・命令を送ったこと・状態の変化など）は、まとめずに毎回書く**（2件目の緊急停止を取りこぼさないため）。止まるとき（終わった・落ちた）は、まとめた分を書いてから止まる。DB が止まったときに、定期報告の失敗などでファイルが埋まらないようにしつつ、途中で落ちても、最後の行から1分以内の幅で、いつまで続いたかを示せるようにするため
+- `err` は、名前・文・コード（あれば）・スタックにして書く
+
+#### DB につながらないあいだの標準出力
+
+（2026-12-13 に人間が決めた。`shared/outbound/jsonLineLogger.ts`）
+
+DB が起動する前に運行管理システムを起動すると、見回りや地図の読み込みが、それぞれスタック付きで同じ原因の失敗を書く。ターミナルが埋まり、ほかの記録が読めなくなるので、標準出力でだけ短くする。**ファイルには、今までどおり全部をスタック付きで書く。**
+
+対象は、例外の文が次のどちらかを表す記録だけにする。パスワードの間違い・テーブルが無いなど、待っても直らない DB の失敗は、今までどおり全部を標準出力に出す。
+
+- DB のサーバーに届かない（`Can't reach database server`）
+- DB が起動・停止の途中（`the database system is starting up`・`is shutting down`・`is not yet accepting connections`）
+
+| 対象の記録 | 標準出力 |
+|---|---|
+| 下の1つ以外（見回り・API の失敗・起動のときに地点を読めなかった `DB_UNREACHABLE` など） | 1件ずつは出さない。代わりに「DB につながらない」という知らせを1行出す。続くあいだは、多くても1分に1行 |
+| `safety` の記録（緊急停止の処理の失敗など） | スタックを省いた1行で出す。安全に関わる失敗を隠さないため |
+
+- 知らせの行には、原因（DB が起動しているかを確かめること）と、詳しい記録のファイルの場所を書く
+- 対象の記録について「同じ記録が N 回続いた」とまとめた行は、ファイルにだけ書く。DB がつながったあとに遅れて出て、まだ切れているように見えるため
+- ファイルに書けないとき・書き始める前は、短くせず、全部を標準出力に出す。記録がどこにも残らなくなるのを防ぐため
+
+起動したときの例：
+
+```text
+17:44:08.069 ERROR DB につながらない（Docker の postgres が起動しているか確かめる。詳しい記録: C:\…\backend\logs\backend-2026-12-12.jsonl）
+17:44:08.084 INFO shared SERVER_STARTED 配車サーバが起動した（URL: http://localhost:3001、API: http://localhost:3001/api） {"port":3001}
+```
+
+### 11.6 数と、生きているかの確かめ方
+
+（2026-12-08 の案。人間がまだ決めていない。何を数えるかは `docs/troubles.md` の「気づく・数える」）
+
+数は、開発を速くするためのもの。欠陥が無かったことを示すのは記録（11.4・11.5）で、数ではない。なので優先度は低で、記録を足したあとに入れる。
+
+運行管理システムは工場の PC 1台で動くので、**道具を足さず、自前で軽く持つ**。あとで OpenTelemetry などの道具に移せるよう、数の名前はその決まり（小文字と `.`、単位は名前の外）に合わせる。
+
+- **数の元は、開発者向けの記録（11.5）にする**。数えたい出来事は、必ず `event` 付きで記録に書く。記録をファイルに残せば、再起動で消えた数も、あとから記録から数え直せる。同じ失敗の繰り返しは1分ごとにまとめて書く（11.5）ので、記録の行の数ではなく、まとめた行の `detail.repeated` を足して数える（まとめていない行は1回）
+- **今の数は、運行管理システムの中にも持つ**。起動してからの数を持ち、管理者だけが読める口（`/api/metrics`）で JSON にして返す。再起動すると 0 に戻る（起動した時刻も一緒に返す。起動した時刻は、今 `/api/version` が返している `SERVER_INFO.startedAt` を使い回す）
+- **`/api/health` は、生きているかだけを返す**。誰でも呼べるので、数や車両の ID は返さない。今返している「DB・中継につながるか」のままにする。外から見張る仕組みを入れるなら、その仕組みがこれを呼ぶ
+
+| 名前 | 中身 | 単位 | トラブル |
+|---|---|---|---|
+| `mqtt.disconnects` | 中継から切れた回数 | 回 | T-05 |
+| `mqtt.disconnected.duration` | 中継から切れていた長さの合計 | 秒 | T-05 |
+| `db.errors` | DB の操作が失敗した回数 | 回 | T-06 |
+| `inbound.timeouts` | 車両からの知らせの処理が時間切れになった回数（車両ごと） | 回 | T-12 |
+| `inbound.duration` | 車両からの知らせ1件の処理にかかった時間（直近の最大と平均） | ミリ秒 | T-12 |
+| `waypoints.loaded` | 読んだ地点の数と、最後に読めた時刻 | 件 | T-13 |
+| `auth.login.failures` | ログインの失敗の回数（合計。名前は入れない） | 回 | T-14 |
+
+T-08（進まないタスク）と T-18（記録の量）は、何分・何件でおかしいとするかが決まってから足す。
 
 ## 12. ディレクトリ構成（TypeScript 側）
 
@@ -283,12 +409,12 @@ frontend/src/
 | domain（遠隔操作） | `packages/domain/src/remote-operation/` | `manualDrive.ts`（速さの上限、占有 `occupiedBy`、操縦してよいか `decideDrive`、タイムアウト `decideDriveTimeout`）、`vehicleCommand.ts`（命令を読む `readVehicleCommand`、送ってよいか `decideVehicleCommand`） |
 | application・出口・入口（遠隔操作） | `backend/src/remote-operation/` | application：`manualDrive.ts`（手動操縦。時計のポートでタイムアウトを決める）、`sendVehicleCommand.ts`、`ports.ts`・`events.ts`。出口：`mqttRemoteCommands.ts`（QoS 0 のまま）、`prismaRemoteVehicles.ts`、`inMemoryDriveSessions.ts`、`remoteVehicleLog.ts`。入口：`socketHandlers.ts`（vehicle_command・manual_drive_start・manual_drive・manual_drive_end・切断）、`manualDriveWatcher.ts`（0.2 秒ごとの見回り）、`presenters.ts` |
 | 起動（安全・車両の状態監視・遠隔操作） | `backend/src/main/` | `safety.ts`・`fleetMonitoring.ts`・`remoteOperation.ts`（組み立て）、`shared.ts`（分け合う出口：車両の記録の書き手・やりかけの移動）、`eventBus.ts`。`server.ts` が Socket.IO の命令と MQTT の受信を各コンテキストの入口につなぐ |
-| domain（設定と承認） | `packages/domain/src/settings/` | `settingItems.ts`（設定項目の一覧 `SETTING_ITEMS`・今の値 `settingValues`・電池のしきい値 `opsSettings`・使う地図・自動割り当ての ON/OFF）、`validation.ts`（値のチェック。電池の順番は今の値を引数で受ける）、`approvals.ts`（承認の数 `approvalsNeeded`、申請・承認・取り下げ・反映・直接の変更の判断、申請の状態の名前）。backend の今の中身のまま（frontend との食い違いは 12.1） |
+| domain（設定と承認） | `packages/domain/src/settings/` | `settingItems.ts`（設定項目の一覧 `SETTING_ITEMS`・今の値 `settingValues`・電池のしきい値 `opsSettings`・使う地図・自動割り当ての ON/OFF）、`validation.ts`（値のチェック。電池の順番は今の値を引数で受ける。画面とデモも使う）、`approvals.ts`（承認の数 `approvalsNeeded`、申請・承認・取り下げ・反映・直接の変更の判断、申請の状態の名前）。承認の数は frontend との食い違いが残る（12.1） |
 | application・出口・入口（設定と承認） | `backend/src/settings/` | application：`settingsQueries.ts`（今の値・申請の一覧。ほかのコンテキストの問い合わせ口）、`submitChangeRequest.ts`・`reviewChangeRequest.ts`・`withdrawChangeRequest.ts`・`applyChangeRequest.ts`・`changeSettingDirectly.ts`、`settingChanges.ts`（値のチェックと書いたあとのイベント）、`ports.ts`・`events.ts`。出口：`prismaSettings.ts`（DB のキーの表もここ）、`socketSettingsNotifier.ts`。入口：`httpHandlers.ts`（/api/settings・/api/change-requests）、`presenters.ts`。文は `wording.ts` |
 | domain・application・出口・入口（地図） | `packages/domain/src/map/`・`backend/src/map/` | domain：`mapId.ts`・`waypoints.ts`。application：`waypointQueries.ts`（地点名 → 座標。運行管理が使う）、`distributeActiveMap.ts`（使う地図を配る）。出口：`yamlWaypointFiles.ts`（地点のファイルの読み込みと読み直し）、`mqttMapPublisher.ts`（QoS 1・retain）。入口：`activeMapPublishing.ts`（MQTT につながるたびに配る） |
 | application・出口・入口（認証） | `backend/src/auth/` | 汎用なので domain は作らない（10章）。application：`login.ts`（ログイン・トークンの確認 `makeAuthenticate`）、`manageUsers.ts`、`userInput.ts`（利用者の値のルール）、`ports.ts`。出口：`prismaUsers.ts`、`bcryptPasswords.ts`、`jwtTokens.ts`、`inMemoryLoginSessions.ts`、`authConfig.ts`。入口：`httpHandlers.ts`、`middleware.ts`（`requireAuth`・`requireRole`）。文は `wording.ts` |
 | 起動（設定と承認・地図・認証） | `backend/src/main/` | `settings.ts`・`map.ts`・`auth.ts`。向きは 設定と承認 ← 地図 ← 運行管理（設定の値・地点を関数で渡す）、遠隔操作 ← 認証（手動操縦中か） |
-| 共通 | `backend/src/shared/` | `application/`：`unitOfWork.ts`・`clock.ts`・`logger.ts`・`vehicleLog.ts`（ポート）。`outbound/`：`prismaUnitOfWork.ts`・`systemClock.ts`・`consoleLogger.ts`・`prismaVehicleLogWriter.ts`（実装。車両の記録の画面への知らせ log:new もここ）。`socketServer.ts`（Socket.IO のサーバーと認証。確かめ方は main/ から渡す）、`mqttInbox.ts`・`keyedSerialQueue.ts`（MQTT の受信。車両ごとに1列）、`systemStatus.ts`（接続状態の知らせ）、`httpParams.ts`。全コンテキストで使う |
+| 共通 | `backend/src/shared/` | `application/`：`unitOfWork.ts`・`clock.ts`・`logger.ts`・`vehicleLog.ts`（ポート）、`logEvents.ts`（開発者向けの記録の出来事の種類の一覧）。`outbound/`：`prismaUnitOfWork.ts`・`systemClock.ts`・`jsonLineLogger.ts`・`logging.ts`（開発者向けの記録の書き先。11.5）・`logEntries.ts`（API・画面の命令が失敗したときの記録の中身を作る）・`prismaVehicleLogWriter.ts`（実装。車両の記録の画面への知らせ log:new もここ）。`log.ts`（shared と main の開発者向けの記録の口。各コンテキストにも `log.ts` を1つずつ置く。11.5）、`socketServer.ts`（Socket.IO のサーバーと認証。確かめ方は main/ から渡す）、`mqttInbox.ts`・`keyedSerialQueue.ts`（MQTT の受信。車両ごとに1列）、`systemStatus.ts`（接続状態の知らせ）、`httpParams.ts`。全コンテキストで使う |
 
 - **言葉の表は仮置き**：domain と application はコードで返し、`backend/src/dispatch/wording.ts` が今までと同じ日本語の文にする（応答・履歴・車両の記録）。frontend へ移すのは、応答と DB の形が変わるので別の PR（11章・12.0）
 - 層に分けていないもの：backend には無い（frontend の model・ui はまだ）
@@ -316,10 +442,9 @@ frontend/src/
 
 今は同じルールが複数の場所にあり、しかも中身が食い違っている。
 
-- 設定項目の一覧（ラベル・ランク・範囲）が `packages/domain/src/settings/settingItems.ts`（backend が使う）と `frontend/src/shared/store/data.ts` の両方にある
-- 値のチェックが3か所にある（backend の `checkSettingValue`（domain）、frontend の `valueError`、デモの `checkValue`）。画面の入力チェック（`valueError`）には「割り当てない残量はバッテリー警告のしきい値より小さい」の確認がない
+- **済み（SETTINGS-065）**：設定項目の一覧（ラベル・ランク・既定値・範囲）と値のチェックは、domain の `SETTING_ITEMS`・`checkSettingValue`・`checkBatteryOrder` を backend・画面・デモが使う。画面の `frontend/src/shared/store/data.ts` は、domain の表に画面だけが使うこと（単位・刻み・入力のしかた）を足して作る。断る文は、backend の `settings/wording.ts` と画面の `shared/store/settingValue.ts` に同じ文を置く（文は共有しない。下の方針）
 - 承認の数のルールが `approvalsNeeded`（domain。backend が使う）と `needApprovals`（frontend）の両方にある
-- 緊急停止の原因の分類が3か所にある。backend（`packages/domain/src/safety/emergency.ts` の `RECOVERABLE_EMERGENCY_CODES`。frontend はまだ使っていない）と frontend の `VehicleDetail.tsx` の `RECOVERABLE` は「自動で戻る原因」の一覧で、frontend の `data.ts` の `LATCHED` は反対の「ラッチする原因」の一覧
+- **済み（SAFETY-020・FLEET-009）**：緊急停止の原因の分類は、domain の `RECOVERABLE_EMERGENCY_CODES`・`isRecoverableEmergencyCode`（自動で戻る原因 8 つ）を backend と画面（`VehicleDetail.tsx`・`store.ts`）が使う。一覧に無い原因は、解除の操作が要る側に倒す
 
 方針：
 
@@ -471,8 +596,8 @@ frontend/src/
 ### 16.1 シナリオのテスト（backend）
 
 - **外の窓口だけを通す。** 画面の代わりに HTTP の API を呼び（画面からの命令と画面への知らせは Socket.IO）、車両の代わりに MQTT のメッセージを送り、結果は API の応答・車両に届いた命令・画面への知らせ・DB で確かめる。中の部品（`mqttInbox`・application のユースケースなど）を `vi.mock` しない。差し替えてよいのは時計くらい（下）
-- **今の範囲**：`spec/dispatch/` の `@done` のシナリオは、DISPATCH-020（時間が条件。下の「時計」）を除いて全部ここにある（`backend/test/scenarios/dispatch/`）。前のテスト（`taskController.*.test.ts`・`dispatchService.test.ts`・`taskProgressService.test.ts` と、本物の DB を使う `*.db.test.ts`・`npm run test:db`）は、ここに移して消した。`spec/fleet-monitoring/` の @未確認 のシナリオ（5秒の境目は domain の単体テスト。@ready のシナリオの ID は付けない。今の動きが仕様と違うことがあるため）と、シナリオの無い安全・状態監視・遠隔操作の今の動き（名前は「（今の動き）〜」）も、層に分ける前にここに書いた（`fleet-monitoring/`・`safety/`・`remote-operation/`・`settings/`）。時間を待つもの（手動操縦の 0.6 秒・3分のタイムアウト）は、application の単体テスト（偽の時計。`remote-operation/application/remoteOperation.test.ts`）で確かめる
-- **本物の DB とブローカー。** `backend/test/support/globalSetup.ts` が、Testcontainers で使い捨ての PostgreSQL（postgres:15-alpine）と Mosquitto（eclipse-mosquitto:2）を立て、`prisma migrate deploy` を流す。接続先は `setupEnv.ts` が環境変数に入れる。開発用の DB には触れない。backend は dotenv で `backend/.env` も読むが、`backend/.env.example` にある値は全部 `setupEnv.ts` が決めて入れる（dotenv は、すでにある値を上書きしない）ので、手元の `.env` の値はテストに混ざらない。値を足したら、両方に足す。地点は本物のファイル（`edge_ai/ros2_ws/src/agv_navigation/config`。demo_map には地図ごとのファイルが無いので、共通の `waypoints.yaml`）を読む（`setupEnv.ts` の `WAYPOINTS_DIR`）。テスト用の地点のファイルは置かない。シナリオの座標（Dock-A (-3, -0.8)・Dock-B (0, -4)・Station-1 (2.25, 1) など）は、本物の demo_map の地点に合わせて書く
+- **今の範囲**：`spec/dispatch/` の `@done` のシナリオは、DISPATCH-020（時間が条件。下の「時計」）を除いて全部ここにある（`backend/test/scenarios/dispatch/`）。前のテスト（`taskController.*.test.ts`・`dispatchService.test.ts`・`taskProgressService.test.ts` と、本物の DB を使う `*.db.test.ts`・`npm run test:db`）は、ここに移して消した。`spec/fleet-monitoring/` の @未確認 のシナリオ（5秒の境目は domain の単体テスト。@ready のシナリオの ID は付けない。今の動きが仕様と違うことがあるため）と、シナリオの無い安全・状態監視・遠隔操作の今の動き（名前は「（今の動き）〜」）も、層に分ける前にここに書いた（`fleet-monitoring/`・`safety/`・`remote-operation/`・`settings/`）。`spec/fleet-monitoring/vehicle-management.feature` の @done のシナリオは `fleet-monitoring/vehicle-management.test.ts` にある（FLEET-068 だけは、今の動きのテストに ID を付けた `fleet-monitoring/vehicles-api.test.ts`。端末の側で出す文だけは frontend の単体テスト。FLEET-064 の「〜を保存しました」は `frontend/src/shared/store/vehicleSave.test.ts`、FLEET-068 の「【テスト】〜をオンラインにしました」は `frontend/src/shared/store/testOnline.test.ts`）。時間を待つもの（手動操縦の 0.6 秒・3分のタイムアウト）は、application の単体テスト（偽の時計。`remote-operation/application/remoteOperation.test.ts`）で確かめる
+- **本物の DB とブローカー。** `backend/test/support/globalSetup.ts` が、Testcontainers で使い捨ての PostgreSQL（postgres:15-alpine）と Mosquitto（eclipse-mosquitto:2）を立て、`prisma migrate deploy` を流す。接続先は `setupEnv.ts` が環境変数に入れる。開発用の DB には触れない。backend は dotenv で `backend/.env` も読むが、`backend/.env.example` にある値は全部 `setupEnv.ts` が決めて入れる（dotenv は、すでにある値を上書きしない）ので、手元の `.env` の値はテストに混ざらない。値を足したら、両方に足す。地点は本物のファイル（`edge_ai/ros2_ws/src/agv_navigation/config/waypoints/<地図名>.yaml`）を読む（`setupEnv.ts` の `WAYPOINTS_DIR`）。テスト用の地点のファイルは置かない。シナリオの座標（Dock-A (-3, -0.8)・Dock-B (0, -4)・Station-1 (2.25, 1) など）は、本物の demo_map の地点に合わせて書く
 - **置き場所**：`backend/test/scenarios/<コンテキスト>/<feature の名前>.test.ts`（例：`dispatch/cancel-task.test.ts`）。テストの名前にシナリオの ID を入れる。Scenario Outline は `test.each` で例の行ごとに回す。仕様のシナリオに無い不変の性質（ロックの順番でデッドロックしない など）は、別のファイル（例：`dispatch/lock-order.test.ts`）に、ID を付けずに「（不変）…」の名前で置く
 - **道具**（`backend/test/support`。`index.ts` からまとめて読み込む）
   - `setupScenario()`：ファイルの先頭で1回呼ぶ。本物の backend（`src/main/server.ts`。本番の `app.ts` と同じ組み立て）を空いているポートで立てる。テストごとに DB を空にする。backend がメモリに持つ状態（11.1 の表）は、同じファイルの中では残る
@@ -481,6 +606,7 @@ frontend/src/
   - `eventually(() => expect(…))`：条件がそろうまで待つ（backend が MQTT のメッセージを処理し終わるのを待つときなど）。決まった時間だけ眠る書き方はしない
   - `world.openScreen(client)`：画面の代わり（`screen.ts`）。その利用者のトークンで Socket.IO につなぐ。`emit('manual_emergency_stop', { vehicleId })` のように画面からの命令を送って返事を受け取り、backend が画面へ送る知らせ（`task:progress` など）を `eventsNamed`・`waitForEvent` で見る。テストが終わると切る
   - `world.flushCommands(operator)`：「車両に何も送られない」を確かめるための印（`flush.ts`）。backend がここまでに送った命令が全部 `world.vehicles` に届くまで待つ（印の車両とタスク。ID は `flush` で始まる）。そのあとで `commandsFor` を見る
+  - `world.devLog.records()`：backend が書いた開発者向けの記録（`devLog.ts`。11.5）。このテストが始まってからの分を、1行 JSON の形（`event`・`level`・`vehicleId` など）で返す。backend を立てる前に使い捨てのフォルダへ記録のファイルを書き始めさせ（本番は `backend/logs`）、そのファイルを読む。「記録に `TASK_PROGRESS_IGNORED` が残る」を確かめるときに使う
   - `givenVehicle`・`givenTask`・`givenSetting`・`testDb()`：前提のデータを作る・DB を確かめる。`givenVehicle` は最後の telemetry を今にし（しないと、オフライン検知が5秒で OFFLINE にする）、今いる地図を demo_map にする。「最後の定期報告から 3001 ミリ秒」のような条件は、時間を待たずに `lastHeartbeat` で作る
   - `lockRow(table, id)`・`holdLock(take)`・`waitForLockWaiters(pattern, count)`・`waitForStatementsDone(pattern)`：同時に起きる操作の順番を起こす（`locks.ts`。下の「同時に起きる場合」）。ロックを持ったまま落ちたテストの分は、`setupScenario` がテストごとに放す
 - **書き方**：自動割り当ては、API でタスクを作るとその場で走る。「自動割り当てが走る」は「今すぐ割り当て」（`POST /api/dispatch/auto/run`。走っている分が終わってから1回走り、終わってから応答する）で起こす。待ちの理由はタスク一覧（`GET /api/tasks` の `autoDispatchNote`）で見る。DB に書き込めないこと（DISPATCH-026）は、テスト用の DB にトリガーを置いて起こす

@@ -20,11 +20,42 @@ export interface CapturedMap {
   retained: boolean;
 }
 
+/** backend が送ったマーカーの位置の一覧（agv/config/markers/<地図名>。MAP-073） */
+export interface CapturedMarkers {
+  mapId: string;
+  revision: number;
+  markers: Record<string, unknown>[];
+  /** ブローカーが覚えていた分（つないだときに届く）なら true */
+  retained: boolean;
+}
+
+/** backend が送った地点の一覧（agv/config/waypoints/<地図名>。MAP-052） */
+export interface CapturedWaypoints {
+  mapId: string;
+  revision: number;
+  waypoints: Record<string, unknown>[];
+  retained: boolean;
+}
+
+/** backend が送った走行の設定（agv/config/driving。SETTINGS-064・108） */
+export interface CapturedDriving {
+  /** 最高速度 [m/s] */
+  maxSpeed: number;
+  /** 障害物検知で減速・停止を始める距離 [m] */
+  obstacleDistance: number;
+  retained: boolean;
+}
+
 export class FakeVehicles {
   /** backend が車両へ送った命令（届いた順） */
   readonly commands: CapturedCommand[] = [];
+  /** backend が送った走行の設定（届いた順） */
+  readonly drivings: CapturedDriving[] = [];
   /** backend が送った使う地図（届いた順） */
   readonly maps: CapturedMap[] = [];
+  /** backend が送ったマーカーの位置の一覧（届いた順） */
+  readonly markerLists: CapturedMarkers[] = [];
+  readonly waypointLists: CapturedWaypoints[] = [];
 
   private constructor(private readonly client: MqttClient) {
     client.on('message', (topic, payload, packet) => {
@@ -36,6 +67,11 @@ export class FakeVehicles {
         return;
       }
       if (topic === 'agv/config/map') this.maps.push({ mapId: String(body.mapId), retained: packet.retain });
+      else if (topic === 'agv/config/driving') this.drivings.push({ maxSpeed: Number(body.max_speed), obstacleDistance: Number(body.obstacle_distance), retained: packet.retain });
+      else if (topic.startsWith('agv/config/markers/'))
+        this.markerLists.push({ mapId: String(body.mapId), revision: Number(body.revision), markers: body.markers as Record<string, unknown>[], retained: packet.retain });
+      else if (topic.startsWith('agv/config/waypoints/'))
+        this.waypointLists.push({ mapId: String(body.mapId), revision: Number(body.revision), waypoints: body.waypoints as Record<string, unknown>[], retained: packet.retain });
       else if (parts.length === 3 && parts[2] === 'command') this.commands.push({ vehicleId: parts[1], payload: body });
     });
   }
@@ -47,7 +83,7 @@ export class FakeVehicles {
       reconnectPeriod: 0,
     });
     const vehicles = new FakeVehicles(client);
-    await client.subscribeAsync(['agv/+/command', 'agv/config/map'], { qos: 1 });
+    await client.subscribeAsync(['agv/+/command', 'agv/config/map', 'agv/config/markers/+', 'agv/config/waypoints/+', 'agv/config/driving'], { qos: 1 });
     return vehicles;
   }
 
@@ -105,10 +141,48 @@ export class FakeVehicles {
     );
   }
 
+  /** 条件に合うマーカーの位置の一覧が届くまで待って、それを返す */
+  async waitForMarkers(match: (list: CapturedMarkers) => boolean, timeout = 5000) {
+    return vi.waitFor(
+      () => {
+        const found = this.markerLists.find(match);
+        if (!found) throw new Error(`条件に合うマーカーの位置の一覧が届いていません。届いたもの: ${JSON.stringify(this.markerLists)}`);
+        return found;
+      },
+      { timeout, interval: 20 },
+    );
+  }
+
+  async waitForWaypoints(match: (list: CapturedWaypoints) => boolean, timeout = 5000) {
+    return vi.waitFor(
+      () => {
+        const found = this.waypointLists.find(match);
+        if (!found) throw new Error(`条件に合う地点の一覧が届いていません。届いたもの: ${JSON.stringify(this.waypointLists)}`);
+        return found;
+      },
+      { timeout, interval: 20 },
+    );
+  }
+
+  /** 条件に合う走行の設定が届くまで待って、それを返す */
+  async waitForDriving(match: (driving: CapturedDriving) => boolean, timeout = 5000) {
+    return vi.waitFor(
+      () => {
+        const found = this.drivings.find(match);
+        if (!found) throw new Error(`条件に合う走行の設定が届いていません。届いたもの: ${JSON.stringify(this.drivings)}`);
+        return found;
+      },
+      { timeout, interval: 20 },
+    );
+  }
+
   /** 捕まえた命令と地図を忘れる（テストごと） */
   clear() {
     this.commands.length = 0;
+    this.drivings.length = 0;
     this.maps.length = 0;
+    this.markerLists.length = 0;
+    this.waypointLists.length = 0;
   }
 
   async close() {

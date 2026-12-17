@@ -4,6 +4,7 @@
   cmd_vel          geometry_msgs/Twist   Nav2（velocity_smoother）からの速度指令
   scan             sensor_msgs/LaserScan 安全ガード用（rplidar_ros / lidar_node / sim_robot）
   emergency_stop   std_msgs/Bool         true = 緊急停止（ラッチ）, false = 解除（mqtt_bridge が出す）
+  agv/driving_config std_msgs/String(JSON) 運行管理システムの設定「障害物の距離」（ラッチ。mqtt_bridge が出す。SETTINGS-108）
 配信:
   odom             nav_msgs/Odometry     + TF odom→base_link
   imu/data         sensor_msgs/Imu       ESP32 の IMU（ヨー角・角速度）
@@ -33,8 +34,9 @@ from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
+from .driving_limits import parse_driving_limits
 from .robot_core import ROBOT_DEFAULTS, RobotCore, deep_merge
-from .ros_utils import EVENTS, LATCHED, SENSOR, declare_tree, json_msg, rpy_to_quat, set_quat
+from .ros_utils import EVENTS, LATCHED, SENSOR, declare_tree, json_msg, parse_json, rpy_to_quat, set_quat
 from .safety import CLEAR, ESTOP
 
 
@@ -65,6 +67,7 @@ class RobotBridgeBase(Node):
         self._esp_lost_reported = False
         self._us_reported = 0.0
         self._last_safety_key = None
+        self._autocal_seen = (0, 0, 0, True)   # ログに出した学習の回数（速さ前・後・舵角）とジャイロの向き
         self._last_safety_pub = 0.0
         self._scan_times: deque = deque(maxlen=20)
 
@@ -89,6 +92,11 @@ class RobotBridgeBase(Node):
         self.create_subscription(Twist, "cmd_vel", self._on_cmd_vel, 10)
         self.create_subscription(LaserScan, "scan", self._on_scan, SENSOR)
         self.create_subscription(Bool, "emergency_stop", self._on_estop_topic, LATCHED)
+        # 人が手で操縦している合図（drive_window・wasd_teleop・mission_manager の Web 操縦が出す）。
+        # 届いている間だけ、狭い所で「ゆっくり進む」を許す（Nav2 の自動運転では出ない）
+        self.create_subscription(Bool, "manual_drive", self._on_manual, 10)
+        # 運行管理システムの設定「障害物検知で減速・停止を始める距離」。届いたら robot.yaml の safety の値に代えて使う（SETTINGS-108）
+        self.create_subscription(String, "agv/driving_config", self._on_driving_config, LATCHED)
         self.create_service(Trigger, "zero_yaw", self._on_zero_yaw)
 
         rates = self.cfg["rates"]
@@ -144,6 +152,21 @@ class RobotBridgeBase(Node):
         now = time.time()
         self.core.set_scan(msg.ranges, msg.angle_min, msg.angle_increment, now)
         self._scan_times.append(now)
+
+    def _on_manual(self, msg: Bool) -> None:
+        if msg.data:
+            self.core.set_manual(time.time())
+
+    def _on_driving_config(self, msg: String) -> None:
+        limits = parse_driving_limits(parse_json(msg))
+        if limits is None:
+            self.get_logger().warn(f"障害物の距離の形が違うので使いません: {msg.data}")
+            return
+        g = self.core.guard
+        if g.stop_d == limits.obstacle_distance:
+            return
+        g.set_obstacle_distance(limits.obstacle_distance)
+        self.get_logger().info(f"障害物の距離を {limits.obstacle_distance} m にしました（止まる距離 {g.stop_d:.2f} m・減速を始める距離 {g.slow_d:.2f} m）")
 
     def _on_estop_topic(self, msg: Bool) -> None:
         if msg.data:
@@ -312,6 +335,7 @@ class RobotBridgeBase(Node):
             "state": state, "reason": reason, "latched": g.estop_latched, "code": g.estop_code,
             "front_mm": int((res.clearance if res else 5.0) * 1000),
             "steer": round(d.steer, 3) if d else 0.0, "throttle": round(d.throttle, 3) if d else 0.0,
+            "approach_mps": round(res.approach, 2) if res else 0.0,   # LiDAR で測った、物に近づく速さ
         }))
 
     def battery_percent(self) -> int | None:
@@ -357,4 +381,22 @@ class RobotBridgeBase(Node):
         if getattr(self.esp, "info", None):
             info["fw"] = ",".join(self.esp.info)
         info["odomDistance"] = round(self.core.odom.state.distance, 1)
+        gain = float(self.cfg["speed_model"]["gain_mps"])
+        ac = self.core.autocal.info(gain)
+        info["autocal"] = ac
+        self._log_autocal(ac)
         self.pub_info.publish(json_msg(info))
+
+    def _log_autocal(self, ac: dict) -> None:
+        """自動補正が新しく学習したら、ログに出す（robot.yaml に書くとよい値も）"""
+        seen = (ac["speedLearned"][0], ac["speedLearned"][1], ac["steerLearned"], ac["imuSignOk"])
+        if seen == self._autocal_seen:
+            return
+        if not ac["imuSignOk"] and self._autocal_seen[3]:
+            self.get_logger().warn("ジャイロの回る向きが LiDAR と逆です。ESP32 の imu_yaw_sign を反対（1 ↔ -1）にしてください")
+        if seen[:3] != self._autocal_seen[:3]:
+            self.get_logger().info(
+                f"自動補正: 速さ 前進×{ac['speedScaleFwd']} 後退×{ac['speedScaleRev']}（学習 {ac['speedLearned']} 回）"
+                f"  舵角 {ac['maxSteerDeg']}°（{ac['steerLearned']} 回）  → robot.yaml のおすすめ: "
+                f"gain_mps {ac['gainFwd']}" + (f"・max_steer_deg {ac['maxSteerDeg']}" if ac["maxSteerDeg"] else ""))
+        self._autocal_seen = seen

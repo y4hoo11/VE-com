@@ -7,11 +7,13 @@ export interface Waypoint {
   name: string;
   x: number;
   y: number;
+  /** 向き [度]（-180〜180）。決めなければ 0 */
+  thetaDeg: number;
   aliases: string[];
   charger: boolean;
 }
 
-type RawWaypoint = { name?: unknown; x?: unknown; y?: unknown; charger?: unknown; aliases?: unknown } | null;
+type RawWaypoint = { name?: unknown; x?: unknown; y?: unknown; theta_deg?: unknown; charger?: unknown; aliases?: unknown } | null;
 
 /**
  * 地点ファイルを読んだ中身（YAML を読んだだけで、形は決まっていない）から地点の一覧を作る。
@@ -24,7 +26,8 @@ export function readWaypoints(data: unknown): Waypoint[] {
     const x = Number(w?.x);
     const y = Number(w?.y);
     if (w == null || w.name == null || !Number.isFinite(x) || !Number.isFinite(y)) return [];
-    return [{ name: String(w.name), x, y, charger: Boolean(w.charger), aliases: Array.isArray(w.aliases) ? w.aliases.map(String) : [] }];
+    const theta = Number(w.theta_deg ?? 0);
+    return [{ name: String(w.name), x, y, thetaDeg: Number.isFinite(theta) ? theta : 0, charger: Boolean(w.charger), aliases: Array.isArray(w.aliases) ? w.aliases.map(String) : [] }];
   });
 }
 

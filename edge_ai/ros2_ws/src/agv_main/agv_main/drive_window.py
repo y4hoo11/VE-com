@@ -7,7 +7,7 @@
 ターミナルの WASD（wasd_teleop）と違い、ウィンドウは「押した」「離した」が正確に分かるので、
 W + A の同時押しができる。押している間だけ走る（離すと止まる）。
 
-    W / ↑     前進（押している間だけ）        S / ↓  後退（前進の 1.5 倍の速さ）
+    W / ↑     前進（押している間だけ）        S / ↓  後退（前進と同じ速さ。robot.yaml の reverse_scale）
     A / ←     ハンドル左                      D / →  ハンドル右
               押した瞬間に 10%、押している間に少しずつ切れる（最大 60%）。Shift を押しながらでいっぱいまで。
               離すとまっすぐに戻る（走るのはそのまま）
@@ -112,11 +112,12 @@ def main(argv=None) -> None:
 
     import rclpy
     from geometry_msgs.msg import Twist
-    from std_msgs.msg import String
+    from std_msgs.msg import Bool, String
 
     rclpy.init(args=ros_args)
     node = rclpy.create_node("drive_window")
     pub = node.create_publisher(Twist, args.topic, 10)
+    pub_manual = node.create_publisher(Bool, "manual_drive", 10)   # 人が操縦している合図（狭い所でゆっくり進めるため）
     info = {"safety": None, "robot": None, "safety_t": 0.0, "robot_t": 0.0}
 
     def on_safety(m):
@@ -205,6 +206,7 @@ def main(argv=None) -> None:
             m = Twist()
             m.linear.x, m.angular.z = v, w
             pub.publish(m)
+            pub_manual.publish(Bool(data=True))
             if not moving:
                 state["zeros_left"] -= 1
         # 表示
@@ -217,7 +219,8 @@ def main(argv=None) -> None:
         canvas.create_rectangle(min(x, 260), 4, max(x, 260), 24, fill="#4a8", width=0)
         pct = int(round(abs(st.steer) * 100))
         canvas.create_text(260, 14, text=("左 " if st.steer > 0.005 else "右 " if st.steer < -0.005 else "") + f"{pct}%")
-        lbl_speed.config(text=f"速さ {st.speed:.2f} m/s（後退 {st.speed * REVERSE_GAIN:.2f}）   + / - で変える")
+        back = "" if REVERSE_GAIN == 1.0 else f"（後退 {st.speed * REVERSE_GAIN:.2f}）"
+        lbl_speed.config(text=f"速さ {st.speed:.2f} m/s{back}   + / - で変える（前進・後退とも）")
         s = info["safety"]
         if s and now - info["safety_t"] < 3.0:
             reason = f"  {s.get('reason')}" if s.get("reason") else ""
@@ -227,7 +230,14 @@ def main(argv=None) -> None:
             lbl_safety.config(text="安全ガード: ラズパイから届いていない（Zenoh・start_robot.sh を確認）", fg="#c00")
         r = info["robot"]
         if r and now - info["robot_t"] < 3.0:
-            lbl_robot.config(text=f"ESP32 {'OK' if r.get('esp32') else 'NG'}  LiDAR {r.get('lidarHz')}Hz  {r.get('fw', '')}")
+            line = f"ESP32 {'OK' if r.get('esp32') else 'NG'}  LiDAR {r.get('lidarHz')}Hz  {r.get('fw', '')}"
+            ac = r.get("autocal")
+            if ac:   # 走りながらの自動補正（ラズパイの autocal）
+                steer = f"{ac['maxSteerDeg']}°" if ac.get("maxSteerDeg") else "まだ"
+                line += (f"\n自動補正: 速さ 前×{ac['speedScaleFwd']} 後×{ac['speedScaleRev']}  舵角 {steer}"
+                         f"  LiDAR の重ね合わせ {'-' if ac.get('laserOk') is None else int(ac['laserOk'] * 100)}%"
+                         + ("" if ac.get("imuSignOk", True) else "  ⚠ ジャイロの向きが逆"))
+            lbl_robot.config(text=line, justify="left")
         root.after(int(1000 / RATE_HZ), tick)
 
     def close():

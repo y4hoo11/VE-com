@@ -12,7 +12,9 @@ import type { ReissueTask } from '../application/reissueTask';
 import type { TaskQueries } from '../application/taskQueries';
 import type { UpdateTask } from '../application/updateTask';
 import { getStringParam } from '../../shared/httpParams';
-import { TASK_NOT_FOUND, presentAssignTaskManually, presentReissueTask, presentTaskList, presentUpdateTask, type HttpResponse } from './presenters';
+import { TASK_NOT_FOUND, presentAssignTaskManually, presentCreateTask, presentReissueTask, presentTaskList, presentUpdateTask, type HttpResponse } from './presenters';
+import { log } from '../log';
+import { httpFailure } from '../../shared/outbound/logEntries';
 
 export interface TaskHandlersDeps {
   queries: TaskQueries;
@@ -45,7 +47,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         const tasks = await deps.queries.list({ view: getStringParam(req.query.view), includeCancelled: getStringParam(req.query.includeCancelled) === 'true' });
         res.json(presentTaskList(tasks, deps.autoDispatchNote));
       } catch (error) {
-        console.error('タスク一覧取得エラー:', error);
+        log.error(httpFailure('タスクの一覧の取得が失敗した', error, req));
         res.status(500).json({ error: 'タスク一覧の取得に失敗しました' });
       }
     },
@@ -59,7 +61,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         if (!task) return res.status(404).json({ error: TASK_NOT_FOUND });
         res.json(task);
       } catch (error) {
-        console.error('タスク取得エラー:', error);
+        log.error(httpFailure('タスクの取得が失敗した', error, req));
         res.status(500).json({ error: 'タスクの取得に失敗しました' });
       }
     },
@@ -67,7 +69,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
     /** POST /api/tasks */
     create: async (req: Request, res: Response) => {
       try {
-        const { title, name, startLocation, targetLocation, priority, scheduledAt, createdByUserId, autoAssign } = req.body ?? {};
+        const { title, name, startLocation, targetLocation, priority, scheduledAt, autoAssign } = req.body ?? {};
         const taskTitle = getStringParam(title) || getStringParam(name);
         if (!taskTitle) return res.status(400).json({ error: 'タスクタイトル (title) は必須です' });
         const parsedScheduledAt = scheduledAt ? new Date(String(scheduledAt)) : null;
@@ -75,20 +77,20 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         if (parsedScheduledAt && Number.isNaN(parsedScheduledAt.getTime())) return res.status(400).json({ error: SCHEDULED_AT_INVALID });
         if (autoAssign !== undefined && typeof autoAssign !== 'boolean') return res.status(400).json({ error: AUTO_ASSIGN_INVALID });
 
-        const { task, events } = await deps.createTask({
+        const result = await deps.createTask({
           title: taskTitle,
           startLocation: getStringParam(startLocation) ?? null,
           targetLocation: getStringParam(targetLocation) ?? null,
           priority: parsePriority(priority),
           scheduledAt: parsedScheduledAt,
           autoAssign,
-          // ログイン中のユーザーを優先する（bodyの値は書き換えられるので信用しない）
-          userId: req.user?.id || getStringParam(createdByUserId),
+          // 作った人はログインしている人だけ（作った人を指定する項目は無い。DISPATCH-137）
+          userId: req.user?.id,
         });
-        deps.events.publish(events);
-        res.status(201).json(task);
+        if (result.kind === 'done') deps.events.publish(result.events);
+        send(res, presentCreateTask(result));
       } catch (error) {
-        console.error('タスク作成エラー:', error);
+        log.error(httpFailure('タスクの作成が失敗した', error, req));
         res.status(500).json({ error: 'タスクの作成に失敗しました' });
       }
     },
@@ -105,7 +107,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         if (result.kind === 'done') deps.events.publish(result.events);
         send(res, presentAssignTaskManually(result));
       } catch (error) {
-        console.error('配車処理エラー:', error);
+        log.error(httpFailure('タスクの割り当てが失敗した', error, req));
         res.status(500).json({ error: '配車処理に失敗しました' });
       }
     },
@@ -154,7 +156,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         if (result.kind === 'done') deps.events.publish(result.events);
         send(res, presentUpdateTask(result));
       } catch (error) {
-        console.error('タスク更新エラー:', error);
+        log.error(httpFailure('タスクの更新が失敗した', error, req));
         res.status(500).json({ error: 'タスクの更新に失敗しました' });
       }
     },
@@ -168,7 +170,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         if (result.kind === 'done') deps.events.publish(result.events);
         send(res, presentReissueTask(result));
       } catch (error) {
-        console.error('タスク再発行エラー:', error);
+        log.error(httpFailure('タスクの再発行が失敗した', error, req));
         res.status(500).json({ error: 'タスクの再発行に失敗しました' });
       }
     },

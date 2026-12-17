@@ -15,7 +15,11 @@ export interface PushOptions {
 }
 
 export class QueueTimeoutError extends Error {
-  constructor(key: string, tag: string | undefined, ms: number) {
+  constructor(
+    readonly key: string,
+    readonly tag: string | undefined,
+    readonly ms: number,
+  ) {
     super(`キー ${key} の列の処理${tag ? `（${tag}）` : ''}が ${ms}ms で終わらないため、待たずに次へ進みます`);
     this.name = 'QueueTimeoutError';
   }
@@ -33,7 +37,7 @@ export class KeyedSerialQueue {
 
   /** timeoutMs：1件の処理を待つ長さ [ms] */
   constructor(
-    private readonly onError: (e: unknown) => void,
+    private readonly onError: (e: unknown, where: { key: string; tag: string | undefined }) => void,
     private readonly timeoutMs = 10_000,
   ) {}
 
@@ -79,12 +83,12 @@ export class KeyedSerialQueue {
     const running = Promise.resolve().then(item.work);
     const timeout = new Promise<void>((resolve) => {
       timer = setTimeout(() => {
-        this.onError(new QueueTimeoutError(key, item.tag, this.timeoutMs));
+        this.onError(new QueueTimeoutError(key, item.tag, this.timeoutMs), { key, tag: item.tag });
         resolve();
       }, this.timeoutMs);
     });
     // 時間切れのあとで失敗したときも、失敗は知らせる
-    const settled = running.catch((e) => this.onError(e));
+    const settled = running.catch((e) => this.onError(e, { key, tag: item.tag }));
     await Promise.race([settled, timeout]);
     clearTimeout(timer);
   }

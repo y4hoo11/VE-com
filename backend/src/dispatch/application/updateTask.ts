@@ -1,13 +1,15 @@
 // dispatch/application/updateTask.ts
 // 状態の手動の変更と、内容の編集（PATCH /api/tasks/:id。spec/dispatch/task-lifecycle.feature の DISPATCH-100〜111）。
 // 判断は domain の decideTaskEdit（内容を編集できるのは割り当て待ちだけ・手で変えてよい遷移）。
-// 手で完了・失敗にしたら、担当の車両にほかの受け持ちが無ければ待機中に戻す（domain の shouldReleaseAfterManualFinish）。
+// 手で完了・失敗にしたら、取り消しと同じく担当の車両に中止の命令を送り、ほかの受け持ちが無く異常停止中・通信断でなければ待機中に戻す
+// （domain の shouldReturnToIdle。DISPATCH-103・104）。中止を受け取ったかは cancelAck.ts が確かめる（DISPATCH-105〜107）。
 //
 // ロックの順番は 車両 → タスク（ports.ts。割り当て・取り消しと同じ）。取り消しと同じく、ロックせずに担当の車両を読み →
 // 車両 → タスクの順にロックし → ロックしたあとのタスクで決め直す。車両を書き換えるのに担当が変わっていたら、何も書かずにやり直す
-import { TaskStatus, VehicleStatus, decideTaskEdit, isFinishedTask, normalizePriority, shouldReleaseAfterManualFinish, statusStamps } from '@ve-con/domain';
+import { TaskStatus, VehicleStatus, decideTaskEdit, isFinishedTask, normalizePriority, shouldReturnToIdle, statusStamps } from '@ve-con/domain';
+import type { CancelAck } from './cancelAck';
 import type { DispatchEvent } from './events';
-import type { Clock, DispatchReader, DispatchUnitOfWork, TaskContent, TaskRecord } from './ports';
+import type { Clock, DispatchReader, DispatchUnitOfWork, TaskContent, TaskRecord, VehicleCommands } from './ports';
 
 const MAX_ATTEMPTS = 5;
 
@@ -29,9 +31,22 @@ export type UpdateTaskResult =
 
 export type UpdateTask = (input: UpdateTaskInput) => Promise<UpdateTaskResult>;
 
-type TxOutcome = Exclude<UpdateTaskResult, { kind: 'done' }> | { kind: 'retry' } | { kind: 'done'; task: TaskRecord; releasedVehicleId: string | null };
+type TxOutcome =
+  | Exclude<UpdateTaskResult, { kind: 'done' }>
+  | { kind: 'retry' }
+  /** abortedVehicleId … 手で終えたので、中止の命令を送る車両 */
+  | { kind: 'done'; task: TaskRecord; releasedVehicleId: string | null; abortedVehicleId: string | null };
 
-export function makeUpdateTask({ uow, reader, clock }: { uow: DispatchUnitOfWork; reader: DispatchReader; clock: Clock }): UpdateTask {
+export interface UpdateTaskDeps {
+  uow: DispatchUnitOfWork;
+  reader: DispatchReader;
+  clock: Clock;
+  commands: Pick<VehicleCommands, 'cancelTask'>;
+  /** 中止の命令を車両が受け取ったかの確かめ（DISPATCH-105〜107） */
+  cancelAck: Pick<CancelAck, 'sent'>;
+}
+
+export function makeUpdateTask({ uow, reader, clock, commands, cancelAck }: UpdateTaskDeps): UpdateTask {
   const attempt = ({ taskId, content: raw, nextStatus, actorId }: UpdateTaskInput, lockedVehicleId: string | null) =>
     uow.run(async ({ tasks, vehicles, histories }): Promise<TxOutcome> => {
       // 車両 → タスクの順にロックする。自動割り当て・取り消しと同時に起きても、どちらかが終わってから最新の状態で進める
@@ -57,17 +72,17 @@ export function makeUpdateTask({ uow, reader, clock }: { uow: DispatchUnitOfWork
       let releasedVehicleId: string | null = null;
       if (to) {
         await histories.add(task.id, to, { kind: 'STATUS_CHANGED', from: task.status, to, actorId });
-        if (vehicleId && shouldReleaseAfterManualFinish(await tasks.countActiveForVehicle(vehicleId, task.id))) {
+        if (vehicleId) {
+          const others = await tasks.countActiveForVehicle(vehicleId, task.id);
           const vehicle = await vehicles.findById(vehicleId);
-          if (!vehicle || !(await vehicles.changeStatusIf(vehicleId, vehicle.status, VehicleStatus.IDLE))) {
-            throw new Error(`車両 ${vehicleId} を待機中に戻せませんでした`);
+          if (vehicle && shouldReturnToIdle(vehicle.status, others) && (await vehicles.changeStatusIf(vehicleId, vehicle.status, VehicleStatus.IDLE))) {
+            releasedVehicleId = vehicleId;
           }
-          releasedVehicleId = vehicleId;
         }
       } else if (contentChange) {
         await histories.add(task.id, task.status, { kind: 'EDITED', fields: Object.keys(content), actorId });
       }
-      return { kind: 'done', task: updated, releasedVehicleId };
+      return { kind: 'done', task: updated, releasedVehicleId, abortedVehicleId: vehicleId };
     });
 
   return async (input) => {
@@ -79,6 +94,11 @@ export function makeUpdateTask({ uow, reader, clock }: { uow: DispatchUnitOfWork
     if (outcome.kind === 'retry') throw new Error(`タスク ${input.taskId} の担当の車両が変わり続けたため、更新できませんでした`);
     if (outcome.kind !== 'done') return outcome;
 
+    // 手で終えたら、取り消しと同じく車両に中止の命令を送る（コミットのあと。DISPATCH-103・104）
+    if (outcome.abortedVehicleId) {
+      cancelAck.sent({ taskId: input.taskId, vehicleId: outcome.abortedVehicleId, title: outcome.task.title, finishedByHand: true });
+      commands.cancelTask(outcome.abortedVehicleId, input.taskId);
+    }
     const events: DispatchEvent[] = [{ type: 'TasksChanged' }];
     if (outcome.releasedVehicleId) events.push({ type: 'VehicleStatusChanged', vehicleId: outcome.releasedVehicleId, status: VehicleStatus.IDLE, emergencyReasonCleared: false });
     // 内容の変更（予定日時・自動割り当ての対象）や、車両が空いたとき。自動割り当てをやり直す

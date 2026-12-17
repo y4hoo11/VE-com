@@ -8,6 +8,8 @@
     "lib": ["ES2020", "ES2022.Error", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "skipLibCheck": true,
+    // 画面のコード（ブラウザで動く）には Node の型を読ませない。node_modules に置かれた型を自動で読むと、置かれ方で結果が変わるため
+    "types": [],
 
     /* Bundler mode */
     "moduleResolution": "bundler",
@@ -24,5 +26,7 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  // テストは tsconfig.test.json で確かめる（Node の型を読む）
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test-setup.ts"]
 }

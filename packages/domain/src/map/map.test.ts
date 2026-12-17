@@ -14,7 +14,7 @@ test('地点ファイルの中身から、名前と数の座標があるもの�
   const list = readWaypoints({
     waypoints: [{ name: 'Dock-A', x: '1.5', y: 2, aliases: ['A', 3], charger: 1 }, { name: 'bad', x: 'x', y: 0 }, { x: 1, y: 1 }, null],
   });
-  expect(list).toEqual([{ name: 'Dock-A', x: 1.5, y: 2, aliases: ['A', '3'], charger: true }]);
+  expect(list).toEqual([{ name: 'Dock-A', x: 1.5, y: 2, thetaDeg: 0, aliases: ['A', '3'], charger: true }]);
   expect(readWaypoints(null)).toEqual([]);
   expect(readWaypoints({ waypoints: 'no' })).toEqual([]);
 });

@@ -1,9 +1,10 @@
 // dispatch/application/createTask.ts
 // タスクの作成（POST /api/tasks）。割り当て待ちで作り、履歴を残す（同じトランザクション）。
+// タイトルと地点は、作る前に確かめる（判断は domain の decideNewTask。DISPATCH-135・173・175）。
 // 作成者は、いるユーザーのときだけ記録する（いない ID だと外部キーの違反になるため）
-import { TaskStatus, normalizePriority } from '@ve-con/domain';
+import { TaskStatus, decideNewTask, normalizePriority, type NewTaskDecision } from '@ve-con/domain';
 import type { DispatchEvent } from './events';
-import type { DispatchReader, DispatchUnitOfWork, TaskRecord } from './ports';
+import type { DispatchReader, DispatchSettings, DispatchUnitOfWork, TaskRecord, Waypoints } from './ports';
 
 export interface CreateTaskInput {
   title: string;
@@ -14,18 +15,34 @@ export interface CreateTaskInput {
   scheduledAt: Date | null;
   /** 自動割り当ての対象か（無ければ対象） */
   autoAssign?: boolean;
-  /** 作成者として記録したいユーザー（いなければ記録しない） */
+  /** 作成者として記録するユーザー（ログインしている人。いなければ記録しない） */
   userId?: string;
 }
 
-export type CreateTask = (input: CreateTaskInput) => Promise<{ task: TaskRecord; events: DispatchEvent[] }>;
+export type CreateTaskResult = Extract<NewTaskDecision, { kind: 'reject' }> | { kind: 'done'; task: TaskRecord; events: DispatchEvent[] };
 
-export function makeCreateTask({ uow, reader }: { uow: DispatchUnitOfWork; reader: DispatchReader }): CreateTask {
+export type CreateTask = (input: CreateTaskInput) => Promise<CreateTaskResult>;
+
+export function makeCreateTask({
+  uow,
+  reader,
+  settings,
+  waypoints,
+}: {
+  uow: DispatchUnitOfWork;
+  reader: DispatchReader;
+  settings: Pick<DispatchSettings, 'activeMapId'>;
+  waypoints: Waypoints;
+}): CreateTask {
   return async (input) => {
+    const mapId = await settings.activeMapId();
+    const decision = decideNewTask(input, { mapId, has: (name) => waypoints.find(mapId, name) !== null });
+    if (decision.kind === 'reject') return decision;
+
     const userId = input.userId && (await reader.userExists(input.userId)) ? input.userId : null;
     const task = await uow.run(async ({ tasks, histories }) => {
       const created = await tasks.create({
-        title: input.title,
+        title: decision.title,
         status: TaskStatus.PENDING,
         startLocation: input.startLocation,
         targetLocation: input.targetLocation,
@@ -37,6 +54,6 @@ export function makeCreateTask({ uow, reader }: { uow: DispatchUnitOfWork; reade
       await histories.add(created.id, TaskStatus.PENDING, { kind: 'CREATED', userId });
       return created;
     });
-    return { task, events: [{ type: 'TasksChanged' }, { type: 'TaskCreated', taskId: task.id }] };
+    return { kind: 'done', task, events: [{ type: 'TasksChanged' }, { type: 'TaskCreated', taskId: task.id }] };
   };
 }

@@ -2,7 +2,8 @@
 // application の単体テスト（*.test.ts）で使う、ポートの偽物。メモリの上でタスクと車両を持つ。
 // UnitOfWork はロックの順番を記録するだけ（本物のロックとトランザクションは、シナリオのテストで確かめる）。
 // 本番のビルドには入れない（tsconfig.json の exclude）
-import type { TaskStatus, VehicleStatus } from '@ve-con/domain';
+import type { OperatingHours, TaskStatus, VehicleStatus } from '@ve-con/domain';
+import type { LogEntry } from '../../shared/application/logger';
 import type { DispatchEvent } from './events';
 import { AlreadyReissuedError } from './ports';
 import type {
@@ -122,11 +123,18 @@ export class FakeWorld {
           this.tasks.set(id, next);
           return { ...next };
         },
-        reportProgressIfUnfinished: async (id, change) => {
+        reportProgressIfUnfinished: async (id, vehicleId, change) => {
           const t = this.tasks.get(id);
-          if (!t || ['COMPLETED', 'FAILED', 'CANCELLED'].includes(t.status)) return false;
+          if (!t || t.assignedVehicleId !== vehicleId || ['COMPLETED', 'FAILED', 'CANCELLED'].includes(t.status)) return false;
           write();
           this.tasks.set(id, { ...t, ...change });
+          return true;
+        },
+        revertToPendingIf: async (id, vehicleId) => {
+          const t = this.tasks.get(id);
+          if (!t || t.status !== 'ASSIGNED' || t.assignedVehicleId !== vehicleId) return false;
+          write();
+          this.tasks.set(id, { ...t, status: 'PENDING', assignedVehicleId: null });
           return true;
         },
       },
@@ -177,6 +185,10 @@ export class FakeWorld {
     findVehicle: async (id) => (this.vehicles.has(id) ? { ...this.vehicles.get(id)! } : null),
     countActiveForVehicle: async (id) => this.activeCount(id),
     userExists: async (id) => this.users.has(id),
+    assignedTasks: async () =>
+      [...this.tasks.values()]
+        .filter((t) => t.status === 'ASSIGNED' && t.assignedVehicleId)
+        .map((t) => ({ id: t.id, title: t.title, assignedVehicleId: t.assignedVehicleId!, assignedAt: null })),
     isReissued: async (id) => this.findReissue(id) !== null,
     listTasks: async () => [],
     taskDetail: async () => null,
@@ -186,7 +198,10 @@ export class FakeWorld {
     autoDispatchEnabled: async () => this.autoEnabled,
     batteryThresholds: async () => ({ battMin: 20, battWarn: 30 }),
     activeMapId: async () => 'demo_map',
+    operatingHours: async () => this.operatingHours,
   };
+  /** 設定「稼働時間帯」（既定は終日） */
+  operatingHours: OperatingHours = { allDay: true };
 
   conditions: VehicleConditions = { isManualDriving: () => false, hasLatchedEmergency: () => false, isMoving: () => false };
 
@@ -204,7 +219,8 @@ export class FakeWorld {
 
   clock = { now: () => NOW };
   errors: string[] = [];
-  logger = { info: () => {}, warn: () => {}, error: (m: string) => void this.errors.push(m) };
+  /** 書いた error の記録の種類（event） */
+  logger = { info: () => {}, warn: () => {}, error: (e: LogEntry) => void this.errors.push(e.event) };
 }
 
 export const eventTypes = (events: DispatchEvent[]) => events.map((e) => e.type);

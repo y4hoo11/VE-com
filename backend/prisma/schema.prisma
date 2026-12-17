@@ -58,6 +58,7 @@ model User {
   systemSettings SystemSetting[]        @relation("UserUpdatedSettings")
   changeRequests SettingChangeRequest[] @relation("UserChangeRequests")
   changeReviews  SettingChangeReview[]
+  settingNotices SettingNotice[]
 
   @@map("users")
 }
@@ -79,8 +80,7 @@ model Vehicle {
   createdAt     DateTime      @default(now()) @map("created_at")
   updatedAt     DateTime      @updatedAt @map("updated_at")
 
-  tasks Task[]
-  logs  VehicleLog[]
+  // タスクと車両の記録は、車両を削除しても残すので、DB の外部キーでつながない（spec/fleet-monitoring/vehicle-management.feature の FLEET-066）
 
   @@map("vehicles")
 }
@@ -91,7 +91,7 @@ model Task {
   title              String
   status             TaskStatus @default(PENDING)
   priority           Int        @default(3) // 1: Low ~ 5: High
-  assignedVehicleId  String?    @map("assigned_vehicle_id")
+  assignedVehicleId  String?    @map("assigned_vehicle_id") // 担当の車両の ID。車両を削除しても消さない（FLEET-066）
   startLocation      String?    @map("start_location")
   targetLocation     String?    @map("target_location")
   createdByUserId    String?    @map("created_by_user_id")
@@ -105,7 +105,6 @@ model Task {
   // 再発行で作ったタスクなら、元のタスク。一意なので、同じタスクからの再発行は1回だけ（spec/dispatch/reissue-task.feature の DISPATCH-124・125）
   reissuedFromTaskId String?    @unique @map("reissued_from_task_id")
 
-  assignedVehicle Vehicle?      @relation(fields: [assignedVehicleId], references: [id], onDelete: SetNull)
   createdByUser   User?         @relation("UserCreatedTasks", fields: [createdByUserId], references: [id], onDelete: SetNull)
   histories       TaskHistory[]
   reissuedFrom    Task?         @relation("TaskReissue", fields: [reissuedFromTaskId], references: [id], onDelete: SetNull)
@@ -116,14 +115,13 @@ model Task {
 
 model VehicleLog {
   id        BigInt   @id @default(autoincrement())
-  vehicleId String   @map("vehicle_id")
+  vehicleId String   @map("vehicle_id") // 車両を削除しても記録は残す（FLEET-066）。消すのは「ログの保存期間」を過ぎたとき（SETTINGS-103）
   logLevel  LogLevel @map("log_level")
   message   String
   details   Json?
   timestamp DateTime @default(now())
 
-  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
-
+  @@index([timestamp])
   @@map("vehicle_logs")
 }
 
@@ -178,19 +176,22 @@ model SettingChangeRequest {
   effect            String?
   safetyRule        String?             @map("safety_rule")
   pledgedAt         DateTime?           @map("pledged_at") // L3 の誓約をした日時
+  pledges           String[]            @default([]) // L3 で同意した誓約の文（SETTINGS-071）
   status            ChangeRequestStatus @default(PENDING)
   direct            Boolean             @default(false)
   requestedByUserId String?             @map("requested_by_user_id")
   requestedByName   String              @map("requested_by_name") // ユーザーが消えても記録に残すため
   appliedValue      String?             @map("applied_value")
   appliedByName     String?             @map("applied_by_name")
-  signature         String? // 変更したときの簡易サイン
+  signature         String? // 変更した人のユーザー名（サインに入れ直したパスワードは残さない。SETTINGS-030）
   appliedAt         DateTime?           @map("applied_at")
+  withdrawnAt       DateTime?           @map("withdrawn_at") // 申請者が取り下げた日時（SETTINGS-020・110）
   createdAt         DateTime            @default(now()) @map("created_at")
   updatedAt         DateTime            @updatedAt @map("updated_at")
 
   requestedBy User?                 @relation("UserChangeRequests", fields: [requestedByUserId], references: [id], onDelete: SetNull)
   reviews     SettingChangeReview[]
+  notices     SettingNotice[]
 
   @@index([status])
   @@map("setting_change_requests")
@@ -209,6 +210,125 @@ model SettingChangeReview {
   request SettingChangeRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
   user    User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
 
-  @@unique([requestId, userId])
+  // 1人が出せる回答は、承認と不承認を1つずつまで（変更待ちの申請は、承認した人も不承認にできる。SETTINGS-111）
+  @@unique([requestId, userId, decision])
   @@map("setting_change_reviews")
+}
+
+// 申請のお知らせの種類（REJECTED: 自分の申請が不承認になった。APPLIED: 設定が変わった）
+enum SettingNoticeKind {
+  REJECTED
+  APPLIED
+}
+
+// 利用者ごとの申請のお知らせ（ログインしていなかった人にも、次のログインで示すため。SETTINGS-091・092・115）。
+// 中身（項目・値・だれが）は申請から作る。読んだら read_at を入れて示さなくなる。作ってから 30 日たったものは示さず、消す（2026-12-08 に決めた）
+model SettingNotice {
+  id        String            @id @default(uuid())
+  userId    String            @map("user_id")
+  kind      SettingNoticeKind
+  requestId String            @map("request_id")
+  createdAt DateTime          @default(now()) @map("created_at")
+  readAt    DateTime?         @map("read_at")
+
+  user    User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  request SettingChangeRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@map("setting_notices")
+}
+
+// ---------------------------------------------------------------
+// マーカーの位置（地図ごと。spec/map/marker-editing.feature）
+// ---------------------------------------------------------------
+
+/// 地図ごとの、マーカーの位置の版の番号。直すたびに 1 増やす。読んだときの版と違えば、後から来た直しを断る（MAP-074）
+model MarkerMap {
+  mapId     String   @id @map("map_id")
+  revision  Int      @default(0)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  markers MarkerPosition[]
+
+  @@map("marker_maps")
+}
+
+/// 貼ったマーカー1つ。番号は地図の中で重ならない（地図が違えば同じ番号でよい）
+model MarkerPosition {
+  mapId    String @map("map_id")
+  markerId Int    @map("marker_id") // 0〜49
+  mount    String // wall（壁）/ floor（床）
+  x        Float
+  y        Float
+  heightM  Float? @map("height_m") // 壁に貼ったマーカーの中心の床からの高さ [m]。床なら null
+  yawDeg   Float  @map("yaw_deg") // 壁なら表が向いている向き、床なら上辺が向いている向き [度]
+
+  map MarkerMap @relation(fields: [mapId], references: [mapId], onDelete: Cascade)
+
+  @@id([mapId, markerId])
+  @@map("marker_positions")
+}
+
+/// マーカーの位置の変更の記録（だれが・いつ・どの地図の・どのマーカーを、前と後の中身とともに）。直した人を消しても名前は残す
+model MarkerChange {
+  id              String   @id @default(uuid())
+  mapId           String   @map("map_id")
+  markerId        Int      @map("marker_id")
+  action          String // ADD / UPDATE / DELETE
+  before          Json?
+  after           Json?
+  changedByUserId String?  @map("changed_by_user_id")
+  changedByName   String   @map("changed_by_name")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([mapId, createdAt])
+  @@map("marker_changes")
+}
+
+// ---------------------------------------------------------------
+// 地点（地図ごと。spec/map/waypoint-editing.feature）。まだ一度も直していない地図は、地点のファイル（edge_ai の中）の中身を使い、初めて直すときにここへ写す
+// ---------------------------------------------------------------
+
+/// 地図ごとの、地点の版の番号。直すたびに 1 増やす。読んだときの版と違えば、後から来た直しを断る（MAP-057）
+model WaypointMap {
+  mapId     String   @id @map("map_id")
+  revision  Int      @default(0)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  waypoints Waypoint[]
+
+  @@map("waypoint_maps")
+}
+
+/// 地点1つ。名前は地図の中で重ならない（大文字・小文字を区別しない重なりは、運行管理システムが確かめる。MAP-048）
+model Waypoint {
+  mapId    String   @map("map_id")
+  name     String
+  seq      Int // 地図の中の並び順（足した順。画面と車両に送る順）
+  x        Float
+  y        Float
+  thetaDeg Float    @map("theta_deg") // 向き [度]（-180〜180）
+  aliases  String[]
+  charger  Boolean  @default(false)
+
+  map WaypointMap @relation(fields: [mapId], references: [mapId], onDelete: Cascade)
+
+  @@id([mapId, name])
+  @@map("waypoints")
+}
+
+/// 地点の変更の記録（だれが・いつ・どの地図の・どの地点を、前と後の中身とともに）。直した人を消しても名前は残す
+model WaypointChange {
+  id              String   @id @default(uuid())
+  mapId           String   @map("map_id")
+  waypointName    String   @map("waypoint_name") // 直す前の名前（足したときは足した名前）
+  action          String // ADD / UPDATE / DELETE
+  before          Json?
+  after           Json?
+  changedByUserId String?  @map("changed_by_user_id")
+  changedByName   String   @map("changed_by_name")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([mapId, createdAt])
+  @@map("waypoint_changes")
 }

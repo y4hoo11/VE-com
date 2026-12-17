@@ -1,5 +1,6 @@
 // 車両の登録・編集・削除・一覧、車両の記録の一覧、テスト用のオンライン切り替えの、今の動きを外から固定するテスト。
-// シナリオ（spec/）はまだ無いので、ID は付けず「（今の動き）」の名前にする（FLEET-040・041 は vehicle-status.test.ts）。
+// シナリオ（spec/）の無いところだけ、ID は付けず「（今の動き）」の名前にする（FLEET-040・041 は vehicle-status.test.ts、
+// vehicle-management.feature の @done のシナリオは vehicle-management.test.ts。FLEET-068 だけはここにある）。
 // 外の窓口（HTTP の API・画面の Socket.IO・DB）だけを通す（docs/architecture.md の 16.1）
 import { expect, test } from 'vitest';
 import { LogLevel, TaskStatus, VehicleStatus } from '@prisma/client';
@@ -32,7 +33,7 @@ test.each([
   ['表示名が空', { id: 'AGV-13', name: '  ' }, ERROR_NAME],
   ['表示名が長すぎる', { id: 'AGV-13', name: 'あ'.repeat(51) }, ERROR_NAME],
   ['カメラの URL の形が違う', { id: 'AGV-13', name: 'x', cameraUrl: 'ftp://x' }, ERROR_CAMERA],
-  ['2つめのカメラの URL が文字でない', { id: 'AGV-13', name: 'x', camera2Url: 3 }, ERROR_CAMERA],
+  ['2つ目のカメラの URL が文字でない', { id: 'AGV-13', name: 'x', camera2Url: 3 }, ERROR_CAMERA],
 ])('（今の動き）車両の登録：%s なら 400', async (_label, body, error) => {
   const admin = await world.api.loginAs('ADMIN');
   expect(await admin.post('/vehicles', body)).toEqual({ status: 400, body: { error } });
@@ -87,10 +88,9 @@ test('（今の動き）車両の編集：表示名と、送られたカメラ�
   });
 });
 
-test('（今の動き）車両の編集：無い車両は 404、形の違う値は 400', async () => {
+test('（今の動き）車両の編集：形の違う値は 400（無い車両は FLEET-104）', async () => {
   await givenVehicle({ id: 'AGV-19', name: '名前' });
   const admin = await world.api.loginAs('ADMIN');
-  expect(await admin.patch('/vehicles/AGV-98', { name: 'x' })).toEqual({ status: 404, body: { error: '車両が見つかりません' } });
   expect(await admin.patch('/vehicles/AGV-19', { name: '' })).toEqual({ status: 400, body: { error: ERROR_NAME } });
   expect(await admin.patch('/vehicles/AGV-19', { name: 'x', cameraUrl: 'cam' })).toEqual({ status: 400, body: { error: ERROR_CAMERA } });
   expect((await vehicle('AGV-19'))?.name).toBe('名前');
@@ -98,53 +98,35 @@ test('（今の動き）車両の編集：無い車両は 404、形の違う値�
 
 // ---- 削除 ----
 
-test('（今の動き）車両の削除：記録も消し、画面に知らせる', async () => {
-  await givenVehicle({ id: 'AGV-20' });
-  await testDb().vehicleLog.create({ data: { vehicleId: 'AGV-20', logLevel: LogLevel.INFO, message: '記録' } });
-  await givenTask({ id: 'T20', assignedVehicleId: 'AGV-20', status: TaskStatus.COMPLETED });
-  const admin = await world.api.loginAs('ADMIN');
-  const screen = await world.openScreen(admin);
-  expect(await admin.delete('/vehicles/AGV-20')).toEqual({ status: 200, body: { ok: true } });
-  expect(await vehicle('AGV-20')).toBeNull();
-  expect(await testDb().vehicleLog.count({ where: { vehicleId: 'AGV-20' } })).toBe(0);
-  // 終わったタスクは残る（担当の車両は外れる）
-  expect((await testDb().task.findUniqueOrThrow({ where: { id: 'T20' } })).assignedVehicleId).toBeNull();
-  await screen.waitForEvent('vehicles:changed');
-});
-
-test.each([TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS])('（今の動き）車両の削除：%s のタスクがある車両は 409', async (status) => {
-  const id = `AGV-2${status === TaskStatus.ASSIGNED ? 1 : 2}`;
-  await givenVehicle({ id });
-  await givenTask({ id: `T-${id}`, assignedVehicleId: id, status });
-  const admin = await world.api.loginAs('ADMIN');
-  expect(await admin.delete(`/vehicles/${id}`)).toEqual({
-    status: 409,
-    body: { error: '割り当て済み・実行中のタスクがあるため削除できません。先にタスクを中止してください' },
-  });
-  expect(await vehicle(id)).not.toBeNull();
-});
-
+// 車両を削除したら記録を残し、画面に知らせることは FLEET-066（vehicle-management.test.ts）
 test('（今の動き）車両の削除：無い車両は 404', async () => {
   const admin = await world.api.loginAs('ADMIN');
   expect(await admin.delete('/vehicles/AGV-97')).toEqual({ status: 404, body: { error: '車両が見つかりません' } });
 });
 
-// ---- 【仮】テスト用のオンライン切り替え ----
+// ---- テスト用のオンライン切り替え ----
 
-test('（今の動き）テスト用にオンラインにすると、待機中にし、通信が無くても通信断にしない', async () => {
+// 「【テスト】1号機 をオンラインにしました」は端末の側で出す（frontend/src/shared/store/testOnline.test.ts）
+test('FLEET-068 通信断の車両を手でつながっている扱いにすると、待機中にし、運行管理システムを再起動するまで、定期報告が無くても通信断にしない', async () => {
   const id = 'AGV-23';
-  await givenVehicle({ id, status: VehicleStatus.OFFLINE, lastHeartbeat: null });
-  const admin = await world.api.loginAs('ADMIN');
-  const screen = await world.openScreen(admin);
+  await givenVehicle({ id, name: '1号機', status: VehicleStatus.OFFLINE, lastHeartbeat: null });
+  const admin = await world.api.loginAs('ADMIN', 'admin');
+  const operator = await world.api.loginAs('OPERATOR');
+  const screens = [await world.openScreen(admin), await world.openScreen(operator)];
   const before = new Date();
   const res = await admin.post<Record<string, unknown>>(`/vehicles/${id}/test-online`, { online: true });
   expect(res.status).toBe(200);
   expect(res.body).toMatchObject({ id, status: 'IDLE' });
   expect(new Date(res.body.lastHeartbeat as string).getTime()).toBeGreaterThanOrEqual(before.getTime() - 1000);
-  expect(await screen.waitForEvent('vehicle:update', (p: Record<string, unknown>) => p.id === id)).toEqual({ id, status: 'IDLE' });
+  const saved = await vehicle(id);
+  expect(saved?.status).toBe(VehicleStatus.IDLE);
+  expect(saved?.lastHeartbeat?.getTime()).toBeGreaterThanOrEqual(before.getTime() - 1000);
+  for (const screen of screens) {
+    expect(await screen.waitForEvent('vehicle:update', (p: Record<string, unknown>) => p.id === id)).toEqual({ id, status: 'IDLE' });
+  }
   const logs = await testDb().vehicleLog.findMany({ where: { vehicleId: id } });
   expect(logs.map((l) => ({ level: l.logLevel, message: l.message }))).toEqual([
-    { level: LogLevel.INFO, message: `【テスト】手動でオンラインにしました（操作: ${admin.user!.username}）` },
+    { level: LogLevel.INFO, message: '【テスト】手動でオンラインにしました（操作: admin）' },
   ]);
 
   // 最後の定期報告を古くしても、見回りは通信断にしない（同じ条件のほかの車両が通信断になったことで、見回りが走ったと分かる）
@@ -160,21 +142,9 @@ test('（今の動き）テスト用にオンラインにすると、待機中�
   await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.OFFLINE));
 });
 
-test('（今の動き）テスト用にオンラインにしても、作業中の車両の状態はそのまま', async () => {
-  const id = 'AGV-25';
-  await givenVehicle({ id, status: VehicleStatus.RUNNING });
-  const admin = await world.api.loginAs('ADMIN');
-  const res = await admin.post<Record<string, unknown>>(`/vehicles/${id}/test-online`, { online: true });
-  expect(res.body).toMatchObject({ id, status: 'RUNNING' });
-});
-
-test('（今の動き）テスト用の切り替え：異常停止中は 409、無い車両は 404、online が真偽値でなければ 400', async () => {
+test('（今の動き）テスト用の切り替え：無い車両は 404、online が真偽値でなければ 400（異常停止中は FLEET-069）', async () => {
   await givenVehicle({ id: 'AGV-26', status: VehicleStatus.ERROR });
   const admin = await world.api.loginAs('ADMIN');
-  expect(await admin.post('/vehicles/AGV-26/test-online', { online: true })).toEqual({
-    status: 409,
-    body: { error: '異常中の車両は切り替えられません。先に緊急状態を解除してください' },
-  });
   expect(await admin.post('/vehicles/AGV-96/test-online', { online: true })).toEqual({ status: 404, body: { error: '車両が見つかりません' } });
   expect(await admin.post('/vehicles/AGV-26/test-online', { online: 'yes' })).toEqual({ status: 400, body: { error: 'online は true / false で指定してください' } });
   expect((await vehicle('AGV-26'))?.status).toBe(VehicleStatus.ERROR);
@@ -221,8 +191,8 @@ test('（今の動き）車両の記録の一覧：絞り込み・新しい順�
   expect((await viewer.get<unknown[]>('/logs?limit=0')).body).toHaveLength(1);
 });
 
-test('（今の動き）車両の記録の一覧：level・日時が読めなければ 400', async () => {
+test('FLEET-114 重さが知らない値・期間の始まりが日時として読めない頼みは断る', async () => {
   const viewer = await world.api.loginAs('VIEWER');
-  expect(await viewer.get('/logs?level=DEBUG')).toEqual({ status: 400, body: { error: 'level は INFO / WARN / ERROR のいずれかです' } });
-  expect(await viewer.get('/logs?from=yesterday')).toEqual({ status: 400, body: { error: 'from / to の日時が読めません' } });
+  expect(await viewer.get('/logs?level=DEBUG')).toEqual({ status: 400, body: { error: '重さは「お知らせ」「警告」「異常」のどれかです' } });
+  expect(await viewer.get('/logs?from=yesterday')).toEqual({ status: 400, body: { error: '期間の日時が読めません' } });
 });

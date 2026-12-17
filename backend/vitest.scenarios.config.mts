@@ -7,7 +7,8 @@ export default defineConfig({
   test: {
     include: ['test/scenarios/**/*.test.ts'],
     environment: 'node',
-    globalSetup: ['./test/support/globalSetup.ts'],
+    // 始める前に、手元の環境が古くないかを確かめ、古ければ知らせる（止めない。scripts/check-env.mjs）
+    globalSetup: ['../scripts/check-env.mjs', './test/support/globalSetup.ts'],
     setupFiles: ['./test/support/setupEnv.ts'],
     // DB とブローカーを全部のファイルで分け合うので、1ファイルずつ回す
     fileParallelism: false,

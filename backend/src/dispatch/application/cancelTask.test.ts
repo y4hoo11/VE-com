@@ -7,7 +7,7 @@ import { FakeWorld, NOW, eventTypes, taskRecord, vehicleRecord } from './fakes.t
 
 const setup = () => {
   const w = new FakeWorld();
-  const cancelTask = makeCancelTask({ uow: w.uow, reader: w.reader, commands: w.vehicleCommands, vehicleLog: w.vehicleLog, clock: w.clock, logger: w.logger });
+  const cancelTask = makeCancelTask({ uow: w.uow, reader: w.reader, commands: w.vehicleCommands, vehicleLog: w.vehicleLog, clock: w.clock, logger: w.logger, cancelAck: { sent: () => {} } });
   return { w, cancelTask };
 };
 

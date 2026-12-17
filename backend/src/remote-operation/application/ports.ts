@@ -13,6 +13,13 @@ export interface RemoteVehicles {
   countActiveTasks(vehicleId: string): Promise<number>;
 }
 
+/** 使用する地図と、その地点（地点へ移動の行き先を、送る前に確かめる。REMOTE-079） */
+export interface RemoteMap {
+  activeMapId(): Promise<string>;
+  /** その地図に、その名前（または別名）の地点があるか */
+  hasWaypoint(mapId: string, name: string): boolean;
+}
+
 /** 操縦中の人（車両ごと。今はメモリ。docs/architecture.md の 11.1 の表） */
 export interface DriveSessionStore {
   get(vehicleId: string): DriveSession | undefined;
@@ -31,6 +38,8 @@ export interface RemoteCommands {
 /** 異常停止中でも立て直しの操作（現在地の設定・手動操縦）を許すか（安全のコンテキスト。main/ で渡す） */
 export interface EmergencyRecovery {
   allowsRecovery(vehicleId: string): Promise<boolean>;
+  /** 解除待ちの緊急停止があるか（車両の知らせの前でも） */
+  hasLatched(vehicleId: string): boolean;
 }
 
 /** 車両の記録に残す出来事（文は remote-operation/wording.ts） */

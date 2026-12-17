@@ -17,7 +17,10 @@ GOTO / RETURN_HOME（Web のタスクではない単発の移動）も、同じ 
 
 MANUAL_DRIVE（Web のキーボード操縦）: {"action":"MANUAL_DRIVE","linear":m/s,"angular":rad/s}
   - タスク（GOTO などを含む）の実行中・待ち行列にあるとき、緊急停止中は無視する
-  - 速さは manual.max_linear / max_angular で抑える
+  - Web の値は「どのキーを押しているか」としてだけ使い、操作画面（agv_main の drive_window）と同じ計算
+    （DriveKeys）で /cmd_vel にする。押した瞬間はハンドルを少しだけ切り、押している間に少しずつ切る（最大 60%）。
+    離すと少しずつまっすぐに戻る。後退中の A は drive_window と同じく「タイヤが左」（2026-12-07 から）
+      linear の向き → W / S、angular の向き → A / D、|linear| → 速さ（manual.max_linear で抑える）
   - manual.timeout_s 秒 Web から届かなければ 0 を送って手動操縦を終える
   - TT-02 は車なので、その場では回れない（linear が 0 で angular だけだとハンドルを切るだけ）
 """
@@ -30,6 +33,8 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .waypoints import Pose2D, WaypointBook, has_heading, parse_pose
+
+from agv_main.drive_window import DriveKeys   # 操作画面と同じハンドル・速さの計算（同じワークスペース）
 
 IDLE, RUNNING, CHARGING, ERROR, OFFLINE = "IDLE", "RUNNING", "CHARGING", "ERROR", "OFFLINE"
 
@@ -123,6 +128,7 @@ class MissionLogic:
         self.mcfg = cfg.get("manual") or {}
         self.publish_cmd = publish_cmd   # 手動操縦の速度（v [m/s], ω [rad/s]）を /cmd_vel に出す
         self.waypoints = waypoints
+        self.before_place_lookup: Callable[[], None] | None = None   # 自分で地点名を引く前に呼ぶ（ノードが地点の一覧を入れ替える。MAP-106）
         self.nav = navigator
         self.publish_task = publish_task
         self.publish_event = publish_event
@@ -151,7 +157,7 @@ class MissionLogic:
 
         # 手動操縦（MANUAL_DRIVE）
         self.manual = False
-        self._manual_cmd = (0.0, 0.0)
+        self._keys: DriveKeys | None = None     # Web のキー（W/A/S/D）を drive_window と同じ計算で動きにする
         self._manual_t = 0.0
         self._manual_ignored_t = -math.inf
 
@@ -234,25 +240,39 @@ class MissionLogic:
             return
         if not (math.isfinite(v) and math.isfinite(w)):
             return
-        max_v = float(self.mcfg.get("max_linear", 0.3))
-        max_w = float(self.mcfg.get("max_angular", 1.0))
+        max_v = float(self.mcfg.get("max_linear", 0.2))
         v = max(-max_v, min(max_v, v))
-        w = max(-max_w, min(max_w, w))
         if abs(v) < 1e-3 and abs(w) < 1e-3:
             if self.manual:
                 self._end_manual("キーを離した")
             return
         if not self.manual:
             self._info("手動操縦を開始します")
+            self._keys = DriveKeys(speed=max_v, wheelbase=float(self.mcfg.get("wheelbase", 0.257)),
+                                   max_steer_deg=float(self.mcfg.get("max_steer_deg", 25.0)))
         self.manual = True
-        self._manual_cmd = (v, w)
+        self._set_keys(v, w, now)
         self._manual_t = now
+
+    def _set_keys(self, v: float, w: float, now: float) -> None:
+        """Web の (linear, angular) を「押しているキー」にして DriveKeys に伝える"""
+        keys = self._keys
+        want = set()
+        if abs(v) >= 1e-3:
+            want.add("w" if v > 0 else "s")
+            keys.speed = abs(v)
+        if abs(w) >= 1e-3:
+            want.add("a" if w > 0 else "d")   # A（左回り = +）はいつも「タイヤが左」。後退中も
+        for k in keys.pressed - want:
+            keys.release(k, now)
+        for k in sorted(want - keys.pressed):
+            keys.press(k, now)
 
     def _end_manual(self, reason: str) -> None:
         if not self.manual:
             return
         self.manual = False
-        self._manual_cmd = (0.0, 0.0)
+        self._keys = None
         self._send_cmd(0.0, 0.0)
         self._info(f"手動操縦を終了しました（{reason}）")
 
@@ -270,7 +290,7 @@ class MissionLogic:
         elif now - self._manual_t > float(self.mcfg.get("timeout_s", 0.5)):
             self._end_manual("Web からの指令が途切れた")
         else:
-            self._send_cmd(*self._manual_cmd)
+            self._send_cmd(*self._keys.twist(now))
 
     def assign_task(self, msg: dict) -> None:
         task_id = msg.get("taskId")
@@ -317,6 +337,8 @@ class MissionLogic:
                 self._task_status(j.task_id, "CANCELLED", "", 0, "開始前に中止されました")
 
     def _push_return_home(self) -> None:
+        if self.before_place_lookup is not None:   # 入れ替え待ちの地点の一覧があれば、先に入れ替える（MAP-106）
+            self.before_place_lookup()
         home_name = str(self.tcfg.get("home_waypoint", "Home"))
         home = parse_pose(home_name, self.waypoints)
         if home is None:

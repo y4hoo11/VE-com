@@ -2,11 +2,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { canOperate, closeDrawer, estop, manualDrive, manualDriveEnd, manualDriveStart, nav, openLog, S, toast, useStore, veh } from '../../shared/store/store';
+import { isRecoverableEmergencyCode } from '@ve-con/domain';
+import { canOperate, closeDrawer, manualDrive, manualDriveEnd, manualDriveStart, nav, openLog, S, toast, useStore, veh } from '../../shared/store/store';
 import type { Vehicle } from '../../shared/store/data';
 import { VehiclePanel } from './Drawer';
 import { Camera } from './Camera';
 import { MapView } from '../map/MapView';
 import { SonarView } from './SonarView';
+import { DRIVE_SEND_MS, LINEAR_DEFAULT, LINEAR_MAX, LINEAR_MIN, LINEAR_STEP, TURN_DEFAULT, TURN_SPEEDS, clampLinear, driveVelocity, type DriveKey } from './manualDriveSpeed';
 import { Btn, Card, LvChip, Tag, VChip } from '../../shared/ui/ui';
 import { cx, fmtT } from '../../shared/ui/uiUtils';
 
@@ -165,7 +168,6 @@ export function VehicleDetail() {
 // 離す・別のウィンドウに移る・ページを離れると止まる。SPACE は緊急停止
 // 画面は、カメラ映像の上に重ねるレースゲーム風の HUD（DriveHud）
 // ---------------------------------------------------------------
-type DriveKey = 'W' | 'A' | 'S' | 'D';
 const KEY_OF: Record<string, DriveKey> = { KeyW: 'W', KeyA: 'A', KeyS: 'S', KeyD: 'D' };
 // TT-02 は 0.12 m/s より遅いと車両側で 0.12 に上がるので、低速は 0.12 にしておく（docs/agv_protocol.md の MANUAL_DRIVE）
 const SEND_MS = 200;
@@ -189,14 +191,13 @@ function driveLabel(linear: number) {
   if (linear === 0) return { arrow: '■', text: '停止' };
   return linear > 0 ? { arrow: '↑', text: '前進' } : { arrow: '↓', text: '後退' };
 }
+// 前後の速さはスライダー、曲がる速さは3段階（manualDriveSpeed.ts。REMOTE-031・071）
 
-// 自動で戻る異常（自己位置を見失った・障害物で進めないなど）。手で動かして立て直せるよう、操縦は許す。
-// サーバー（packages/domain/src/safety/emergency.ts の RECOVERABLE_EMERGENCY_CODES）と同じ一覧
-const RECOVERABLE = new Set(['LOCALIZATION_LOST', 'BLOCKED', 'US_STOP', 'COMM_LOST']);
+// 自動で戻る異常（自己位置を見失った・障害物で進めないなど。SAFETY-020）は、手で動かして立て直せるよう、操縦は許す
 
 function whyCannotDrive(v: Vehicle) {
   if (!v.online) return '通信断の車両は操縦できません';
-  if (v.status === 'ERROR' && !(v.err && !v.err.latched && RECOVERABLE.has(v.err.code))) {
+  if (v.status === 'ERROR' && !(v.err && !v.err.latched && isRecoverableEmergencyCode(v.err.code))) {
     return '異常停止中は操縦できません（先に緊急状態を解除してください）';
   }
   if (v.taskId) return 'タスクを実行中は操縦できません（先にタスクを中止してください）';
@@ -209,17 +210,18 @@ function useManualDrive(v: Vehicle) {
   useStore();
   const [armed, setArmed] = useState(false);
   const [keys, setKeys] = useState<Set<DriveKey>>(new Set());
-  const [speed, setSpeed] = useState(1);
+  const [linear, setLinear] = useState(LINEAR_DEFAULT);
+  const [turn, setTurn] = useState(TURN_DEFAULT);
   const reason = whyCannotDrive(v);
   const active = armed && !reason; // 車両が止められない状態になったら、操縦も自動で終わる
 
   // 送信ループから最新の値を読むための入れ物
   const keysRef = useRef(keys);
-  const speedRef = useRef(speed);
+  const speedRef = useRef({ linear, angular: TURN_SPEEDS[turn].angular });
   const movingRef = useRef(false);
   useEffect(() => {
     keysRef.current = keys;
-    speedRef.current = speed;
+    speedRef.current = { linear, angular: TURN_SPEEDS[turn].angular };
   });
 
   useEffect(() => {
@@ -253,7 +255,8 @@ function useManualDrive(v: Vehicle) {
       void manualDrive(v.id, 0, 0);
     };
     const timer = setInterval(() => {
-      const { linear, angular } = driveCommand(keysRef.current, speedRef.current);
+      const sp = speedRef.current;
+      const { linear, angular } = driveVelocity(keysRef.current, sp.linear, sp.angular);
       if (linear === 0 && angular === 0) return stop();
       movingRef.current = true;
       manualDrive(v.id, linear, angular).then((r) => {
@@ -263,7 +266,7 @@ function useManualDrive(v: Vehicle) {
         setKeys(new Set());
         toast(`手動操縦を止めました: ${r.error}`, 'error');
       });
-    }, SEND_MS);
+    }, DRIVE_SEND_MS);
 
     return () => {
       clearInterval(timer);

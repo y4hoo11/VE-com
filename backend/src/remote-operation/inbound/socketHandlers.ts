@@ -9,6 +9,8 @@ import type { ManualDrive } from '../application/manualDrive';
 import type { SendVehicleCommand } from '../application/sendVehicleCommand';
 import { COMMAND_FAILED, DRIVE_FAILED, DRIVE_START_FAILED } from '../wording';
 import { presentCommandResult, presentDriveResult } from './presenters';
+import { log } from '../log';
+import { socketFailure } from '../../shared/outbound/logEntries';
 
 export function makeRemoteSocketHandlers(deps: { manualDrive: ManualDrive; sendCommand: SendVehicleCommand }) {
   const { manualDrive, sendCommand } = deps;
@@ -21,7 +23,7 @@ export function makeRemoteSocketHandlers(deps: { manualDrive: ManualDrive; sendC
       try {
         ack?.(presentCommandResult(await sendCommand({ role: user.role, actorName: user.username, data })));
       } catch (e) {
-        console.error('運行操作の処理エラー:', e);
+        log.error(socketFailure('運行操作の処理が失敗した', e, user));
         ack?.({ ok: false, error: COMMAND_FAILED });
       }
     });
@@ -31,7 +33,7 @@ export function makeRemoteSocketHandlers(deps: { manualDrive: ManualDrive; sendC
       try {
         ack?.(presentDriveResult(await manualDrive.begin(driver, data)));
       } catch (e) {
-        console.error('手動操縦の開始エラー:', e);
+        log.error(socketFailure('手動操縦の開始が失敗した', e, user));
         ack?.({ ok: false, error: DRIVE_START_FAILED });
       }
     });
@@ -43,7 +45,7 @@ export function makeRemoteSocketHandlers(deps: { manualDrive: ManualDrive; sendC
       try {
         ack?.(presentDriveResult(await manualDrive.drive(driver, data)));
       } catch (e) {
-        console.error('手動操縦の処理エラー:', e);
+        log.error(socketFailure('手動操縦の処理が失敗した', e, user));
         ack?.({ ok: false, error: DRIVE_FAILED });
       }
     });

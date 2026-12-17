@@ -6,6 +6,7 @@
 // つながっていない間に送った命令は、mqtt.js が覚えておき、つながったときに送る
 import type { MqttClient } from 'mqtt';
 import type { VehicleCommands } from '../application/ports';
+import { log } from '../log';
 
 export class MqttVehicleCommands implements VehicleCommands {
   constructor(private readonly client: MqttClient) {}
@@ -31,6 +32,6 @@ export class MqttVehicleCommands implements VehicleCommands {
   private send(vehicleId: string, command: object, qos: 0 | 1) {
     const topic = `agv/${vehicleId}/command`;
     this.client.publish(topic, JSON.stringify(command), { qos });
-    console.log(`[MQTT送信] ${topic}:`, command);
+    log.info({ event: 'COMMAND_SENT', msg: `${topic} に命令を送った`, vehicleId, detail: { topic, command, qos } });
   }
 }

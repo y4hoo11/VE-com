@@ -1,0 +1,12 @@
+// tsconfig.test.json
+// テスト（Vitest）の型の設定。画面のコードの設定に、Node の型を足す
+// （テストは Node の上で動き、印刷用のファイルの見本を fs で読み書きする。markerSheet.test.ts）
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
+    "types": ["node"]
+  },
+  "include": ["src"],
+  "exclude": []
+}

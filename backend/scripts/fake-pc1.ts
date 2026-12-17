@@ -31,10 +31,10 @@ const MANUAL_TIMEOUT_MS = 500; // 手動操縦の命令が途切れたら止ま�
 const TICK_MS = 100;
 
 // ---------------------------------------------------------------
-// 地点（ROS と同じ waypoints.yaml を読む。読むだけ）
+// 地点（ROS と同じ demo_map の地点のファイルを読む。読むだけ）
 // ---------------------------------------------------------------
 type Wp = { name: string; x: number; y: number; theta_deg?: number; charger?: boolean; aliases?: string[] };
-const WP_FILE = path.resolve(__dirname, '../../edge_ai/ros2_ws/src/agv_navigation/config/waypoints.yaml');
+const WP_FILE = path.resolve(__dirname, '../../edge_ai/ros2_ws/src/agv_navigation/config/waypoints/demo_map.yaml');
 const WAYPOINTS: Wp[] = (parse(fs.readFileSync(WP_FILE, 'utf8')) as { waypoints: Wp[] }).waypoints;
 
 // 地点名・別名・"x,y" のどれでも探す（PC1 と同じ）

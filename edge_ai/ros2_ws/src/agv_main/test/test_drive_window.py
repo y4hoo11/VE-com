@@ -51,7 +51,7 @@ def test_shift_full_and_reverse():
     st.press("d", 0.0)
     v, w = run(st, 0.0, 2.0)
     s, t = conv.convert(v, w)
-    assert math.isclose(v, -0.1 * REVERSE_GAIN) and t < 0
+    assert math.isclose(v, -0.1 * REVERSE_GAIN) and math.isclose(v, -0.1) and t < 0   # 後退も前進と同じ速さ
     assert math.isclose(s, -1.0, abs_tol=1e-6)   # 後退でも D = タイヤは右、Shift でいっぱい
 
 

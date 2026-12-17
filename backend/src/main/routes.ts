@@ -6,6 +6,7 @@ import { auth } from './auth';
 import { dispatch } from './dispatch';
 import { fleetMonitoring } from './fleetMonitoring';
 import { settings } from './settings';
+import { map } from './map';
 
 const router = Router();
 
@@ -72,14 +73,34 @@ router.get('/logs', vehicles.logs);
 
 // 設定API（読むのは全員。変更はサイン付きで、申請・承認を通すか、管理者が L1・L2 を直接変更する）
 const settingsApi = settings.httpHandlers;
+// マーカーの位置（地図ごと）：見るのはだれでも、直すのは管理者だけ（spec/map/marker-editing.feature の MAP-071・072）
+const markersApi = map.markerHttpHandlers;
+router.get('/maps/:mapId/markers', markersApi.list);
+router.post('/maps/:mapId/markers', requireRole('ADMIN'), markersApi.add);
+router.put('/maps/:mapId/markers/:markerId', requireRole('ADMIN'), markersApi.update);
+router.delete('/maps/:mapId/markers/:markerId', requireRole('ADMIN'), markersApi.remove);
+
+// 地点（地図ごと）：見るのはだれでも、直すのは管理者だけ（spec/map/waypoint-editing.feature の MAP-051）
+const waypointsApi = map.waypointHttpHandlers;
+router.get('/maps/:mapId/waypoints', waypointsApi.list);
+router.post('/maps/:mapId/waypoints', requireRole('ADMIN'), waypointsApi.add);
+router.put('/maps/:mapId/waypoints/:name', requireRole('ADMIN'), waypointsApi.update);
+router.delete('/maps/:mapId/waypoints/:name', requireRole('ADMIN'), waypointsApi.remove);
+
 router.get('/settings', settingsApi.getSettings);
 router.post('/settings/direct', requireRole('ADMIN'), settingsApi.direct);
 
 // 設定変更の申請API（申請は ADMIN と OPERATOR、承認・変更は ADMIN）
 router.get('/change-requests', settingsApi.list);
+router.get('/change-requests/waiting-count', settingsApi.waitingCount);
+router.get('/change-requests/open', settingsApi.open); // 処理中の申請の要約（全員。SETTINGS-082）
 router.post('/change-requests', canOperate, settingsApi.submit);
 router.post('/change-requests/:id/review', requireRole('ADMIN'), settingsApi.review);
 router.post('/change-requests/:id/withdraw', canOperate, settingsApi.withdraw);
 router.post('/change-requests/:id/apply', requireRole('ADMIN'), settingsApi.apply);
+
+// 申請のお知らせAPI（全員。自分あてのものだけ）
+router.get('/notices', settingsApi.notices);
+router.post('/notices/read', settingsApi.readNotices);
 
 export default router;

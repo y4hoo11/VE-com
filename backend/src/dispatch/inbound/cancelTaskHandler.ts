@@ -5,6 +5,8 @@ import type { CancelTask } from '../application/cancelTask';
 import type { DispatchEventPublisher } from '../application/events';
 import { getStringParam } from '../../shared/httpParams';
 import { presentCancelTask } from './presenters';
+import { log } from '../log';
+import { httpFailure } from '../../shared/outbound/logEntries';
 
 export function makeCancelTaskHandler(deps: { cancelTask: CancelTask; events: DispatchEventPublisher }) {
   return async (req: Request, res: Response) => {
@@ -20,7 +22,7 @@ export function makeCancelTaskHandler(deps: { cancelTask: CancelTask; events: Di
       const { status, body } = presentCancelTask(result);
       res.status(status).json(body);
     } catch (error) {
-      console.error('タスク削除エラー:', error);
+      log.error(httpFailure('タスクの取り消しが失敗した', error, req));
       // 内部エラーの詳細はクライアントに返さない
       res.status(500).json({ error: 'タスクの削除に失敗しました' });
     }

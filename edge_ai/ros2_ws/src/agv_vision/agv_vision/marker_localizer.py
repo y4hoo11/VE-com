@@ -1,7 +1,7 @@
 """PC1 で動かす ROS ノード: カメラに ArUco マーカーが映ったら、AMCL の自己位置を補正する。
 
 AMCL（LiDAR と地図の形合わせ）は、似た形の通路が続くと位置を見失うことがある。
-壁に貼ったマーカー（位置は config/markers.yaml）が大きく映ったときに「車はここにいる」と計算し、
+壁に貼ったマーカーが大きく映ったときに「車はここにいる」と計算し、
 AMCL の推定と大きくずれていたり、AMCL の確からしさが低いときに initialpose で AMCL に教え直す。
 
 購読:
@@ -10,6 +10,8 @@ AMCL の推定と大きくずれていたり、AMCL の確からしさが低い�
   camera/camera_info           sensor_msgs/CameraInfo（来なければ calib_file）
   amcl_pose                    AMCL の推定と確からしさ
   odom                         速く動いているときは補正しない（映像の遅れで誤差が出るため）
+  agv/markers_config           地図ごとのマーカーの位置の一覧（mqtt_bridge が運行管理システムから。MAP-075・076）
+  agv/state                    使っている地図（mission_manager の mapId）。分かるまでは補正しない
   TF map→base_link, base_link→camera_optical_frame
 配信:
   initialpose                  geometry_msgs/PoseWithCovarianceStamped（補正するときだけ）
@@ -24,6 +26,7 @@ import math
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -36,15 +39,15 @@ from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 from std_msgs.msg import String
 from tf2_ros import Buffer, TransformListener
 
-from agv_main.ros_utils import SENSOR, declare_tree, json_msg, quat_to_yaw
+from agv_main.ros_utils import LATCHED, SENSOR, declare_tree, json_msg, parse_json, per_map_lists, quat_to_yaw
 
-from .aruco_core import ArucoLocalizer, Pose2D, T_from_tf, load_markers
+from .aruco_core import ArucoLocalizer, MapMarkers, Pose2D, T_from_tf
 from .marker_correction import (Correction, CorrectionSettings, MarkerCorrector, correction_covariance,
                                 localization_quality)
 
 DEFAULTS = {
     "agv_id": "AGV-01",
-    "markers_file": "",                       # 空なら agv_vision/config/markers.yaml
+    "markers_dir": "",                        # 空なら agv_vision/config/markers。地図ごとの <地図名>.yaml（無ければマーカーは無い）。運行管理システムから一覧が届いた地図は、届いたほうを使う
     "calib_file": "",                         # camera_info が来ないときに使う（空なら agv_main/config/camera_calib.yaml）
     "frames": {"map": "map", "base": "base_link", "camera_optical": "camera_optical_frame"},
     "image_transport": "compressed",          # compressed / raw
@@ -53,7 +56,7 @@ DEFAULTS = {
     "marker_size": 0.25,                      # 印刷したマーカーの黒い四角の一辺 [m]（250 mm。VCTRL の Background）
     "max_marker_distance": 2.5,
     "min_size_px": 60.0,                      # これより小さく映ったマーカーは向きが信用できないので補正に使わない
-    "camera_mount": {"x": 0.18, "y": 0.0, "z": 0.15, "pitch_deg": 15.0, "yaw_deg": 0.0},  # TF が無いとき用
+    "camera_mount": {"x": 0.215, "y": -0.02, "z": 0.05, "pitch_deg": 0.0, "yaw_deg": 0.0},  # TF が無いとき用
     "correction": {
         "enabled": True,
         "when_quality_below": 0.6,            # AMCL の確からしさがこれ未満なら補正
@@ -126,11 +129,13 @@ class MarkerLocalizer(Node):
         self.cfg = declare_tree(self, DEFAULTS)
         fr = self.cfg["frames"]
         self.map_frame, self.base_frame = str(fr["map"]), str(fr["base"])
-        markers_path = str(self.cfg["markers_file"]) or self._share("agv_vision", "config", "markers.yaml")
+        markers_dir = Path(str(self.cfg["markers_dir"]) or self._share("agv_vision", "config", "markers")
+                           or Path(__file__).resolve().parent.parent / "config" / "markers")
         calib = str(self.cfg["calib_file"]) or self._share("agv_main", "config", "camera_calib.yaml")
-        self.markers = load_markers(markers_path)
-        self.loc = ArucoLocalizer(self.cfg, self.cfg["camera_mount"], calib, self.markers)
-        self.get_logger().info(f"マーカー {sorted(self.markers)} を {markers_path} から読み込みました")
+        self.map_markers = MapMarkers(lambda m: str(markers_dir / f"{m}.yaml"))
+        self.map_id: str | None = None        # 使っている地図。agv/state で分かるまでは、マーカーが無いものとする
+        self.loc = ArucoLocalizer(self.cfg, self.cfg["camera_mount"], calib, {})
+        self.get_logger().info(f"一覧が届いていない地図のマーカーの位置は {markers_dir}/<地図名>.yaml から読みます")
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -154,6 +159,8 @@ class MarkerLocalizer(Node):
         self.create_subscription(CameraInfo, "camera/camera_info", self._on_info, SENSOR)
         self.create_subscription(PoseWithCovarianceStamped, "amcl_pose", self._on_amcl, 10)
         self.create_subscription(Odometry, "odom", self._on_odom, 10)
+        self.create_subscription(String, "agv/markers_config", self._on_markers, LATCHED)
+        self.create_subscription(String, "agv/state", self._on_state, 10)
         self.pub_initial = self.create_publisher(PoseWithCovarianceStamped, "initialpose", 10)
         self.pub_vision = self.create_publisher(String, "agv/vision", 10)
 
@@ -223,6 +230,30 @@ class MarkerLocalizer(Node):
     def _on_odom(self, msg: Odometry) -> None:
         self.speed = float(msg.twist.twist.linear.x)
         self.yaw_rate = float(msg.twist.twist.angular.z)
+
+    def _on_markers(self, msg: String) -> None:
+        """届いたマーカーの位置の一覧。使っている地図のものなら、走っている途中でもすぐ入れ替える（MAP-075）"""
+        for data in per_map_lists(parse_json(msg)):   # すべての地図の最新がまとめて届く
+            got, map_id = self.map_markers.receive(data)
+            if got == "bad":
+                self.get_logger().warn(f"地図 {map_id or '?'} のマーカーの位置の一覧の形が正しくないので、使いません")
+            elif got == "new" and map_id == self.map_id:
+                self._use_markers()
+
+    def _on_state(self, msg: String) -> None:
+        map_id = str(parse_json(msg).get("mapId") or "")
+        if map_id and map_id != self.map_id:
+            self.map_id = map_id
+            self._use_markers()
+
+    def _use_markers(self) -> None:
+        try:
+            markers = self.map_markers.for_map(self.map_id)
+        except ValueError as e:   # 地図のファイルが壊れていても落ちず、その地図ではマーカーで補正しない
+            self.get_logger().error(f"地図 {self.map_id} のマーカーの位置を読めないので、マーカーで補正しません: {e}")
+            markers = {}
+        self.loc.set_markers(markers)
+        self.get_logger().info(f"地図 {self.map_id} のマーカー {sorted(markers)} で補正します")
 
     def _on_compressed(self, msg: CompressedImage) -> None:
         if not self._should_process():

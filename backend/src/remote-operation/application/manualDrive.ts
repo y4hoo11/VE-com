@@ -54,6 +54,7 @@ export function makeManualDrive(deps: {
     decideDrive({ role: driver.role, vehicleId, screenId: driver.screenId, current: sessions.get(vehicleId) }, async () => ({
       status: await deps.vehicles.findStatus(vehicleId),
       recoverable: () => deps.emergency.allowsRecovery(vehicleId),
+      latched: () => deps.emergency.hasLatched(vehicleId),
       activeTasks: () => deps.vehicles.countActiveTasks(vehicleId),
     }));
 

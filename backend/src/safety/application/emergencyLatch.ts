@@ -9,6 +9,7 @@ import {
   WEB_ESTOP_CODE,
   addEmergencyCause,
   allowsRecoveryActions,
+  causesAfterRecovered,
   causesAfterRelease,
   hasLatchedCause,
   restoreEmergencyCauses,
@@ -20,8 +21,8 @@ export interface EmergencyLatch {
   record(vehicleId: string, code: unknown): void;
   /** Web から緊急停止を送った（ROS からの WEB_ESTOP を待たずに、すぐラッチ扱いにする） */
   recordWebEstop(vehicleId: string): void;
-  /** 車両が異常以外を知らせた（原因がすべて消えた） */
-  forgetAll(vehicleId: string): void;
+  /** 車両が異常以外を知らせた：自動で戻る原因は消えたので忘れる。解除の操作が要る原因は、解除されるまで残す（FLEET-003・009） */
+  forgetRecovered(vehicleId: string): void;
   /** 緊急解除した：ラッチする原因だけ忘れる（続いている自動で戻る原因は残す） */
   release(vehicleId: string): void;
   /** 解除が必要な原因を覚えているか（メモリだけを見る。運行管理の割り当てが使う） */
@@ -48,8 +49,10 @@ export function makeEmergencyLatch(deps: { store: EmergencyCauseStore; history: 
     recordWebEstop(vehicleId) {
       store.set(vehicleId, addEmergencyCause(store.get(vehicleId), WEB_ESTOP_CODE));
     },
-    forgetAll(vehicleId) {
-      store.delete(vehicleId);
+    forgetRecovered(vehicleId) {
+      const rest = causesAfterRecovered(store.get(vehicleId));
+      if (rest) store.set(vehicleId, rest);
+      else store.delete(vehicleId);
     },
     release(vehicleId) {
       const causes = store.get(vehicleId);

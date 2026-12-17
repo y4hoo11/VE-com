@@ -10,9 +10,11 @@ export function fleetLogEntry(event: FleetLogEvent): { level: 'INFO' | 'WARN' | 
     case 'BACK_ONLINE':
       return { level: 'INFO', message: '通信が戻ったため、オンラインに戻しました' };
     case 'PC1_DISCONNECTED':
-      return { level: 'WARN', message: 'PC1 との接続が切れたため、オフラインにしました' };
+      return { level: 'WARN', message: '自律走行PC との接続が切れたため、オフラインにしました' };
     case 'HEARTBEAT_LOST':
-      return { level: 'WARN', message: `通信が${event.afterMs / 1000}秒以上届かないため、オフラインにしました` };
+      return { level: 'WARN', message: `定期報告が${event.afterMs / 1000}秒以上届かないため、オフラインにしました` };
+    case 'KEPT_IN_EMERGENCY':
+      return { level: 'WARN', message: `車両 ${event.vehicleName} は異常以外を知らせていますが、解除するまで異常停止中のままにします` };
     case 'MAP_SWITCH':
       return { level: event.level, message: `地図: ${event.reason ?? `地図 ${event.mapId ?? ''}: ${event.state}`}`, details: event.details };
     case 'TEST_ONLINE':
@@ -20,7 +22,7 @@ export function fleetLogEntry(event: FleetLogEvent): { level: 'INFO' | 'WARN' | 
   }
 }
 
-/** 断ったときの HTTP の応答（状態コードと文） */
+/** 断ったときの HTTP の応答（状態コードと文）。INVALID_NAME・INVALID_CAMERA_URL の文は、画面（frontend の fleet-monitoring/vehicleInput.ts）にも写してある。変えるときは一緒に変える */
 export const VEHICLE_REFUSALS: Record<VehicleRefusal, { status: number; error: string }> = {
   INVALID_ID: { status: 400, error: '車両IDは「AGV-数字2桁」の形にしてください（例: AGV-05）' },
   INVALID_NAME: { status: 400, error: `表示名は1〜${VEHICLE_NAME_MAX}文字で入力してください` },
@@ -41,7 +43,7 @@ export const FLEET_HTTP_ERRORS = {
   updateFailed: '車両の更新に失敗しました',
   deleteFailed: '車両の削除に失敗しました',
   testOnlineFailed: 'オンライン・オフラインの切り替えに失敗しました',
-  invalidLevel: 'level は INFO / WARN / ERROR のいずれかです',
-  invalidDate: 'from / to の日時が読めません',
+  invalidLevel: '重さは「お知らせ」「警告」「異常」のどれかです',
+  invalidDate: '期間の日時が読めません',
   logsFailed: 'ログの取得に失敗しました',
 };

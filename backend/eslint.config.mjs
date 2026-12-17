@@ -19,6 +19,15 @@ export default defineConfig([
     },
   },
   {
+    // 開発者向けの記録は console に直に書かず、記録の口（shared/application/logger.ts）を通す（docs/architecture.md の 11.5）。
+    // テスト・scripts・prisma（手で走らせる道具）は対象外
+    files: ['src/**/*.ts'],
+    ignores: ['**/*.test.ts', '**/*.testing.ts'],
+    rules: {
+      'no-console': ['error'],
+    },
+  },
+  {
     // application は時計に直接触らない。今の時刻は時計のポート（shared/application/clock.ts）から読む（docs/architecture.md の 11.1。packages/domain と同じ）
     files: ['src/*/application/**/*.ts'],
     ignores: ['**/*.test.ts', '**/*.testing.ts'],

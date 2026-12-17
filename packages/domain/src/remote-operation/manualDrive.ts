@@ -51,6 +51,8 @@ export interface DriveVehicleFacts {
   status: string | null;
   /** 異常停止中でも、原因が自動で戻るものだけか（安全の分類。安全に問い合わせる。異常停止中のときだけ読む） */
   recoverable: () => Promise<boolean>;
+  /** 解除待ちの緊急停止があるか（Web から緊急停止をかけた直後で、車両の知らせがまだ届いていないときも true。REMOTE-068） */
+  latched: () => boolean;
   /** 受け持っている（割り当て済み・実行中の）タスクの数 */
   activeTasks: () => Promise<number>;
 }
@@ -70,6 +72,7 @@ export async function decideDrive(
   const facts = await vehicle();
   if (facts.status === null) return { code: 'VEHICLE_NOT_FOUND' };
   if (facts.status === 'OFFLINE') return { code: 'VEHICLE_OFFLINE' };
+  if (facts.latched()) return { code: 'VEHICLE_IN_EMERGENCY' };
   if (facts.status === 'ERROR' && !(await facts.recoverable())) return { code: 'VEHICLE_IN_EMERGENCY' };
   if ((await facts.activeTasks()) > 0) return { code: 'VEHICLE_HAS_TASK' };
   return null;

@@ -191,7 +191,8 @@ test.each(
   // Z の記録は、Z を書き込んだあとに残るので、残るまで待つ
   await eventually(async () => {
     const logs = await testDb().vehicleLog.findMany({ where: { vehicleId } });
-    expect(logs.map((l) => l.message)).toEqual(['タスク「タスクZ」: 出発地へ移動中']);
+    // 割り当て済みの Z の最初の知らせなので、受け取ったことも残る（DISPATCH-025）
+    expect(logs.map((l) => l.message)).toEqual([`車両 ${vehicleId} がタスク [タスクZ] を受け取りました`, 'タスク「タスクZ」: 出発地へ移動中']);
   });
 });
 
@@ -288,4 +289,123 @@ test('DISPATCH-038 自動割り当てが書き込んだ直後に取り消した�
   // And 車両Aに割り当ての命令と中止の命令が順に送られる
   await world.flushCommands(operator);
   expect(world.vehicles.commandsFor(vehicleId).map((c) => c.type ?? c.action)).toEqual(['TASK_ASSIGN', 'CANCEL_TASK']);
+});
+
+// ---- 中止の命令の受け取りの確かめ（DISPATCH-039〜044）----
+// 「中止の命令から N ミリ秒」は、backend がメモリに覚えた送った時刻で決まるので、テストは本当にその時間を待つ
+const CANCEL_ACK_TIMEOUT_MS = 5000;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const vehicleLogsOf = async (vehicleId: string) =>
+  (await testDb().vehicleLog.findMany({ where: { vehicleId }, orderBy: { id: 'asc' } })).map((l) => ({ level: l.logLevel, message: l.message }));
+const historiesOf = async (taskId: string) => (await testDb().taskHistory.findMany({ where: { taskId }, orderBy: { id: 'asc' } })).map((h) => h.note);
+
+/** Given タスクXを取り消し、車両Aに中止の命令を送った（タスクXは取り消し済み） */
+async function givenAborted(vehicleId: string, taskId: string) {
+  await givenVehicle({ id: vehicleId, status: VehicleStatus.RUNNING });
+  await givenTask({ id: taskId, title: 'タスクX', status: TaskStatus.IN_PROGRESS, assignedVehicleId: vehicleId, startedAt: new Date() });
+  const operator = await world.api.loginAs('OPERATOR');
+  expect((await operator.delete(`/tasks/${taskId}`)).status).toBe(200);
+  await world.vehicles.waitForCommand(vehicleId, (c) => c.action === 'CANCEL_TASK' && c.taskId === taskId);
+  expect((await testDb().task.findUniqueOrThrow({ where: { id: taskId } })).status).toBe(TaskStatus.CANCELLED);
+  return operator;
+}
+
+const progressOf = (vehicleId: string, taskId: string, status: TaskStatus) =>
+  world.vehicles.taskProgress(vehicleId, { taskId, status, phase: 'TO_TARGET', progress: 50, message: '' });
+
+test('DISPATCH-039 中止の命令のあと、車両から中止の知らせが届いたら、受け取れたとして記録する', async () => {
+  await givenAborted('A039', 'X039');
+  await pause(3000);
+
+  await progressOf('A039', 'X039', TaskStatus.CANCELLED);
+
+  await eventually(async () => expect(await vehicleLogsOf('A039')).toContainEqual({ level: LogLevel.INFO, message: '車両 A039 がタスク [タスクX] の中止を受け取りました' }));
+  expect((await testDb().task.findUniqueOrThrow({ where: { id: 'X039' } })).status).toBe(TaskStatus.CANCELLED);
+  // 受け取れたので、5000 ミリ秒を過ぎても「届いていません」は残らない
+  await pause(CANCEL_ACK_TIMEOUT_MS - 3000 + 1000);
+  expect((await vehicleLogsOf('A039')).map((l) => l.message)).not.toContain('タスク [タスクX] の中止が、車両 A039 に届いていません');
+});
+
+test('DISPATCH-040 中止の命令から 5000 ミリ秒、車両の受け取りが確かめられなければ、車両の記録に警告を残す（画面に出し続けるのはまだ）', { timeout: 20000 }, async () => {
+  const operator = await givenAborted('A040', 'X040');
+  const screen = await world.openScreen(operator);
+  const message = 'タスク [タスクX] の中止が、車両 A040 に届いていません';
+
+  expect(await screen.waitForEvent<Record<string, unknown>>('log:new', (p) => p.vehicleId === 'A040' && p.message === message, CANCEL_ACK_TIMEOUT_MS + 2000)).toMatchObject({ level: 'WARN' });
+  expect(await vehicleLogsOf('A040')).toContainEqual({ level: LogLevel.WARN, message });
+});
+
+test.each([
+  { label: '中止の命令から 6000 ミリ秒たっている', key: 'late', acked: false },
+  { label: '車両Aから、タスクXを中止したという知らせがもう届いている', key: 'acked', acked: true },
+])('DISPATCH-041 $label とき、その車両がタスクを進めていたら、異常として緊急停止の命令を送る', { timeout: 20000 }, async ({ key, acked }) => {
+  const vehicleId = `A041${key}`;
+  const taskId = `X041${key}`;
+  const operator = await givenAborted(vehicleId, taskId);
+  const screen = await world.openScreen(operator);
+  if (acked) {
+    await progressOf(vehicleId, taskId, TaskStatus.CANCELLED);
+    await eventually(async () => expect((await vehicleLogsOf(vehicleId)).map((l) => l.message)).toContain(`車両 ${vehicleId} がタスク [タスクX] の中止を受け取りました`));
+  } else {
+    await pause(6000);
+  }
+
+  await progressOf(vehicleId, taskId, TaskStatus.IN_PROGRESS);
+
+  const message = `車両 ${vehicleId} が、取り消したタスク [タスクX] を進めています`;
+  expect(await screen.waitForEvent<Record<string, unknown>>('log:new', (p) => p.vehicleId === vehicleId && p.message === message)).toMatchObject({ level: 'ERROR' });
+  await eventually(async () => expect(await vehicleLogsOf(vehicleId)).toContainEqual({ level: LogLevel.ERROR, message }));
+  await world.vehicles.waitForCommand(vehicleId, (c) => c.action === 'EMERGENCY_STOP');
+  expect((await testDb().task.findUniqueOrThrow({ where: { id: taskId } })).status).toBe(TaskStatus.CANCELLED);
+});
+
+test.each([TaskStatus.IN_PROGRESS, TaskStatus.FAILED])(
+  'DISPATCH-042 取り消してから 5000 ミリ秒のうちに届いた %s の進捗は、行き違いとして無視する',
+  async (status) => {
+    const vehicleId = `A042-${status}`;
+    const taskId = `X042-${status}`;
+    await givenAborted(vehicleId, taskId);
+    await pause(3000);
+    const historiesBefore = await historiesOf(taskId);
+    const logsBefore = await vehicleLogsOf(vehicleId);
+
+    await progressOf(vehicleId, taskId, status);
+    await pause(1000); // 無視するので、処理し終わったことを示すものが無い。少し待つ
+
+    expect((await testDb().task.findUniqueOrThrow({ where: { id: taskId } })).status).toBe(TaskStatus.CANCELLED);
+    expect(await historiesOf(taskId)).toEqual(historiesBefore);
+    expect(await vehicleLogsOf(vehicleId)).toEqual(logsBefore);
+    expect(world.vehicles.commandsFor(vehicleId).filter((c) => c.action === 'EMERGENCY_STOP')).toEqual([]);
+  },
+  10000,
+);
+
+test.each([3000, 6000])('DISPATCH-043 取り消したあとに完了の知らせが届いたら、%i ミリ秒後でも、タスクを完了にする', { timeout: 15000 }, async (afterMs) => {
+  const vehicleId = `A043-${afterMs}`;
+  const taskId = `X043-${afterMs}`;
+  await givenAborted(vehicleId, taskId);
+  await pause(afterMs);
+
+  const before = new Date();
+  await progressOf(vehicleId, taskId, TaskStatus.COMPLETED);
+
+  await eventually(async () => expect((await testDb().task.findUniqueOrThrow({ where: { id: taskId } })).status).toBe(TaskStatus.COMPLETED));
+  const task = await testDb().task.findUniqueOrThrow({ where: { id: taskId } });
+  expect(task.completedAt!.getTime()).toBeGreaterThanOrEqual(before.getTime());
+  expect(await historiesOf(taskId)).toContain(`取り消したあとに、車両 ${vehicleId} から完了の知らせが届きました`);
+  await eventually(async () => expect((await vehicleLogsOf(vehicleId)).map((l) => l.message)).toContain('タスク「タスクX」: 完了しました'));
+});
+
+test('DISPATCH-044 取り消したあとに届いた失敗の知らせは、いつでも無視する', { timeout: 15000 }, async () => {
+  await givenAborted('A044', 'X044');
+  await pause(6000);
+  const historiesBefore = await historiesOf('X044');
+  const logsBefore = await vehicleLogsOf('A044');
+
+  await progressOf('A044', 'X044', TaskStatus.FAILED);
+  await pause(1000);
+
+  expect((await testDb().task.findUniqueOrThrow({ where: { id: 'X044' } })).status).toBe(TaskStatus.CANCELLED);
+  expect(await historiesOf('X044')).toEqual(historiesBefore);
+  expect(await vehicleLogsOf('A044')).toEqual(logsBefore);
 });

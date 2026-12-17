@@ -33,6 +33,8 @@ class SpeedModel:
         self.deadband = float(cfg.get("deadband", 0.06))
         self.gain = float(cfg.get("gain_mps", 2.4))
         self.min_speed = float(cfg.get("min_speed", 0.12))   # これより遅い指令は、この速さに引き上げる（止まってしまうため）
+        # 後退は前進のこの割合の速さにする（アクセルの「遊び」より上の分をこの倍にする。1.0 = 前進と同じ）。2026-12-11 から
+        self.reverse_scale = float(cfg.get("reverse_scale", 1.0))
 
     def thr_to_speed(self, thr: float) -> float:
         a = abs(thr)
@@ -46,6 +48,23 @@ class SpeedModel:
         v = math.copysign(max(abs(v), self.min_speed), v)
         return math.copysign(min(1.0, self.deadband + abs(v) / self.gain), v)
 
+    def drive_thr(self, v: float) -> float:
+        """走らせるときのスロットル。後退は reverse_scale の割合の速さにする
+        （min_speed の引き上げより後でかけるので、前進のいちばん遅い速さより遅く後退できる。
+        いちばん弱いスロットル min_throttle は、ここではなく RobotCore.step の出口でかける）"""
+        thr = self.speed_to_thr(v)
+        if thr < 0 and self.reverse_scale != 1.0:
+            thr = -(self.deadband + (abs(thr) - self.deadband) * self.reverse_scale)
+        return thr
+
+
+def floor_throttle(thr: float, floor: float) -> float:
+    """走らせるスロットル thr（-1〜1）を、いちばん弱いスロットル floor より弱くしない。0（止まる）はそのまま。
+    弱すぎると TT-02 のモーターは回らずに電流だけ流れて焼けてしまう（2026-12-16 から）"""
+    if abs(thr) < 1e-6 or abs(thr) >= floor:
+        return thr
+    return math.copysign(floor, thr)
+
 
 STEER_ONLY_FULL_W = 0.5   # 止まっているときの回転指令 [rad/s]。これ以上でハンドルいっぱい
 
@@ -58,6 +77,11 @@ class CmdVelConverter:
         self.max_steer = math.radians(float(vehicle_cfg.get("max_steer_deg", 25.0)))
         self.speed = speed_model
         self.last_steer = 0.0
+        # 走りながら学習した補正（autocal.py）。speed_scale(向き) = 本当の速さ ÷ 換算の速さ
+        self.speed_scale = None
+
+    def set_max_steer_deg(self, deg: float) -> None:
+        self.max_steer = math.radians(float(deg))
 
     def convert(self, v: float, w: float) -> tuple[float, float]:
         if abs(v) < 0.01:
@@ -69,7 +93,9 @@ class CmdVelConverter:
         delta = math.atan(self.L * w / v)
         steer = _clamp(delta / self.max_steer, -1.0, 1.0)
         self.last_steer = steer
-        return steer, self.speed.speed_to_thr(v)
+        if self.speed_scale is not None:
+            v = v / max(0.1, float(self.speed_scale(1 if v > 0 else -1)))   # 本当に v で走るスロットルにする
+        return steer, self.speed.drive_thr(v)
 
     def curvature(self, steer: float) -> float:
         return math.tan(steer * self.max_steer) / self.L
@@ -102,6 +128,16 @@ class WheelOdometry:
         self.state = OdomState()
         self._last: dict | None = None
         self._v_model = 0.0
+        # 自動の補正（autocal.py）用
+        self.speed_scale = None         # speed_scale(向き) = 本当の速さ ÷ 換算の速さ（None なら補正しない）
+        self.model_s = 0.0              # 換算で進んだ距離の合計（補正前。前進が +）[m]
+        self.last_steer = 0.0
+        self.last_thr = 0.0
+        self.steady_since = 0.0         # ハンドル・スロットルが最後に変わった時刻
+        self.imu_ok = False
+
+    def set_max_steer_deg(self, deg: float) -> None:
+        self.max_steer = math.radians(float(deg))
 
     def reset(self) -> None:
         self.state = OdomState()
@@ -128,19 +164,26 @@ class WheelOdometry:
 
         thr = float(t.get("thr", 0.0))
         steer = float(t.get("steer", 0.0))
+        if abs(steer - self.last_steer) > 0.03 or abs(thr - self.last_thr) > 0.01:
+            self.steady_since = now
+        self.last_steer, self.last_thr = steer, thr
+        target = self.speed.thr_to_speed(thr)
+        k = 1.0 if self.tau <= 0 else min(1.0, dt / self.tau)
+        self._v_model += (target - self._v_model) * k
+        if abs(self._v_model) < 1e-3:
+            self._v_model = 0.0
+        self.model_s += self._v_model * dt
         enc, enc0 = t.get("enc"), last.get("enc")
         if self.ticks_per_m > 0 and enc is not None and enc0 is not None and enc >= 0 and enc0 >= 0:
             v = (float(enc) - float(enc0)) / self.ticks_per_m / dt
             if thr < 0:
                 v = -abs(v)
         else:
-            target = self.speed.thr_to_speed(thr)
-            k = 1.0 if self.tau <= 0 else min(1.0, dt / self.tau)
-            self._v_model += (target - self._v_model) * k
-            if abs(self._v_model) < 1e-3:
-                self._v_model = 0.0
             v = self._v_model
+            if self.speed_scale is not None and v != 0.0:
+                v *= float(self.speed_scale(1 if v > 0 else -1))      # 走りながら学習した補正
 
+        self.imu_ok = bool(t.get("imu_ok", True)) and t.get("yaw_deg") is not None
         if t.get("imu_ok", True) and t.get("yaw_deg") is not None and last.get("yaw_deg") is not None:
             dyaw = wrap_angle(math.radians(float(t["yaw_deg"]) - float(last["yaw_deg"])))
         else:

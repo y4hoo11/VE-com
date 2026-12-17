@@ -1,7 +1,9 @@
-// 安全（緊急停止）の今の動きを外から固定するテスト。シナリオ（spec/safety/）はまだ無いので、ID は付けず「（今の動き）」の名前にする。
+// 安全（緊急停止）の今の動きを外から固定するテスト。ID は付けず「（今の動き）」の名前にする。
+// 緊急停止のラッチの決まり（解除するまで割り当てに選ばない・再起動しても覚えておく）は spec/safety/emergency-latch.feature の SAFETY-001〜004（@ready。まだ作っていない）。
+// ここでは、仕様に書かない作り（受信の列・DB の待ち・記録からの読み直し）も含めて、今の動きを固定する。
 // 緊急停止を押す・解除するシナリオ（FLEET-030〜035）は fleet-monitoring/vehicle-status.test.ts にある。
 // ここでは、緊急停止の命令の中身、ラッチの覚え方（原因の分類・解除で忘れるもの・再起動したあとに記録から読み直すもの）を確かめる。
-// 原因の分類は、自動で戻る原因（LOCALIZATION_LOST・BLOCKED・US_STOP・COMM_LOST）だけのときに、現在地の設定と手動操縦を許すかで外から見る。
+// 原因の分類（SAFETY-020）は、自動で戻る原因（LOCALIZATION_LOST・BLOCKED・US_STOP・COMM_LOST・LIDAR_FAIL・IMU_FAIL・PCA_FAIL・ESP32_LOST）だけのときに、現在地の設定と手動操縦を許すかで外から見る。
 // 外の窓口（MQTT・画面の Socket.IO・DB）だけを通す（docs/architecture.md の 16.1）
 //
 // 書いていないもの：
@@ -83,19 +85,21 @@ test('（今の動き）同じ車両の定期報告が DB で待たされてい�
   // 列で待つ定期報告（緊急停止より前の状態。緊急停止が届いたら捨てる）
   await world.vehicles.telemetry(id, { battery: 69, status: VehicleStatus.RUNNING });
 
-  // 車両から緊急停止が届く → 定期報告を待たずにラッチが立ち、手動の割り当てが緊急停止を理由に断られる
+  // 車両から緊急停止が届く → 定期報告を待たずにラッチが立つ
   await world.vehicles.emergency(id, { code: 'ESTOP_BUTTON', reason: '非常停止ボタン' });
-  await eventually(async () => {
-    const res = await operator.post('/tasks/assign', { taskId: taskX, vehicleId: id });
-    expect(res.status).toBe(409);
-    expect(res.body).toEqual({ error: 'この車両は緊急停止の解除待ちのため割り当てられません' });
-  });
 
-  // 経路・障害物の距離は、DB を待たずに画面に届く（ロックはまだ持っている）
+  // 経路・障害物の距離は、DB を待たずに画面に届く（ロックはまだ持っている）。
+  // 同じ車両から緊急停止のあとに送ったので、ブローカーは緊急停止を先に配る。障害物の距離が画面に届いていれば、緊急停止も届いてラッチが立っている
+  // （emergency() の await はブローカーが受け取るまでしか待たない。ラッチが立つ前に割り当てを頼むと、割り当てが車両の行のロックで止まり、返事が来ない）
   await world.vehicles.publish(id, 'clearance', { scan8: [1, 1, 1, 1, 1, 1, 1, 1], usFront: 0.5 });
   expect(await screen.waitForEvent('vehicle:clearance', (p: Record<string, unknown>) => p.id === id)).toEqual({ id, scan8: [1, 1, 1, 1, 1, 1, 1, 1], usFront: 0.5 });
   await world.vehicles.publish(id, 'path', { points: [[0, 0]], goal: { x: 1, y: 2 } });
   expect(await screen.waitForEvent('vehicle:path', (p: Record<string, unknown>) => p.id === id)).toEqual({ id, points: [{ x: 0, y: 0 }], goal: { x: 1, y: 2 } });
+
+  // 手動の割り当ては、緊急停止を理由に断られる（DB の車両の行には触らずに断る）
+  const res = await operator.post('/tasks/assign', { taskId: taskX, vehicleId: id });
+  expect(res.status).toBe(409);
+  expect(res.body).toEqual({ error: 'この車両は緊急停止の解除待ちのため割り当てられません' });
   expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE); // DB にはまだ書けていない
 
   // ロックを放すと、異常停止中になって記録に残る（列で待っていた古い定期報告で上書きしない）
@@ -108,8 +112,8 @@ test('（今の動き）同じ車両の定期報告が DB で待たされてい�
   expect(task).toMatchObject({ status: 'PENDING', assignedVehicleId: null });
 });
 
-test.each([['LOCALIZATION_LOST'], ['BLOCKED'], ['US_STOP'], ['COMM_LOST']])(
-  '（今の動き）自動で戻る原因（%s）だけの異常停止中は、現在地の設定と手動操縦を許す',
+test.each([['LOCALIZATION_LOST'], ['BLOCKED'], ['US_STOP'], ['COMM_LOST'], ['LIDAR_FAIL'], ['IMU_FAIL'], ['PCA_FAIL'], ['ESP32_LOST']])(
+  'SAFETY-020 自動で戻る原因（%s）だけの異常停止中は、解除待ちとみなさず、現在地の設定と手動操縦を許す',
   async (code) => {
     const id = `S-recoverable-${code}`;
     await givenVehicle({ id, status: VehicleStatus.RUNNING });
@@ -118,17 +122,17 @@ test.each([['LOCALIZATION_LOST'], ['BLOCKED'], ['US_STOP'], ['COMM_LOST']])(
     expect(await setPose(screen, id)).toEqual({ ok: true });
     expect(await world.vehicles.waitForCommand(id, (c) => c.action === 'SET_POSE')).toEqual({ action: 'SET_POSE', x: 1, y: 2, theta: 0 });
     expect(await screen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: true });
-    // 現在地の設定のほかの命令は送れない
-    expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'PAUSE' })).toEqual(REFUSED_COMMAND);
+    // 現在地の設定と一時停止（REMOTE-077）のほかの命令は送れない
+    expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'RESUME' })).toEqual(REFUSED_COMMAND);
   },
 );
 
 test.each([
-  ['ラッチする原因（ESTOP_BUTTON）', ['ESTOP_BUTTON']],
+  ['一覧に無い原因（ESTOP_BUTTON）', ['ESTOP_BUTTON']],
   ['Web からの緊急停止（WEB_ESTOP）', ['WEB_ESTOP']],
   ['原因の無い知らせ', [undefined]],
   ['自動で戻る原因とラッチする原因が両方ある', ['LOCALIZATION_LOST', 'ESTOP_BUTTON']],
-])('（今の動き）%s の異常停止中は、現在地の設定も手動操縦も断る', async (_label, codes) => {
+])('SAFETY-020 %s の異常停止中は、解除待ちとみなし、現在地の設定も手動操縦も断る', async (_label, codes) => {
   const id = `S-latched-${codes.join('-')}`;
   await givenVehicle({ id, status: VehicleStatus.RUNNING });
   await errorBy(id, codes);
@@ -152,17 +156,17 @@ test('（今の動き）解除で忘れるのはラッチする原因だけ。�
   expect(await setPose(screen, id)).toEqual({ ok: true });
 });
 
-test('（今の動き）異常以外を知らせたら原因を全部忘れる。そのあとの原因の分からない異常停止中は、記録から読み直す', async () => {
+test('（今の動き）異常以外を知らせたら自動で戻る原因を忘れる。そのあとの原因の分からない異常停止中は、記録から読み直す', async () => {
   const id = 'S-forget';
   await givenVehicle({ id, status: VehicleStatus.RUNNING });
-  await errorBy(id, ['ESTOP_BUTTON']);
+  await errorBy(id, ['LIDAR_FAIL']);
   await world.vehicles.telemetry(id, { status: VehicleStatus.IDLE });
   await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.IDLE));
-  // 原因を知らせずに異常停止中を知らせた。覚えている原因が無いので、記録（10分以内の異常）から読み直す → ESTOP_BUTTON は解除していないので断る
+  // 原因を知らせずに異常停止中を知らせた。覚えている原因が無いので、記録（10分以内の異常）から読み直す → LIDAR_FAIL は自動で戻る原因なので許す
   await world.vehicles.telemetry(id, { status: VehicleStatus.ERROR });
   await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.ERROR));
   const { screen } = await operatorScreen();
-  expect(await setPose(screen, id)).toEqual(REFUSED_COMMAND);
+  expect(await setPose(screen, id)).toEqual({ ok: true });
 });
 
 // ---- backend が覚えていない車両（再起動したあとの代わり）は、DB の記録から原因を読み直す ----

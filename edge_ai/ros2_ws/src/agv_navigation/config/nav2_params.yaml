@@ -91,16 +91,21 @@ controller_server:
     general_goal_checker:
       stateful: True
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.20           # 到着とみなす距離 [m]
+      xy_goal_tolerance: 0.30           # 到着とみなす距離 [m]（2026-12-11 に 0.20 → 0.30。車はその場で回れないので、
+                                        #   20cm に入れないと、ぐるっと回り直そうとして同じ所を回り続けるため）
       yaw_goal_tolerance: 0.60          # 向きのずれの許容 [rad]（車なので甘め、約34°）
 
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+      # Web の設定「最高速度」が届くと、speed_limit が desired_linear_vel と velocity_smoother の上限を書き換える（SETTINGS-064）。
+      # ここに書いた値を使うのは、届くまで（起動した直後）と、Web につながずに動かすとき（use_mqtt:=false・テスト）だけ
       desired_linear_vel: 0.40          # 巡航速度 [m/s]（慣れたら 0.6 まで）
-      lookahead_dist: 0.6
-      min_lookahead_dist: 0.4
-      max_lookahead_dist: 1.0
-      lookahead_time: 1.5
+      # 目指す点（経路の上の、この距離先の点）。近いほど、少しずれただけでハンドルを大きく切る。
+      # 2026-12-11 に遠くした（0.4〜1.0m → 0.8〜1.5m）。少し曲がるだけなのに、いっぱいまで切っていたため
+      lookahead_dist: 1.0
+      min_lookahead_dist: 0.8
+      max_lookahead_dist: 1.5
+      lookahead_time: 2.5
       rotate_to_heading_angular_vel: 1.0
       transform_tolerance: 0.3
       use_velocity_scaled_lookahead_dist: true
@@ -297,6 +302,8 @@ velocity_smoother:
     smoothing_frequency: 20.0
     scale_velocities: False
     feedback: "OPEN_LOOP"
+    # 前へ・後ろへの上限は、Web の設定「最高速度」が届くと speed_limit が書き換える（後ろへは 0.3 とその値の遅い方）。
+    # ここの値を使うのは、届くまでと Web につながないときだけ。横と回転は、いつもここの値
     max_velocity: [0.5, 0.0, 2.0]       # [前後, 横, 回転]
     min_velocity: [-0.3, 0.0, -2.0]     # 後退は 0.3 m/s まで
     max_accel: [0.8, 0.0, 3.2]

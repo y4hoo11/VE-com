@@ -19,6 +19,8 @@ Entry table[] = {
     {"esc_mode", &P.esc_mode},               {"brake_ms", &P.brake_ms},
     {"rev_arm_ms", &P.rev_arm_ms},           {"max_thr", &P.max_thr},
     {"stop_brake_pm", &P.stop_brake_pm},     {"stop_brake_ms", &P.stop_brake_ms},
+    {"brake_max_pm", &P.brake_max_pm},       {"brake_max_ms", &P.brake_max_ms},
+    {"brake_full_thr", &P.brake_full_thr},
     {"thr_slew", &P.thr_slew},               {"wd_ms", &P.wd_ms},
     {"us_stop_mm", &P.us_stop_mm},           {"vbat_scale", &P.vbat_scale},
     {"imu_yaw_sign", &P.imu_yaw_sign},       {"pca_osc_hz", &P.pca_osc_hz},
@@ -36,6 +38,9 @@ int32_t clampParam(const char* name, int32_t v) {
   if (!strcmp(name, "esc_mode")) return constrain(v, 0, 2);
   if (!strcmp(name, "stop_brake_pm")) return constrain(v, 0, 800);
   if (!strcmp(name, "stop_brake_ms")) return constrain(v, 0, 2000);
+  if (!strcmp(name, "brake_max_pm")) return constrain(v, 0, 1000);
+  if (!strcmp(name, "brake_max_ms")) return constrain(v, 0, 2000);
+  if (!strcmp(name, "brake_full_thr")) return constrain(v, 2, 1000);
   if (!strcmp(name, "ch_steer") || !strcmp(name, "ch_esc")) return constrain(v, 0, 15);
   return v;
 }

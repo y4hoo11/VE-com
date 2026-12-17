@@ -7,6 +7,7 @@
 // その間に別の車両へ割り当てられていたら（割り当て待ちだったタスクに自動割り当てが先に書き込んだなど）、何も書かずにやり直す
 import { TaskStatus, VehicleStatus, decideCancel, shouldReturnToIdle } from '@ve-con/domain';
 import type { DispatchEvent } from './events';
+import type { CancelAck } from './cancelAck';
 import type { Clock, DispatchReader, DispatchUnitOfWork, Logger, VehicleCommands, VehicleLog } from './ports';
 import { recordAfterCommit } from './recordVehicleLog';
 
@@ -40,6 +41,8 @@ export interface CancelTaskDeps {
   vehicleLog: VehicleLog;
   clock: Clock;
   logger: Logger;
+  /** 中止の命令を車両が受け取ったかの確かめ（DISPATCH-039〜044） */
+  cancelAck: Pick<CancelAck, 'sent'>;
 }
 
 type TxOutcome =
@@ -48,7 +51,7 @@ type TxOutcome =
   | { kind: 'retry' }
   | { kind: 'done'; decision: 'cancel' | 'abort'; title: string; vehicleId: string | null; released: boolean };
 
-export function makeCancelTask({ uow, reader, commands, vehicleLog, clock, logger }: CancelTaskDeps): CancelTask {
+export function makeCancelTask({ uow, reader, commands, vehicleLog, clock, logger, cancelAck }: CancelTaskDeps): CancelTask {
   const attempt = (taskId: string, actorName: string, lockedVehicleId: string | null) =>
     uow.run(async ({ tasks, vehicles, histories }): Promise<TxOutcome> => {
       // 車両 → タスクの順にロックする。自動割り当てと同時に起きても、どちらかが終わってから最新の状態で進める
@@ -98,6 +101,7 @@ export function makeCancelTask({ uow, reader, commands, vehicleLog, clock, logge
     const events: DispatchEvent[] = [];
     let connected = true;
     if (outcome.vehicleId) {
+      cancelAck.sent({ taskId, vehicleId: outcome.vehicleId, title: outcome.title });
       commands.cancelTask(outcome.vehicleId, taskId);
       await recordAfterCommit(vehicleLog, logger, outcome.vehicleId, { kind: 'TASK_ABORTED', title: outcome.title, actorName });
       if (outcome.released) events.push({ type: 'VehicleStatusChanged', vehicleId: outcome.vehicleId, status: VehicleStatus.IDLE, emergencyReasonCleared: false });

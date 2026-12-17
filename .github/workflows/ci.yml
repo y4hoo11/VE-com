@@ -76,6 +76,8 @@ jobs:
       - name: pytest
         working-directory: edge_ai/ros2_ws/src
         run: python -m pytest -q -p no:cacheprovider agv_main/test agv_navigation/test agv_vision/test
+      - name: pytest（Excel から地図を作る道具。map/README.md）
+        run: python -m pytest -q -p no:cacheprovider map
 
   # 2：ESP32 のファームウェアのロジック（PC 上で g++ でビルドして回す）
   firmware:

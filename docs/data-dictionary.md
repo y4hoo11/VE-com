@@ -24,13 +24,21 @@ DB の列・MQTT の項目・API の項目と、対応するドメインの言�
 | API `/api/vehicles` | `id`・`name`・`cameraUrl`・`camera2Url` | JSON | 車両の管理（登録・変更・削除） | |
 | API `POST /api/vehicles/:id/test-online` | `online` | boolean | 手でつながっている扱い・通信断にする【仮】 | |
 | API `GET /api/logs` | `vehicleId`・`level`・`from`・`to`・`q`・`limit`・`offset` | クエリ | 車両の記録の絞り込み | 全件数はヘッダー `X-Total-Count` |
-| API `/api/change-requests`（`/review`・`/withdraw`・`/apply`） | `key`・`value`・`reason`・`effect`・`safetyRule`・`pledged`・`decision`・`comment`・`signature` | JSON | 申請・審査・取り下げ・反映 | |
+| API `/api/change-requests`（`/review`・`/withdraw`・`/apply`） | `key`・`value`・`reason`・`effect`・`safetyRule`・`pledged`・`decision`・`comment`・`signature` | JSON | 申請・審査・取り下げ・反映 | 一覧の各申請に `approvals`（承認した人数）・`approvalsNeeded`（要る人数）を付けて返す |
+| API `GET /api/change-requests/open` | `settingKey`・`settingLabel`・`status`・`requestedByName`・`createdAt` | JSON | 処理中の申請（項目・状態・申請者だけ） | 全員に返す。ほかの人の申請の中身は返さない |
+| API `GET /api/settings` | `changes`（項目ごとの `byName`・`at`） | JSON | 最後に変えた人と変えた日時 | 表 `system_settings` の `updated_by_user_id`・`updated_at`。変えた人が消されていれば `byName` は null |
 | API `POST /api/settings/direct` | `key`・`value`・`reason`・`signature` | JSON | 直接の変更 | 理由が空なら既定の文 |
+| API `GET /api/change-requests/waiting-count` | `count` | JSON | 対応を待つ申請の件数 | 管理者でなければ 0。利用者 ID で数える |
+| API `GET /api/notices`・`POST /api/notices/read` | `kind`・`settingLabel`・`before`・`after`・`by`・`comment`・`ids` | JSON | 申請のお知らせ・読んだ印 | 自分あてのものだけ。30 日以内でまだ読んでいないもの |
 | Socket.IO `vehicle_command` | `vehicleId`・`type` | JSON | 移動の命令・一時停止・再開・積み降ろし完了 | |
 | Socket.IO `manual_drive_start`・`manual_drive`・`manual_drive_end` | `vehicleId`・`linear`・`angular` | JSON | 手動操縦 | |
 | Socket.IO `manual_emergency_stop`・`acknowledge_emergency` | `vehicleId` | JSON | 緊急停止・緊急状態の解除 | |
 | Socket.IO `session:replaced`・`unauthorized` | ― | ― | ログアウト | |
+| Socket.IO `change-requests:review-requested` | `requestId`・`settingLabel`・`rank`・`requestedByName` | JSON | 審査を待つ申請が来た知らせ | 申請した人を除く管理者の端末にだけ |
+| Socket.IO `change-requests:apply-requested` | `requestId`・`settingKey`・`settingLabel`・`requestedValue` | JSON | 反映を待つ申請がある知らせ | 承認した管理者の端末にだけ |
+| Socket.IO `notices:new` | `GET /api/notices` の1件と同じ | JSON | 申請のお知らせ | 受け取る本人の端末にだけ |
 | Socket.IO `tasks:changed`・`vehicles:changed`・`vehicle:update`・`vehicle:path`・`vehicle:clearance`・`users:changed`・`settings:changed`・`change-requests:changed`・`system:status` | ― | ― | ログインしている全員の端末に知らされる | |
 | DB `VehicleLog` | `level`・`message`・`details` | `INFO`・`WARN`・`ERROR`・JSON | 車両の記録（お知らせ・警告・異常）・技術の詳細 | `details` は管理者（保守）にだけ見せる予定（docs/architecture.md の 11.4） |
 | DB `TaskHistory` | `status`・`note` | ― | タスクの履歴 | |
 | DB `tasks.reissued_from_task_id` | ― | TEXT | 再発行の元のタスク | |
+| DB `setting_notices` | `user_id`・`kind`・`request_id`・`read_at` | `REJECTED`・`APPLIED` | 申請のお知らせ（不承認・設定が変わった）・読んだ印 | 中身は申請から作る。作ってから 30 日たったものは消す |

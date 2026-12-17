@@ -5,7 +5,7 @@
     ros2 run agv_main wasd_teleop --speed 0.14
 
   押している間だけ走る（キーを離すと止まる）:
-    W / S   前進 / 後退（後退は前進の 1.5 倍の速さ）
+    W / S   前進 / 後退（後退は前進と同じ速さ。robot.yaml の reverse_scale）
     Q / E   左に曲がりながら前進 / 右に曲がりながら前進     ← 走りながら曲がるときはこっち
     Z / C   左に曲がりながら後退 / 右に曲がりながら後退
     A / D   ハンドルだけ左 / 右（止まっているとき用。走っている途中で使って離すと止まる）
@@ -40,7 +40,7 @@ RATE_HZ = 20.0         # /cmd_vel を出す回数
 SPEED_STEP = 0.02      # + / - で変わる速さ [m/s]
 SPEED_MIN, SPEED_MAX = 0.08, 0.5   # robot.yaml の min_speed と同じ（これより遅い指令は車両側で引き上げる）
 SPEED_DEFAULT = 0.10
-REVERSE_GAIN = 1.5     # 後退は前進のこの倍の速さ（ESC の後退は力が弱く、遅すぎたため）
+REVERSE_GAIN = 1.0     # 後退は前進のこの倍の速さ（1.0 = 前進と同じ。2026-12-07 に 1.5 から変えた）
 STEER_LIMIT = 0.6      # A / D で切れる最大（ハンドルいっぱいの 60%）。Shift で 1.0
 STEER_TAP = 0.1        # 1 回押したときに切れる量（ちょい切り）
 STEER_UP = 1.25        # 押しっぱなし（くり返し中）に切れていく速さ [1/s]
@@ -155,10 +155,12 @@ def main(argv=None) -> None:
 
     import rclpy
     from geometry_msgs.msg import Twist
+    from std_msgs.msg import Bool
 
     rclpy.init(args=ros_args)
     node = rclpy.create_node("wasd_teleop")
     pub = node.create_publisher(Twist, args.topic, 10)
+    pub_manual = node.create_publisher(Bool, "manual_drive", 10)   # 人が操縦している合図（狭い所でゆっくり進めるため）
     st = WasdState(speed=max(SPEED_MIN, min(SPEED_MAX, args.speed)), cruise=args.cruise)
 
     print(__doc__.split("\n\n")[2])
@@ -189,6 +191,7 @@ def main(argv=None) -> None:
                 m = Twist()
                 m.linear.x, m.angular.z = v, w
                 pub.publish(m)
+                pub_manual.publish(Bool(data=True))
                 if not moving:
                     zeros_left -= 1
             sys.stdout.write(_status(st, v, w))

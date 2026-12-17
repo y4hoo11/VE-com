@@ -15,8 +15,10 @@ import { FakeWorld, NOW, eventTypes, taskRecord, vehicleRecord } from './fakes.t
 
 test('作成：割り当て待ちで作り、優先度を丸め、いないユーザーは作成者にしない', async () => {
   const w = new FakeWorld();
-  const create = makeCreateTask({ uow: w.uow, reader: w.reader });
-  const { task, events } = await create({ title: 'T', startLocation: null, targetLocation: null, priority: 9, scheduledAt: null, userId: 'ghost' });
+  const create = makeCreateTask({ uow: w.uow, reader: w.reader, settings: w.settings, waypoints: w.waypoints });
+  const result = await create({ title: 'T', startLocation: null, targetLocation: null, priority: 9, scheduledAt: null, userId: 'ghost' });
+  if (result.kind !== 'done') throw new Error(result.code);
+  const { task, events } = result;
   expect(task).toMatchObject({ status: 'PENDING', priority: 5, autoAssign: true, createdByUserId: null });
   expect(w.histories).toEqual([{ taskId: task.id, status: 'PENDING', event: { kind: 'CREATED', userId: null } }]);
   expect(eventTypes(events)).toEqual(['TasksChanged', 'TaskCreated']);
@@ -25,9 +27,17 @@ test('作成：割り当て待ちで作り、優先度を丸め、いないユ�
 test('作成：いるユーザーは作成者にする。自動割り当ての対象から外せる', async () => {
   const w = new FakeWorld();
   w.users.add('u1');
-  const create = makeCreateTask({ uow: w.uow, reader: w.reader });
-  const { task } = await create({ title: 'T', startLocation: null, targetLocation: null, priority: Number.NaN, scheduledAt: null, autoAssign: false, userId: 'u1' });
-  expect(task).toMatchObject({ priority: 3, autoAssign: false, createdByUserId: 'u1' });
+  const create = makeCreateTask({ uow: w.uow, reader: w.reader, settings: w.settings, waypoints: w.waypoints });
+  const result = await create({ title: 'T', startLocation: null, targetLocation: null, priority: Number.NaN, scheduledAt: null, autoAssign: false, userId: 'u1' });
+  expect(result.kind === 'done' && result.task).toMatchObject({ priority: 3, autoAssign: false, createdByUserId: 'u1' });
+});
+
+test('作成：断ったら、保存も履歴もイベントも無い', async () => {
+  const w = new FakeWorld();
+  const create = makeCreateTask({ uow: w.uow, reader: w.reader, settings: w.settings, waypoints: w.waypoints });
+  const result = await create({ title: 'T', startLocation: 'Dock-A', targetLocation: 'Dock-Z', priority: 3, scheduledAt: null });
+  expect(result).toEqual({ kind: 'reject', code: 'TARGET_NOT_ON_MAP', location: 'Dock-Z', mapId: 'demo_map' });
+  expect(w.histories).toEqual([]);
 });
 
 // ---- 再発行 ----
@@ -67,12 +77,12 @@ test('再発行：確かめたあとに先を越されたら（一意の制約�
 
 const updateSetup = () => {
   const w = new FakeWorld();
-  return { w, update: makeUpdateTask({ uow: w.uow, reader: w.reader, clock: w.clock }) };
+  return { w, update: makeUpdateTask({ uow: w.uow, reader: w.reader, clock: w.clock, commands: w.vehicleCommands, cancelAck: { sent: () => {} } }) };
 };
 
-test('手で完了にすると、車両 → タスクの順にロックし、終了日時を入れ、車両を待機中に戻す（車両の状態によらない）', async () => {
+test('手で完了にすると、車両 → タスクの順にロックし、終了日時を入れ、作業中の車両を待機中に戻す', async () => {
   const { w, update } = updateSetup();
-  w.add(vehicleRecord({ id: 'A', status: 'ERROR' }), taskRecord({ id: 'X', status: 'IN_PROGRESS', assignedVehicleId: 'A' }));
+  w.add(vehicleRecord({ id: 'A', status: 'RUNNING' }), taskRecord({ id: 'X', status: 'IN_PROGRESS', assignedVehicleId: 'A' }));
   const r = await update({ taskId: 'X', content: {}, nextStatus: 'COMPLETED', actorId: 'u1' });
   if (r.kind !== 'done') throw new Error(r.kind);
   expect(w.locks).toEqual(['vehicle:A', 'task:X']);
@@ -80,6 +90,15 @@ test('手で完了にすると、車両 → タスクの順にロックし、終
   expect(w.vehicles.get('A')!.status).toBe('IDLE');
   expect(w.histories.map((h) => h.event)).toEqual([{ kind: 'STATUS_CHANGED', from: 'IN_PROGRESS', to: 'COMPLETED', actorId: 'u1' }]);
   expect(eventTypes(r.events)).toEqual(['TasksChanged', 'VehicleStatusChanged', 'TaskUpdated']);
+});
+
+test('手で完了にしても、異常停止中の車両の状態は変えない（DISPATCH-103）', async () => {
+  const { w, update } = updateSetup();
+  w.add(vehicleRecord({ id: 'A', status: 'ERROR' }), taskRecord({ id: 'X', status: 'IN_PROGRESS', assignedVehicleId: 'A' }));
+  const r = await update({ taskId: 'X', content: {}, nextStatus: 'COMPLETED', actorId: 'u1' });
+  if (r.kind !== 'done') throw new Error(r.kind);
+  expect(w.vehicles.get('A')!.status).toBe('ERROR');
+  expect(eventTypes(r.events)).toEqual(['TasksChanged', 'TaskUpdated']);
 });
 
 test('手で実行中にすると、始めた日時を入れる。車両はそのまま', async () => {
@@ -144,7 +163,7 @@ test('担当の車両が変わり続けたら、5回で諦めて例外にする�
 const manualSetup = () => {
   const w = new FakeWorld();
   const assignTask = makeAssignTask({ uow: w.uow, commands: w.vehicleCommands, vehicleLog: w.vehicleLog, logger: w.logger });
-  return { w, assign: makeAssignTaskManually({ reader: w.reader, settings: w.settings, conditions: w.conditions, assignTask }) };
+  return { w, assign: makeAssignTaskManually({ reader: w.reader, settings: w.settings, conditions: w.conditions, assignTask, clock: w.clock }) };
 };
 
 test('手動の割り当て：空いている車両に割り当てる', async () => {
@@ -165,6 +184,15 @@ test('手動の割り当て：無いもの・割り当て待ちでないもの�
   expect(await assign({ taskId: 'X', vehicleId: 'A' })).toEqual({ kind: 'blocked', blocker: { code: 'MANUAL_DRIVING' } });
 });
 
+test('手動の割り当て：稼働時間帯の外なら断る（SETTINGS-105）', async () => {
+  const { w, assign } = manualSetup();
+  w.operatingHours = { allDay: false, start: 8 * 60, end: 18 * 60, text: '08:00〜18:00' };
+  w.clock.now = () => new Date(2026, 11, 2, 7, 59);
+  w.add(vehicleRecord({ id: 'A' }), taskRecord({ id: 'X' }));
+  expect(await assign({ taskId: 'X', vehicleId: 'A' })).toEqual({ kind: 'outside_operating_hours', hours: '08:00〜18:00' });
+  expect(w.tasks.get('X')!.status).toBe('PENDING');
+});
+
 test('手動の割り当て：確かめたあとに別の割り当てが先に通ったら conflict', async () => {
   const { w, assign } = manualSetup();
   w.add(vehicleRecord({ id: 'A' }), taskRecord({ id: 'X' }));
@@ -176,7 +204,10 @@ test('手動の割り当て：確かめたあとに別の割り当てが先に�
 
 const progressSetup = () => {
   const w = new FakeWorld();
-  return { w, progress: makeTaskProgress({ uow: w.uow, reader: w.reader, vehicleLog: w.vehicleLog, clock: w.clock, logger: w.logger }) };
+  // 割り当て待ちに戻したタスクは無い（戻したあとの判断は、シナリオのテストの DISPATCH-028・029 が確かめる）
+  const assignAck = { progressFromReturnedVehicle: async () => 'not_returned' as const };
+  const cancelAck = { progressAfterAbort: async () => [] };
+  return { w, progress: makeTaskProgress({ uow: w.uow, reader: w.reader, vehicleLog: w.vehicleLog, clock: w.clock, logger: w.logger, assignAck, cancelAck }) };
 };
 const report = (over: Partial<TaskProgressReport> = {}): TaskProgressReport => ({
   vehicleId: 'A',
@@ -199,7 +230,8 @@ test('進捗：担当の車両からのものを受け付け、実行中にし�
   expect(w.tasks.get('X')).toMatchObject({ status: 'IN_PROGRESS', startedAt: NOW });
   expect(await run(progress, report({ progress: 50 }))).toEqual({ accepted: ['TaskProgressReported'], recorded: [] });
   expect(w.histories).toHaveLength(1);
-  expect(w.logs.map((l) => l.event.kind)).toEqual(['TASK_PROGRESS']);
+  // 割り当て済みのタスクの最初の知らせで、受け取ったことも記録する（DISPATCH-025）
+  expect(w.logs.map((l) => l.event.kind)).toEqual(['TASK_ACKNOWLEDGED', 'TASK_PROGRESS']);
 });
 
 test('進捗：終わったら終了日時を入れ、自動割り当てのやり直しを頼む', async () => {

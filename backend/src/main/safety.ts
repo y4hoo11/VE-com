@@ -3,7 +3,7 @@
 import { prisma } from '../shared/config/database';
 import { mqttClient } from '../shared/config/mqtt';
 import { systemClock } from '../shared/outbound/systemClock';
-import { consoleLogger } from '../shared/outbound/consoleLogger';
+import { log as safetyLog } from '../safety/log';
 import type { SafetyEvent } from '../safety/application/events';
 import { makeEmergencyLatch } from '../safety/application/emergencyLatch';
 import { makeReportEmergency } from '../safety/application/reportEmergency';
@@ -31,7 +31,7 @@ function createSafety() {
   events.subscribe(notifySafetyEvent);
 
   // ---- ユースケース ----
-  const reportEmergency = makeReportEmergency({ latch, vehicles, vehicleLog, events, logger: consoleLogger });
+  const reportEmergency = makeReportEmergency({ latch, vehicles, vehicleLog, events, logger: safetyLog });
   const emergencyStop = makeRequestEmergencyStop({ latch, vehicles, commands, vehicleLog, events });
   const release = makeReleaseEmergency({ latch, vehicles, commands, pendingMoves: { pendingMove: (id) => pendingMoves.get(id) }, vehicleLog, events });
 
@@ -41,6 +41,8 @@ function createSafety() {
     events,
     /** 画面から受ける命令（main/server.ts が Socket.IO につなぐ） */
     socketHandlers: makeSafetySocketHandlers({ emergencyStop, release }),
+    /** ほかのコンテキストが緊急停止をかける口（画面から押すのと同じ。運行管理が、割り当て待ちに戻したタスクを進める車両を止める：DISPATCH-028） */
+    emergencyStop,
     /** 車両からの緊急停止（main/server.ts が MQTT の agv/{id}/emergency につなぐ） */
     emergencyReceiver: makeEmergencyReceiver(reportEmergency),
   };

@@ -23,9 +23,9 @@ describe('占有', () => {
 });
 
 describe('操縦してよいか', () => {
-  const facts = (over: Partial<{ status: string | null; recoverable: boolean; tasks: number }> = {}) => {
+  const facts = (over: Partial<{ status: string | null; recoverable: boolean; latched: boolean; tasks: number }> = {}) => {
     const calls: string[] = [];
-    const f = { status: 'IDLE' as string | null, recoverable: false, tasks: 0, ...over };
+    const f = { status: 'IDLE' as string | null, recoverable: false, latched: false, tasks: 0, ...over };
     return {
       calls,
       vehicle: async () => {
@@ -33,6 +33,7 @@ describe('操縦してよいか', () => {
         return {
           status: f.status,
           recoverable: async () => (calls.push('recoverable'), f.recoverable),
+          latched: () => f.latched,
           activeTasks: async () => (calls.push('tasks'), f.tasks),
         };
       },
@@ -60,6 +61,10 @@ describe('操縦してよいか', () => {
     expect(await decideDrive(input(), facts({ status: 'ERROR' }).vehicle)).toEqual({ code: 'VEHICLE_IN_EMERGENCY' });
     expect(await decideDrive(input(), facts({ tasks: 1 }).vehicle)).toEqual({ code: 'VEHICLE_HAS_TASK' });
     expect(await decideDrive(input(), facts().vehicle)).toBeNull();
+  });
+
+  test('REMOTE-068 車両の知らせの前でも、解除待ちの緊急停止があれば操縦させない', async () => {
+    expect(await decideDrive(input(), facts({ latched: true }).vehicle)).toEqual({ code: 'VEHICLE_IN_EMERGENCY' });
   });
 
   test('自動で戻る異常なら、異常停止中でも操縦できる', async () => {

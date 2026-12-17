@@ -3,6 +3,8 @@
 出すもの:
   camera/image_raw/compressed   sensor_msgs/CompressedImage (JPEG)   ← Wi-Fi で送るので圧縮のまま
   camera/camera_info            sensor_msgs/CameraInfo               ← camera_calib.yaml の内容
+  http://<ラズパイ>:8092/video  同じ JPEG の MJPEG 配信（画面のカメラの映像。自律走行PC を通さない。FLEET-122〜124）
+                                camera.http_port で番号を変える。0 なら配信しない
 
 映像の取り出し方（camera.source）:
   mjpeg     … http://... の MJPEG を読む（Docker の中から Pi Camera を使うとき。ホスト側で
@@ -27,6 +29,7 @@ import yaml
 from rclpy.node import Node
 from sensor_msgs.msg import CameraInfo, CompressedImage
 
+from .mjpeg_server import LatestFrame, start_server
 from .ros_utils import SENSOR, declare_tree
 
 DEFAULTS = {
@@ -39,6 +42,7 @@ DEFAULTS = {
         "fps": 10.0,
         "jpeg_quality": 70,
         "calib_file": "",
+        "http_port": 8092,     # 画面のカメラの映像を直接配信する番号（0 なら配信しない。8090 は pi_camera_relay が使う）
     },
     "frames": {"camera_optical": "camera_optical_frame"},
 }
@@ -119,13 +123,25 @@ class CameraNode(Node):
         self.pub_info = self.create_publisher(CameraInfo, "camera/camera_info", SENSOR)
         self._running = True
         self.frames = 0
+        self.latest = LatestFrame()
+        self.http = None
+        port = int(c["http_port"])
+        if port > 0:
+            try:
+                self.http = start_server(self.latest, port)
+                self.get_logger().info(f"カメラの映像の配信: http://<ラズパイ>:{port}/video")
+            except OSError as e:
+                self.get_logger().warn(f"カメラの映像を配信できません (port {port}): {e}")
         threading.Thread(target=self._loop, name="camera", daemon=True).start()
 
     def destroy_node(self):
         self._running = False
+        if self.http is not None:
+            self.http.shutdown()
         return super().destroy_node()
 
     def _publish_jpeg(self, data: bytes) -> None:
+        self.latest.put(data)   # 画面へは ROS より先に渡す（遅れを少なくする）
         stamp = self.get_clock().now().to_msg()
         m = CompressedImage()
         m.header.stamp = stamp

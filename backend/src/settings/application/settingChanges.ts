@@ -15,13 +15,14 @@ import {
   type WithdrawRefusal,
 } from '@ve-con/domain';
 import type { SettingsEvent } from './events';
-import type { ChangeRequestRecord, SettingsStore } from './ports';
+import type { ChangeRequestRecord, KnownMaps, SettingsStore, Signatures } from './ports';
 
 export type SettingsRefusalCode =
   | 'UNKNOWN_ITEM'
   | 'NOT_FOUND'
   | 'SAME_AS_CURRENT'
   | 'OPEN_REQUEST_EXISTS'
+  | 'SIGNATURE_REQUIRED'
   | 'SIGNATURE_MISMATCH'
   | 'NEEDS_APPROVAL'
   | SubmitRefusal
@@ -30,17 +31,24 @@ export type SettingsRefusalCode =
   | WithdrawRefusal
   | ApplyRefusal;
 
-export type SettingsRefusal = { code: 'INVALID_VALUE'; refusal: SettingValueRefusal } | { code: SettingsRefusalCode };
+export type SettingsRefusal =
+  | { code: 'INVALID_VALUE'; refusal: SettingValueRefusal }
+  /** 申請した人を除いた管理者が、要る承認の数より少ない（needed は要る承認の数） */
+  | { code: 'NOT_ENOUGH_APPROVERS'; needed: number }
+  | { code: SettingsRefusalCode };
 
 export type ChangeRequestResult = { kind: 'refused'; refusal: SettingsRefusal } | { kind: 'done'; request: ChangeRequestRecord };
 
 export const refused = (code: SettingsRefusalCode): ChangeRequestResult => ({ kind: 'refused', refusal: { code } });
 export const invalidValue = (refusal: SettingValueRefusal): ChangeRequestResult => ({ kind: 'refused', refusal: { code: 'INVALID_VALUE', refusal } });
 
-/** 値が範囲内か確かめる。電池の2つは、今の設定を読んで「割り当てない残量 < 警告する残量」も確かめる。だめなら理由 */
-export async function checkValue(store: SettingsStore, key: SettingKey, raw: string): Promise<SettingValueRefusal | null> {
+/**
+ * 値が範囲内か確かめる。電池の2つは、今の設定を読んで「割り当てない電池残量 < バッテリー警告」も確かめる。
+ * 使用する地図は、画面で示せる地図の一覧にあるかも確かめる（SETTINGS-119）。だめなら理由
+ */
+export async function checkValue(store: SettingsStore, maps: KnownMaps, key: SettingKey, raw: string): Promise<SettingValueRefusal | null> {
   const check = checkSettingValue(key, raw);
-  if (check.ok === true) return null;
+  if (check.ok === true) return key === 'map' && !maps.has(raw) ? { code: 'UNKNOWN_MAP', mapId: raw } : null;
   if (check.ok === false) return check.refusal;
   return checkBatteryOrder(check.key, check.value, opsSettings(await store.readStored()));
 }
@@ -51,4 +59,14 @@ export async function eventsAfterWrite(store: SettingsStore, key: SettingKey, va
   const events: SettingsEvent[] = [{ type: 'SettingsChanged', key, ops: opsSettings(stored), values: settingValues(stored) }, { type: 'ChangeRequestsChanged' }];
   if (key === 'map') events.push({ type: 'ActiveMapChanged', mapId: value });
   return events;
+}
+
+/**
+ * サイン（自分のパスワード）を確かめる。空なら SIGNATURE_REQUIRED、合わなければ SIGNATURE_MISMATCH（SETTINGS-032・075）。
+ * パスワードはここで照らし合わせるだけで、どこにも残さない
+ */
+export async function checkSignature(signatures: Signatures, actor: { id: string }, password: string): Promise<ChangeRequestResult | null> {
+  if (!password) return refused('SIGNATURE_REQUIRED');
+  if (!(await signatures.matches(actor.id, password))) return refused('SIGNATURE_MISMATCH');
+  return null;
 }

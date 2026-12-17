@@ -4,6 +4,7 @@
 .DS_Store
 Thumbs.db
 *.log
+backend/logs/
 .vscode/
 !.vscode/settings.json
 !.vscode/tasks.json
@@ -60,3 +61,12 @@ backend/.stryker-tmp/
 
 # Claude Code のエージェントが使う作業用のフォルダ（worktree）
 .claude/worktrees/
+
+# Claude のデスクトップアプリが出力ファイルを置くフォルダ（リポジトリに入れない）
+Claude outputs/
+
+# ラズパイで録った rosbag（大きいので Git に入れない）
+edge_ai/ros2_ws/bags/
+
+# marker_check で測った回（edge_ai/ros2_ws/run_marker_check.sh。PC1 に残す）
+edge_ai/ros2_ws/marker_runs/

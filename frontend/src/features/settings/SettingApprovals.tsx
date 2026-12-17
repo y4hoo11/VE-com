@@ -4,7 +4,8 @@
 //   /settings/approvals/direct-<項目> … 申請なしの変更（管理者・L1/L2 のみ）
 import { useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
-import { approvalsOf, fmtSetting, isOpenReq, needApprovals, RANKS, SETTING_ITEMS, settingItem, valueError, type ChangeRequest, type SettingItem } from '../../shared/store/data';
+import { approvalsOf, fmtSetting, isOpenReq, needApprovals, RANKS, SETTING_ITEMS, settingItem, TEXT_LIMIT_HINT, type ChangeRequest, type SettingItem } from '../../shared/store/data';
+import { valueError } from '../../shared/store/settingValue';
 import { applyRequest, demoApproveAs, directChange, nav, reviewRequest, useStore } from '../../shared/store/store';
 import { Btn, Card, FormRow, inputCls, PersonIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput } from '../../shared/ui/ui';
 import { cx, fmtDT } from '../../shared/ui/uiUtils';
@@ -24,7 +25,7 @@ export function SettingApprovals() {
     const r = s.requests.find((x) => x.id === rid);
     const item = r && settingItem(r.key);
     if (!r || !item) return <NotFound text={s.loaded ? '申請が見つかりません。' : '読み込み中です…'} />;
-    const iApproved = approvalsOf(r).some((v) => v.name === s.user.name);
+    const iApproved = approvalsOf(r).some((v) => v.userId === s.user.id);
     return r.status === 'APPROVED' && iApproved ? <ChangeView key={r.id} item={item} req={r} /> : <ReviewView key={r.id} r={r} item={item} />;
   }
   return <ApprovalList />;
@@ -44,8 +45,12 @@ function NotFound({ text }: { text: string }) {
 // ---------------------------------------------------------------
 function ApprovalList() {
   const s = useStore();
-  const me = s.user.name;
+  const me = s.user.id; // 本人かどうかは利用者 ID で見る（名前は変えられるため。SETTINGS-097）
+  // 運行管理システムは、処理中を古い順に先に、終わった申請と直接の変更の記録を新しい順に返す（SETTINGS-074・102）
   const history = s.requests.filter((r) => !isOpenReq(r)).slice(0, 50);
+  // 処理中の申請がある項目を、申請した日時の古い順（待っている時間が長い順）に先に並べ、ほかの項目は設定項目の順のまま（SETTINGS-102）
+  const openAt = (key: string) => openFor(s.requests, key)?.at ?? Infinity;
+  const items = [...SETTING_ITEMS].sort((a, b) => openAt(a.key) - openAt(b.key));
   return (
     <div className="space-y-3">
       <Card title="申請の承認">
@@ -60,10 +65,10 @@ function ApprovalList() {
             </tr>
           </thead>
           <tbody>
-            {SETTING_ITEMS.map((item) => {
+            {items.map((item) => {
               const r = openFor(s.requests, item.key);
               const ok = r ? approvalsOf(r) : [];
-              const mine = ok.some((v) => v.name === me);
+              const mine = ok.some((v) => v.userId === me);
               const toChange = r?.status === 'APPROVED' && mine;
               return (
                 <tr key={item.key} className={cx('border-b border-slate-100 align-top dark:border-slate-800', toChange && 'bg-blue-50/60 dark:bg-blue-950/30')}>
@@ -84,7 +89,7 @@ function ApprovalList() {
                         <div className="flex flex-wrap items-center gap-2">
                           <ReqChip status={r.status} />
                           <span className="text-xs text-slate-500">
-                            承認 {ok.length}/{needApprovals(r.rank)}
+                            承認 {r.approvals}/{r.approvalsNeeded}
                           </span>
                         </div>
                         <div className="mt-1 text-xs text-slate-600 dark:text-slate-300">
@@ -116,14 +121,14 @@ function ApprovalList() {
         </table>
       </Card>
 
-      <Card title={<>変更の記録 <span className="text-xs font-normal text-slate-500">新しい順に 50 件</span></>}>
+      <Card title={<>変更の記録 <span className="text-xs font-normal text-slate-500">申請した日時の新しい順に 50 件</span></>}>
         {!history.length ? (
           <div className="p-6 text-center text-sm text-slate-400">まだ記録はありません</div>
         ) : (
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs text-slate-500 dark:bg-slate-800">
               <tr>
-                <th className="px-4 py-2">日時</th>
+                <th className="px-4 py-2">申請日時</th>
                 <th className="py-2">項目</th>
                 <th className="py-2">内容</th>
                 <th className="py-2">結果</th>
@@ -135,7 +140,7 @@ function ApprovalList() {
             <tbody>
               {history.map((r) => (
                 <tr key={r.id} className="border-b border-slate-100 align-top last:border-b-0 dark:border-slate-800">
-                  <td className="px-4 py-2 whitespace-nowrap text-slate-500">{fmtDT(r.appliedAt ?? r.updatedAt)}</td>
+                  <td className="px-4 py-2 whitespace-nowrap text-slate-500">{fmtDT(r.at)}</td>
                   <td className="py-2 pr-3">
                     <Tag tone={RANKS[r.rank].tone}>{RANKS[r.rank].short}</Tag> {r.label}
                   </td>
@@ -143,9 +148,13 @@ function ApprovalList() {
                     {fmtSetting(r.key, r.cur)} → <b>{fmtSetting(r.key, r.appliedValue ?? r.value)}</b>
                   </td>
                   <td className="py-2 pr-3">
-                    <ReqChip status={r.status} />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <ReqChip status={r.status} />
+                      {/* 直接の変更には印を付ける（SETTINGS-074） */}
+                      {r.direct && <Tag tone="gray">直接の変更</Tag>}
+                    </div>
                   </td>
-                  <td className="py-2 pr-3">{r.direct ? <span className="text-slate-400">—（直接変更）</span> : r.requester}</td>
+                  <td className="py-2 pr-3">{r.direct ? <span className="text-slate-400">—</span> : r.requester}</td>
                   <td className="py-2 pr-3 text-xs">
                     {r.reviews.length
                       ? r.reviews.map((v) => (
@@ -215,13 +224,15 @@ function RequestDetail({ r, item }: { r: ChangeRequest; item: SettingItem }) {
 
 function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
   const s = useStore();
-  const me = s.user.name;
+  const me = s.user.id; // 本人かどうかは利用者 ID で見る（名前は変えられるため。SETTINGS-097）
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const ok = approvalsOf(r);
-  const need = needApprovals(r.rank);
-  const reviewed = r.reviews.some((v) => v.name === me);
-  const canReview = r.status === 'PENDING' && r.requester !== me && !reviewed;
+  const need = r.approvalsNeeded; // 運行管理システムが返す（SETTINGS-090）
+  const reviewed = r.reviews.some((v) => v.userId === me);
+  const canReview = r.status === 'PENDING' && r.requesterId !== me && !reviewed;
+  // 変更待ちの申請は、承認はできないが、申請者以外の管理者なら不承認にして止められる（SETTINGS-111）
+  const canReject = canReview || (r.status === 'APPROVED' && r.requesterId !== me);
 
   const decide = async (decision: 'APPROVE' | 'REJECT') => {
     setBusy(true);
@@ -233,9 +244,9 @@ function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
   };
 
   let state: ReactNode = null;
-  if (r.status === 'PENDING' && r.requester === me) state = '自分の申請は承認・不承認できません。';
+  if (r.status === 'PENDING' && r.requesterId === me) state = '自分の申請は承認・不承認できません。';
   else if (r.status === 'PENDING' && reviewed) state = `承認済み（${ok.length}/${need}）`;
-  else if (r.status === 'APPROVED') state = `変更は ${ok.map((v) => v.name).join('、')} が行います。`;
+  else if (r.status === 'APPROVED') state = `変更は ${ok.map((v) => v.name).join('、')} が行います。${r.requesterId !== me ? '止めるときは、理由を付けて不承認にできます。' : ''}`;
   else if (r.status !== 'PENDING') state = '処理済みの申請です。';
 
   return (
@@ -250,11 +261,7 @@ function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
       >
         <div className="px-5">
           <RequestDetail r={r} item={item} />
-          {canReview && (
-            <FormRow label="不承認の理由" hint="不承認にするときは必須。申請者に通知されます">
-              <textarea rows={2} className={cx(inputCls, 'block resize-none rounded-lg px-3 py-2')} placeholder="例：安全ルール案が具体的でないため" value={comment} onChange={(e) => setComment(e.target.value)} />
-            </FormRow>
-          )}
+          {canReject && <RejectComment comment={comment} onChange={setComment} withApprove={canReview} />}
           {state && <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">{state}</div>}
         </div>
         <div className="flex items-center gap-3 px-5 py-3.5">
@@ -268,15 +275,15 @@ function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
             </Btn>
           )}
           <div className="flex-1" />
+          {canReject && (
+            <Btn variant="dangerO" className="px-6 py-2" disabled={busy || !comment.trim()} title={!comment.trim() ? '不承認の理由を入力してください' : undefined} onClick={() => decide('REJECT')}>
+              不承認
+            </Btn>
+          )}
           {canReview && (
-            <>
-              <Btn variant="dangerO" className="px-6 py-2" disabled={busy || !comment.trim()} title={!comment.trim() ? '不承認の理由を入力してください' : undefined} onClick={() => decide('REJECT')}>
-                不承認
-              </Btn>
-              <Btn variant="pri" className="px-8 py-2" disabled={busy} onClick={() => decide('APPROVE')}>
-                承認する
-              </Btn>
-            </>
+            <Btn variant="pri" className="px-8 py-2" disabled={busy} onClick={() => decide('APPROVE')}>
+              承認する
+            </Btn>
           )}
         </div>
       </Card>
@@ -288,8 +295,18 @@ function ReviewView({ r, item }: { r: ChangeRequest; item: SettingItem }) {
   );
 }
 
+/** 不承認の理由の欄（承認待ちなら、承認に添える言葉にも使う） */
+function RejectComment({ comment, onChange, withApprove }: { comment: string; onChange: (v: string) => void; withApprove: boolean }) {
+  return (
+    <FormRow label="不承認の理由" hint={`不承認にするときは必須。申請者に通知されます。${withApprove ? '承認に添えるときも ' : ''}${TEXT_LIMIT_HINT}`}>
+      <textarea rows={2} className={cx(inputCls, 'block resize-none rounded-lg px-3 py-2')} placeholder="例：安全ルール案が具体的でないため" value={comment} onChange={(e) => onChange(e.target.value)} />
+    </FormRow>
+  );
+}
+
 // ---------------------------------------------------------------
-// 変更画面：承認された申請の反映、または申請なしの変更（L1/L2）。どちらもサインが必要
+// 変更画面：承認された申請の反映、または申請なしの変更（L1/L2）。どちらもサイン（自分のパスワードを入れ直すこと）が必要。
+// 承認された申請は、反映せずに理由を付けて不承認にもできる（SETTINGS-111）
 // ---------------------------------------------------------------
 function ChangeView({ item, req }: { item: SettingItem; req?: ChangeRequest }) {
   const s = useStore();
@@ -298,16 +315,26 @@ function ChangeView({ item, req }: { item: SettingItem; req?: ChangeRequest }) {
   const [value, setValue] = useState('');
   const [reason, setReason] = useState('');
   const [sign, setSign] = useState('');
+  const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const open = !req ? openFor(s.requests, item.key) : undefined;
   const newValue = req ? req.value : value;
-  const err = req ? null : valueError(item, value, cur);
-  const signedOk = sign.trim() === me;
+  const err = req ? null : valueError(item.key, value, s.values);
+  // パスワードは前後の空白も含めてそのまま送る（合うかは運行管理システムが確かめる）
+  const signedOk = sign !== '';
   const now = new Date();
 
   const run = async () => {
     setBusy(true);
-    const r = req ? await applyRequest(req.id, sign.trim()) : await directChange({ key: item.key, value: value.trim(), reason: reason.trim(), signature: sign.trim() });
+    const r = req ? await applyRequest(req.id, sign) : await directChange({ key: item.key, value: value.trim(), reason: reason.trim(), signature: sign });
+    setBusy(false);
+    if (r) nav(LIST);
+    else setSign('');
+  };
+  const reject = async () => {
+    if (!req) return;
+    setBusy(true);
+    const r = await reviewRequest(req.id, 'REJECT', comment.trim());
     setBusy(false);
     if (r) nav(LIST);
   };
@@ -352,11 +379,10 @@ function ChangeView({ item, req }: { item: SettingItem; req?: ChangeRequest }) {
               {item.label}：{fmtSetting(item.key, cur)} → <b className="text-blue-700 dark:text-blue-300">{newValue.trim() ? fmtSetting(item.key, newValue.trim()) : '（未入力）'}</b>
             </div>
           </FormRow>
-          <FormRow label="サイン" hint="確認のため、あなたのユーザー名を入力してください" required>
-            <input className={cx(inputCls, 'w-72! py-2', sign && !signedOk && 'border-red-400')} placeholder={me} value={sign} onChange={(e) => setSign(e.target.value)} />
+          <FormRow label="サイン" hint="確認のため、あなたのパスワードを入力し直してください" required>
+            <input type="password" autoComplete="current-password" className={cx(inputCls, 'w-72! py-2')} value={sign} onChange={(e) => setSign(e.target.value)} />
             <div className="mt-1.5 text-xs text-slate-500">
               署名者：{me}（{s.user.role}） / {now.getFullYear()}/{String(now.getMonth() + 1).padStart(2, '0')}/{String(now.getDate()).padStart(2, '0')}
-              {sign && !signedOk && <span className="ml-2 text-red-600">ユーザー名と一致しません</span>}
             </div>
           </FormRow>
           {open && (
@@ -364,13 +390,19 @@ function ChangeView({ item, req }: { item: SettingItem; req?: ChangeRequest }) {
               この項目には処理中の申請があります（{open.requester} さん）。
             </div>
           )}
+          {req && <RejectComment comment={comment} onChange={setComment} withApprove={false} />}
         </div>
         <div className="flex items-center gap-3 px-5 py-3.5">
+          {req && (
+            <Btn variant="dangerO" className="px-6 py-2" disabled={busy || !comment.trim()} title={!comment.trim() ? '反映せずに止めるときは、不承認の理由を入力してください' : undefined} onClick={reject}>
+              反映せずに不承認
+            </Btn>
+          )}
           <div className="flex-1" />
           <Btn variant="ghost" onClick={() => nav(LIST)}>
             キャンセル
           </Btn>
-          <Btn variant="pri" className="px-8 py-2" disabled={busy || !signedOk || !!err || !!open} title={err ?? (!signedOk ? 'サインを入力してください' : undefined)} onClick={run}>
+          <Btn variant="pri" className="px-8 py-2" disabled={busy || !signedOk || !!err || !!open} title={err ?? (!signedOk ? 'パスワードを入力してください' : undefined)} onClick={run}>
             サインして変更する
           </Btn>
         </div>

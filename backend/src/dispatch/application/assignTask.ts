@@ -65,7 +65,13 @@ export function makeAssignTask({ uow, commands, vehicleLog, logger }: AssignTask
 
     const { task } = outcome;
     const how = source === 'auto' ? '自動割り当て' : '割り当て';
-    logger.info(`[${how}] タスク [${task.title}] を ${vehicleId} に配車しました${basis ? `（${basis.startLocation} まで約 ${basis.distanceM.toFixed(1)} m、電池 ${basis.batteryLevel}%）` : ''}`);
+    logger.info({
+      event: 'TASK_ASSIGNED',
+      msg: `[${how}] タスク [${task.title}] を ${vehicleId} に割り当てた${basis ? `（${basis.startLocation} まで約 ${basis.distanceM.toFixed(1)} m、電池 ${basis.batteryLevel}%）` : ''}`,
+      taskId: task.id,
+      vehicleId,
+      detail: { source, ...(basis ? { basis } : {}) },
+    });
 
     // 車両に割り当ての命令を送る（11.1：送れなかったときの手当てはまだ無い。outbox などは別の PR）
     commands.assignTask(vehicleId, { taskId: task.id, title: task.title, startLocation: task.startLocation, targetLocation: task.targetLocation });

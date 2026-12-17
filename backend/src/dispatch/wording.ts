@@ -3,7 +3,7 @@
 // 使うのは入口（応答の文）と出口（履歴・記録に保存する文）。
 // 画面の文言は frontend だけで作り、backend はコードを返す・保存する形に移す（docs/architecture.md の 11章・11.4）。
 // それは応答と DB の形が変わるので別の PR にする（12.0）。そのときにこのファイルは消す
-import type { TaskPhase, TaskStatus, VehicleBlocker } from '@ve-con/domain';
+import type { NewTaskDecision, TaskPhase, TaskStatus, VehicleBlocker } from '@ve-con/domain';
 import type { AutoWaitingReason } from './application/runAutoDispatch';
 import type { AssignBasis, TaskHistoryEvent, VehicleLogEvent } from './application/ports';
 
@@ -49,6 +49,19 @@ export function taskRejectionText(r: { code: 'TASK_NOT_EDITABLE' | 'TASK_NOT_REI
   }
 }
 
+/** タスクを作るのを断った理由（DISPATCH-135・173・175。地図に無い地点は、割り当ての待ちの理由と同じ文） */
+export function newTaskRejectionText(r: Extract<NewTaskDecision, { kind: 'reject' }>): string {
+  switch (r.code) {
+    case 'TITLE_BLANK':
+      return 'タイトルを入力してください';
+    case 'SAME_START_AND_TARGET':
+      return '出発地と目的地が同じです';
+    case 'START_NOT_ON_MAP':
+    case 'TARGET_NOT_ON_MAP':
+      return waitingText(r);
+  }
+}
+
 /** 自動割り当てが割り当てていない理由（タスク一覧の autoDispatchNote） */
 export function waitingText(r: AutoWaitingReason): string {
   switch (r.code) {
@@ -60,6 +73,8 @@ export function waitingText(r: AutoWaitingReason): string {
       return `目的地「${r.location ?? '未設定'}」が地図 ${r.mapId} にありません`;
     case 'NO_FREE_VEHICLE':
       return '空いている車両がありません';
+    case 'OUTSIDE_OPERATING_HOURS':
+      return `稼働時間帯（${r.hours}）の外です`;
     case 'BROKER_DISCONNECTED':
       return 'MQTTブローカーにつながっていないため待っています';
     case 'REPLANNING':
@@ -71,6 +86,9 @@ export function waitingText(r: AutoWaitingReason): string {
 
 /** 自動割り当てで選んだ根拠（「（Dock-A まで約 5.0 m、電池 80%）」）。無ければ空 */
 const basisText = (b: AssignBasis | null) => (b ? `（${b.startLocation} まで約 ${b.distanceM.toFixed(1)} m、電池 ${b.batteryLevel}%）` : '');
+
+/** 稼働時間帯の外で、手動の割り当てを断る文（SETTINGS-105） */
+export const outsideOperatingHoursText = (hours: string) => `稼働時間帯（${hours}）の外なので割り当てできません`;
 
 /** 段階の名前（車両の phase） */
 export const PHASE_LABEL: Record<TaskPhase, string> = {
@@ -113,11 +131,15 @@ export function taskHistoryNote(e: TaskHistoryEvent): string | null {
       return `タスク内容を編集しました: ${e.fields.join(', ')} (実行ユーザーID: ${e.actorId})`;
     case 'PROGRESS':
       return progressNote(e.phase, e.message);
+    case 'ACK_TIMEOUT':
+      return `車両 ${e.vehicleId} の受け取りが確かめられないため、割り当て待ちに戻しました`;
+    case 'COMPLETED_AFTER_CANCEL':
+      return `取り消したあとに、車両 ${e.vehicleId} から完了の知らせが届きました`;
   }
 }
 
 /** 車両の記録の重さと文 */
-export function vehicleLogEntry(vehicleId: string, e: VehicleLogEvent): { level: 'INFO' | 'WARN' | 'ERROR'; message: string } {
+export function vehicleLogEntry(vehicleId: string, e: VehicleLogEvent): { level: 'INFO' | 'WARN' | 'ERROR'; message: string; details?: Record<string, unknown> } {
   switch (e.kind) {
     case 'TASK_ASSIGNED':
       return { level: 'INFO', message: `${vehicleId} にタスク [${e.title}] を${e.source === 'auto' ? '自動で' : ''}割り当てました${basisText(e.basis)}` };
@@ -130,9 +152,26 @@ export function vehicleLogEntry(vehicleId: string, e: VehicleLogEvent): { level:
         level: e.status === 'FAILED' ? 'ERROR' : 'INFO',
         message: `タスク「${e.title}」: ${progressLabel(e.status, e.phase)}${e.message ? `（${e.message}）` : ''}`,
       };
-    case 'MOVE_FINISHED':
+    case 'MOVE_FINISHED': {
+      // 車両が付けてくる文は、記録の文に入れず技術の詳細に入れる（REMOTE-008・056。管理者にだけ見せる）
+      const details = e.message ? { vehicleMessage: e.message } : undefined;
       return e.result === 'FAILED'
-        ? { level: 'ERROR', message: `${MOVE_LABEL[e.command]}（${e.goal || '行き先不明'}）に失敗しました${e.message ? `：${e.message}` : ''}` }
-        : { level: 'INFO', message: `${MOVE_LABEL[e.command]}（${e.goal}）が完了しました` };
+        ? { level: 'ERROR', message: `${MOVE_LABEL[e.command]}（${e.goal || '行き先不明'}）に失敗しました`, details }
+        : { level: 'INFO', message: `${MOVE_LABEL[e.command]}（${e.goal}）が完了しました`, details };
+    }
+    case 'TASK_ACKNOWLEDGED':
+      return { level: 'INFO', message: `車両 ${vehicleId} がタスク [${e.title}] を受け取りました` };
+    case 'TASK_ACK_TIMEOUT':
+      return { level: 'WARN', message: `タスク [${e.title}] の受け取りが確かめられないため、割り当て待ちに戻しました` };
+    case 'TASK_PROGRESS_AFTER_RETURN':
+      return { level: 'ERROR', message: `車両 ${vehicleId} が、割り当て待ちに戻したタスク [${e.title}] を進めています` };
+    case 'TASK_ABORT_ACKNOWLEDGED':
+      return { level: 'INFO', message: `車両 ${vehicleId} がタスク [${e.title}] の中止を受け取りました` };
+    case 'TASK_ABORT_NOT_ACKNOWLEDGED':
+      return { level: 'WARN', message: `タスク [${e.title}] の中止が、車両 ${vehicleId} に届いていません` };
+    case 'TASK_PROGRESS_AFTER_ABORT':
+      return { level: 'ERROR', message: `車両 ${vehicleId} が、取り消したタスク [${e.title}] を進めています` };
+    case 'TASK_PROGRESS_AFTER_FINISH':
+      return { level: 'ERROR', message: `車両 ${vehicleId} が、終えたタスク [${e.title}] を進めています` };
   }
 }

@@ -1,8 +1,9 @@
 // 設定：左にメニュー。一覧はページ内、追加・編集はモーダル。項目の分類は setting_classification.xlsx に合わせる
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useParams } from 'react-router-dom';
-import { approvalsOf, fmtSetting, isOpenReq, needApprovals, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, valueError, type ChangeRequest, type Rank, type SettingItem } from '../../shared/store/data';
-import { askDeleteUser, askDeleteVehicle, emit, MAP_ZOOMS, openModal, playAlarm, reqNotes, restartDemo, savePrefs, setDemoMode, setTestOnline, submitChangeRequest, toast, useStore, withdrawRequest, type MapZoom } from '../../shared/store/store';
+import { CHANGE_PLEDGES, CHANGE_TEXT_MAX, fmtSetting, isMyReq, isOpenReq, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, TEXT_LIMIT_HINT, type OpenReqSummary, type Rank, type SettingItem } from '../../shared/store/data';
+import { valueError } from '../../shared/store/settingValue';
+import { askDeleteUser, askDeleteVehicle, askWithdrawRequest, emit, MAP_ZOOMS, nav, openModal, playAlarm, restartDemo, savePrefs, setDemoMode, setTestOnline, submitChangeRequest, toast, useStore, type MapZoom } from '../../shared/store/store';
 import { Btn, Card, FormRow, inputCls, Kv, LockIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput, VChip } from '../../shared/ui/ui';
 import { cx, fmtDT, fmtT } from '../../shared/ui/uiUtils';
 import { api } from '../../shared/api/api';
@@ -28,7 +29,7 @@ export function Settings() {
   const { sub = 'display' } = useParams();
   const item = MENU.find((m) => m[0] === sub) ?? MENU[0];
   const locked = item[2] && s.user.role !== 'ADMIN';
-  const todo = s.user.role === 'ADMIN' ? reqNotes().filter((n) => n.action).length : 0; // 承認・変更を待っている申請
+  const todo = s.waiting; // 自分の対応を待つ申請（審査を待つ承認待ちと、反映を待つ変更待ち）の件数。運行管理システムが利用者で数える（SETTINGS-077・097）
   return (
     <div className="grid h-full grid-cols-[220px_1fr] gap-3 p-3">
       <Card title="設定" bodyClass="p-2">
@@ -240,6 +241,7 @@ function CurrentValues() {
               <th className="py-2">ランク</th>
               <th className="py-2">現在の値</th>
               <th className="py-2">初期値</th>
+              <th className="py-2">最後に変えた人</th>
               <th className="py-2 pr-4">影響</th>
             </tr>
           </thead>
@@ -247,6 +249,7 @@ function CurrentValues() {
             {SETTING_ITEMS.map((i) => {
               const v = s.values[i.key];
               const changed = v !== i.def;
+              const last = s.changes[i.key]; // 最後に変えた人と日時（閲覧者にも示す。SETTINGS-100）
               return (
                 <tr key={i.key} className="border-b border-slate-100 last:border-b-0 dark:border-slate-800">
                   <td className="px-4 py-2.5 font-medium">{i.label}</td>
@@ -262,6 +265,16 @@ function CurrentValues() {
                     )}
                   </td>
                   <td className="py-2.5 text-slate-500">{fmtSetting(i.key, i.def)}</td>
+                  <td className="py-2.5 pr-3 text-xs whitespace-nowrap text-slate-500">
+                    {last ? (
+                      <>
+                        <div className="font-medium text-slate-700 dark:text-slate-200">{last.by ?? '（削除された利用者）'}</div>
+                        <div>{fmtDT(last.at)}</div>
+                      </>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
                   <td className="py-2.5 pr-4 text-slate-500">{i.scope}</td>
                 </tr>
               );
@@ -484,14 +497,16 @@ const L4_ITEMS: { key: string; label: string; reason: string }[] = [
   { key: 'l4-mapping', label: '地図作成（マッピング走行）と地図の新規登録', reason: '現地作業で、検収と合わせて行う' },
 ];
 
-const PLEDGES = ['上記の安全ルールを守り、関係者に周知します。', '問題が起きたときは、直ちに報告し、元の値へ戻す申請をします。', '安全上限を超える運用は行いません。'];
 
 function ChangeRequest() {
   const s = useStore();
-  const [key, setKey] = useState(SETTING_ITEMS[0].key);
+  const [key, setKey] = useState<string>(SETTING_ITEMS[0].key);
   const [resetCount, setResetCount] = useState(0); // キャンセル・送信のあと、入力欄を空に戻す
   const item = settingItem(key);
-  const open = s.requests.find((r) => r.key === key && isOpenReq(r));
+  // ほかの人の申請も含めた、処理中の申請（オペレーターにも示す。SETTINGS-082）
+  const open = s.openReqs.find((r) => r.key === key);
+  // 閲覧者は申請を始められない。今の値は「現在の設定値」で見られる（SETTINGS-084）
+  if (s.user.role === 'VIEWER') return <ViewerNotice />;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_394px] items-start gap-3">
       <div className="flex min-w-0 flex-col gap-3">
@@ -547,7 +562,7 @@ function ChangeRequest() {
             </FormRow>
           </div>
           {item ? (
-            <RequestFields key={`${key}-${resetCount}`} item={item} cur={s.values[key]} open={open} userName={s.user.name} role={s.user.role} onReset={() => setResetCount((n) => n + 1)} />
+            <RequestFields key={`${key}-${resetCount}`} item={item} values={s.values} open={open} userName={s.user.name} role={s.user.role} onReset={() => setResetCount((n) => n + 1)} />
           ) : (
             <L4Notice onCancel={() => setKey(SETTING_ITEMS[0].key)} />
           )}
@@ -563,9 +578,9 @@ function ChangeRequest() {
 }
 
 // 入力が足りないときの文（足りていれば null）
-function missingOf(item: SettingItem, cur: string, f: { value: string; reason: string; effect: string; rule: string; pledged: boolean[] }) {
+function missingOf(item: SettingItem, values: Record<string, string>, f: { value: string; reason: string; effect: string; rule: string; pledged: boolean[] }) {
   return (
-    valueError(item, f.value, cur) ??
+    valueError(item.key, f.value, values) ??
     (!f.reason.trim()
       ? '理由を入力してください'
       : item.rank >= 2 && !f.effect.trim()
@@ -574,27 +589,29 @@ function missingOf(item: SettingItem, cur: string, f: { value: string; reason: s
           ? '安全に関するルール案を入力してください'
           : item.rank === 3 && !f.pledged.every(Boolean)
             ? '誓約の3項目すべてに同意してください'
-            : null)
+            : [f.reason, f.effect, f.rule].some((t) => t.trim().length > CHANGE_TEXT_MAX)
+              ? `内容が長すぎます（${CHANGE_TEXT_MAX}文字まで）`
+              : null)
   );
 }
 
-function RequestFields({ item, cur, open, userName, role, onReset }: { item: SettingItem; cur: string; open?: ChangeRequest; userName: string; role: string; onReset: () => void }) {
+function RequestFields({ item, values, open, userName, role, onReset }: { item: SettingItem; values: Record<string, string>; open?: OpenReqSummary; userName: string; role: string; onReset: () => void }) {
+  const cur = values[item.key];
   const [value, setValue] = useState('');
   const [reason, setReason] = useState('');
   const [effect, setEffect] = useState('');
   const [rule, setRule] = useState('');
-  const [pledged, setPledged] = useState(PLEDGES.map(() => false));
+  const [pledged, setPledged] = useState(CHANGE_PLEDGES.map(() => false));
   const [sending, setSending] = useState(false);
   const area = cx(inputCls, 'block resize-none rounded-lg px-3 py-2');
   const d = new Date();
   const today = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
-  const viewer = role === 'VIEWER';
 
   const submit = async () => {
-    const missing = missingOf(item, cur, { value, reason, effect, rule, pledged });
+    const missing = missingOf(item, values, { value, reason, effect, rule, pledged });
     if (missing) return toast(missing, 'error');
     setSending(true);
-    const r = await submitChangeRequest({ key: item.key, value: value.trim(), reason: reason.trim(), effect: effect.trim(), safetyRule: rule.trim(), pledged: pledged.every(Boolean) });
+    const r = await submitChangeRequest({ key: item.key, value: value.trim(), reason: reason.trim(), effect: effect.trim(), safetyRule: rule.trim(), pledges: CHANGE_PLEDGES.filter((_, i) => pledged[i]) });
     setSending(false);
     if (r) onReset();
   };
@@ -602,25 +619,25 @@ function RequestFields({ item, cur, open, userName, role, onReset }: { item: Set
   return (
     <>
       <div className="px-5">
-        <FormRow label={item.type === 'number' ? '数値' : '変更内容'} hint="変更前 → 変更後" required>
+        <FormRow label={item.type === 'number' ? '数値' : '変更内容'} required>
           <ValueInput item={item} cur={cur} value={value} onChange={setValue} />
         </FormRow>
-        <FormRow label="理由" required>
+        <FormRow label="理由" hint={TEXT_LIMIT_HINT} required>
           <textarea rows={2} className={area} placeholder="変更が必要になった理由を書いてください" value={reason} onChange={(e) => setReason(e.target.value)} />
         </FormRow>
         {item.rank >= 2 && (
-          <FormRow label="それがもたらす効果" required>
+          <FormRow label="それがもたらす効果" hint={TEXT_LIMIT_HINT} required>
             <textarea rows={2} className={area} placeholder="変更によって見込める効果を書いてください" value={effect} onChange={(e) => setEffect(e.target.value)} />
           </FormRow>
         )}
         {item.rank === 3 && (
           <>
-            <FormRow label="安全に関するルール案" hint="変更後に守ること" required>
+            <FormRow label="安全に関するルール案" hint={`変更後に守ること。${TEXT_LIMIT_HINT}`} required>
               <textarea rows={2} className={area} placeholder="変更後に守る安全ルールを書いてください" value={rule} onChange={(e) => setRule(e.target.value)} />
             </FormRow>
             <FormRow label="誓約" hint="3 項目すべてに同意が必要" required>
               <div className="space-y-2.5 text-sm">
-                {PLEDGES.map((p, i) => (
+                {CHANGE_PLEDGES.map((p, i) => (
                   <label key={p} className="flex items-center gap-2.5">
                     <input type="checkbox" className="h-4 w-4" checked={pledged[i]} onChange={(e) => setPledged(pledged.map((x, j) => (j === i ? e.target.checked : x)))} />
                     {p}
@@ -647,7 +664,7 @@ function RequestFields({ item, cur, open, userName, role, onReset }: { item: Set
         <Btn className="px-6 py-2" onClick={() => toast('下書きの保存はまだ使えません', 'warn')}>
           下書きを保存
         </Btn>
-        <Btn variant="pri" className="px-8 py-2" disabled={!!open || viewer || sending} title={viewer ? '閲覧のみの権限では申請できません' : undefined} onClick={submit}>
+        <Btn variant="pri" className="px-8 py-2" disabled={!!open || sending} onClick={submit}>
           {sending ? '送信中…' : '申請する'}
         </Btn>
       </div>
@@ -655,10 +672,21 @@ function RequestFields({ item, cur, open, userName, role, onReset }: { item: Set
   );
 }
 
-// 自分が出した申請と、その結果（不承認の理由もここで見られる）
+// 閲覧者には、申請の入力を出さない（SETTINGS-084）
+function ViewerNotice() {
+  return (
+    <Card title="設定変更の申請" bodyClass="p-8 text-center text-sm text-slate-500">
+      <div className="mb-4">閲覧者は、設定の変更を申請できません。今の値は「現在の設定値」で見られます。</div>
+      <Btn onClick={() => nav('/settings/values')}>現在の設定値を見る</Btn>
+    </Card>
+  );
+}
+
+// 自分が出した申請と、その結果（不承認の理由もここで見られる）。
+// 自分の申請かどうかは利用者 ID で見る（名前を変えられても、自分の申請を示し、取り下げられる。SETTINGS-099）
 function MyRequests() {
   const s = useStore();
-  const mine = s.requests.filter((r) => r.requester === s.user.name && !r.direct);
+  const mine = s.requests.filter((r) => isMyReq(r, s.user.id) && !r.direct);
   return (
     <Card title="あなたの申請">
       {!mine.length ? (
@@ -701,11 +729,11 @@ function MyRequests() {
                     )}
                   </td>
                   <td className="py-2 pr-3 whitespace-nowrap text-slate-500">
-                    {approvalsOf(r).length} / {needApprovals(r.rank)}
+                    {r.approvals} / {r.approvalsNeeded}
                   </td>
                   <td className="py-2 pr-4 text-right">
-                    {r.status === 'PENDING' && (
-                      <Btn size="sm" onClick={() => withdrawRequest(r.id)}>
+                    {isOpenReq(r) && (
+                      <Btn size="sm" onClick={() => askWithdrawRequest(r.id)}>
                         取り下げ
                       </Btn>
                     )}

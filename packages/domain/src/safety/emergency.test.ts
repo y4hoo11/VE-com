@@ -5,6 +5,7 @@ import {
   addEmergencyCause,
   allowsRecoveryActions,
   canReleaseEmergency,
+  causesAfterRecovered,
   causesAfterRelease,
   decideRelease,
   emergencyCodeOf,
@@ -17,12 +18,15 @@ import {
 const set = (...codes: string[]) => new Set(codes);
 const at = (s: number) => new Date(Date.UTC(2026, 11, 1, 0, 0, s));
 
-describe('原因の分類（backend の今の分類）', () => {
-  test('自動で戻る原因は4つ', () => {
-    expect([...RECOVERABLE_EMERGENCY_CODES].sort()).toEqual(['BLOCKED', 'COMM_LOST', 'LOCALIZATION_LOST', 'US_STOP']);
-    expect(isRecoverableEmergencyCode('BLOCKED')).toBe(true);
-    expect(isRecoverableEmergencyCode('ESTOP_BUTTON')).toBe(false);
+describe('原因の分類', () => {
+  test('SAFETY-020 自動で戻る原因は8つ。Web からの緊急停止と、原因が分からない異常（一覧に無い原因も）は解除が要る', () => {
+    expect([...RECOVERABLE_EMERGENCY_CODES].sort()).toEqual(
+      ['BLOCKED', 'COMM_LOST', 'ESP32_LOST', 'IMU_FAIL', 'LIDAR_FAIL', 'LOCALIZATION_LOST', 'PCA_FAIL', 'US_STOP'],
+    );
+    expect(isRecoverableEmergencyCode('LIDAR_FAIL')).toBe(true);
     expect(isRecoverableEmergencyCode('WEB_ESTOP')).toBe(false);
+    expect(isRecoverableEmergencyCode('UNKNOWN')).toBe(false);
+    expect(isRecoverableEmergencyCode('ESTOP_BUTTON')).toBe(false);
   });
 
   test('原因の無い知らせは原因不明', () => {
@@ -60,6 +64,12 @@ describe('ラッチ', () => {
     expect(allowsRecoveryActions(set())).toBe(false);
     expect(allowsRecoveryActions(set('LOCALIZATION_LOST'))).toBe(true);
     expect(allowsRecoveryActions(set('LOCALIZATION_LOST', 'ESTOP_BUTTON'))).toBe(false);
+  });
+
+  test('FLEET-003・009 車両が異常以外を知らせたら、自動で戻る原因だけ忘れ、ラッチする原因は残す', () => {
+    expect(causesAfterRecovered(set('LOCALIZATION_LOST', 'LIDAR_FAIL'))).toBeNull();
+    expect([...causesAfterRecovered(set('BLOCKED', 'WEB_ESTOP', 'UNKNOWN'))!]).toEqual(['WEB_ESTOP', 'UNKNOWN']);
+    expect(causesAfterRecovered(undefined)).toBeNull();
   });
 
   test('解除で忘れるのはラッチする原因だけ', () => {

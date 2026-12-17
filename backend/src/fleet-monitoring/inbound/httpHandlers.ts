@@ -8,6 +8,8 @@ import type { ManageVehicles } from '../application/manageVehicles';
 import { getStringParam } from '../../shared/httpParams';
 import { FLEET_HTTP_ERRORS as E } from '../wording';
 import { presentVehicle, presentVehicleResult, readLogQuery } from './presenters';
+import { log } from '../log';
+import { httpFailure } from '../../shared/outbound/logEntries';
 
 export function makeFleetHttpHandlers(deps: { queries: FleetQueries; manage: ManageVehicles }) {
   const { queries, manage } = deps;
@@ -33,8 +35,10 @@ export function makeFleetHttpHandlers(deps: { queries: FleetQueries; manage: Man
           const fallback = await queries.findVehicle(vehicleId);
           if (!fallback) return res.status(404).json({ error: E.notFound });
           return res.json(presentVehicle(fallback));
-        } catch {
-          console.error('getVehicleById エラー:', error);
+        } catch (fallbackError) {
+          // 500 の元は、車両だけを読み直したときの失敗。タスク付きで読めなかった理由も添える
+          const entry = httpFailure('車両の取得が失敗した（タスク付きでも、車両だけでも読めなかった）', fallbackError, req);
+          log.error({ ...entry, detail: { ...entry.detail, firstError: error instanceof Error ? error.message : String(error) } });
           return res.status(500).json({ error: E.detailFailed });
         }
       }
@@ -46,7 +50,7 @@ export function makeFleetHttpHandlers(deps: { queries: FleetQueries; manage: Man
         const { status, body } = presentVehicleResult(await manage.register(req.body ?? {}), 201);
         res.status(status).json(body);
       } catch (error) {
-        console.error('車両の登録エラー:', error);
+        log.error(httpFailure('車両の登録が失敗した', error, req));
         res.status(500).json({ error: E.createFailed });
       }
     },
@@ -59,7 +63,7 @@ export function makeFleetHttpHandlers(deps: { queries: FleetQueries; manage: Man
         const { status, body } = presentVehicleResult(await manage.update(id, req.body ?? {}), 200);
         res.status(status).json(body);
       } catch (error) {
-        console.error('車両の更新エラー:', error);
+        log.error(httpFailure('車両の更新が失敗した', error, req));
         res.status(500).json({ error: E.updateFailed });
       }
     },
@@ -76,7 +80,7 @@ export function makeFleetHttpHandlers(deps: { queries: FleetQueries; manage: Man
         }
         res.json({ ok: true });
       } catch (error) {
-        console.error('車両の削除エラー:', error);
+        log.error(httpFailure('車両の削除が失敗した', error, req));
         res.status(500).json({ error: E.deleteFailed });
       }
     },
@@ -94,7 +98,7 @@ export function makeFleetHttpHandlers(deps: { queries: FleetQueries; manage: Man
         const { status, body } = presentVehicleResult(await manage.setTestOnline(id, online, req.user?.username ?? '不明'), 200);
         res.status(status).json(body);
       } catch (error) {
-        console.error('オンライン切り替えエラー:', error);
+        log.error(httpFailure('テスト用のオンラインの切り替えが失敗した', error, req));
         res.status(500).json({ error: E.testOnlineFailed });
       }
     },
@@ -112,7 +116,7 @@ export function makeFleetHttpHandlers(deps: { queries: FleetQueries; manage: Man
         res.set('X-Total-Count', String(total));
         res.json(logs);
       } catch (error) {
-        console.error('ログ取得エラー:', error);
+        log.error(httpFailure('車両の記録の取得が失敗した', error, req));
         res.status(500).json({ error: E.logsFailed });
       }
     },

@@ -68,7 +68,8 @@ export interface TokenClaims {
 
 /** トークン（JWT）を出す・読む口 */
 export interface Tokens {
-  issue(claims: TokenClaims & { sid: string }): string;
+  /** expiresInSeconds たったら使えなくなるトークンを出す（ログインが有効な時間。AUTH-001・007） */
+  issue(claims: TokenClaims & { sid: string }, opts: { expiresInSeconds: number }): string;
   /** 不正・期限切れなら null */
   read(token: string): TokenClaims | null;
 }

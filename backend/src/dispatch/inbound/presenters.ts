@@ -4,11 +4,12 @@
 import type { AssignConflict } from '../application/assignTask';
 import type { AssignTaskManuallyResult } from '../application/assignTaskManually';
 import type { CancelTaskResult } from '../application/cancelTask';
+import type { CreateTaskResult } from '../application/createTask';
 import type { ReissueTaskResult } from '../application/reissueTask';
 import type { AutoWaitingReason } from '../application/runAutoDispatch';
 import type { TaskView } from '../application/ports';
 import type { UpdateTaskResult } from '../application/updateTask';
-import { cannotAssignText, taskRejectionText, waitingText } from '../wording';
+import { cannotAssignText, newTaskRejectionText, outsideOperatingHoursText, taskRejectionText, waitingText } from '../wording';
 
 export interface HttpResponse {
   status: number;
@@ -66,6 +67,8 @@ export function presentAssignTaskManually(result: AssignTaskManuallyResult): Htt
       return { status: 404, body: { error: VEHICLE_NOT_FOUND } };
     case 'task_not_pending':
       return { status: 409, body: { error: TASK_NOT_PENDING } };
+    case 'outside_operating_hours':
+      return { status: 409, body: { error: outsideOperatingHoursText(result.hours) } };
     case 'blocked':
       return { status: 409, body: { error: cannotAssignText(result.blocker) } };
     case 'conflict':
@@ -94,6 +97,12 @@ export function presentUpdateTask(result: UpdateTaskResult): HttpResponse {
     case 'done':
       return { status: 200, body: result.task };
   }
+}
+
+/** POST /api/tasks の応答 */
+export function presentCreateTask(result: CreateTaskResult): HttpResponse {
+  if (result.kind === 'done') return { status: 201, body: result.task };
+  return { status: 400, body: { error: newTaskRejectionText(result) } };
 }
 
 /** POST /api/tasks/:id/reissue の応答 */

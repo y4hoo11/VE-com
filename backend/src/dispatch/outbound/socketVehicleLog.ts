@@ -5,13 +5,13 @@ import type { LogLevel } from '@prisma/client';
 import type { VehicleLog } from '../application/ports';
 import { vehicleLogEntry } from '../wording';
 
-type RecordLog = (vehicleId: string, level: LogLevel, message: string) => Promise<void>;
+type RecordLog = (vehicleId: string, level: LogLevel, message: string, details?: Record<string, unknown>) => Promise<void>;
 
 export class SocketVehicleLog implements VehicleLog {
   constructor(private readonly recordLog: RecordLog) {}
 
   async record(vehicleId: string, event: Parameters<VehicleLog['record']>[1]) {
-    const { level, message } = vehicleLogEntry(vehicleId, event);
-    await this.recordLog(vehicleId, level, message);
+    const { level, message, details } = vehicleLogEntry(vehicleId, event);
+    await this.recordLog(vehicleId, level, message, details);
   }
 }
