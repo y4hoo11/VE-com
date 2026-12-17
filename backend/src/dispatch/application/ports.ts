@@ -122,7 +122,7 @@ export type TaskHistoryEvent =
   | { kind: 'ASSIGNED'; source: AssignSource; vehicleId: string; basis: AssignBasis | null }
   | { kind: 'CANCELLED'; title: string; actorName: string } // 割り当て待ちを取り消した
   | { kind: 'ABORTED'; title: string; actorName: string } // 割り当て済み・実行中を中止した
-  | { kind: 'CREATED'; userId: string | null }
+  | { kind: 'CREATED'; actorName: string } // 作った（DISPATCH-130）
   | { kind: 'REISSUED'; sourceTitle: string; actorName: string }
   | { kind: 'STATUS_CHANGED'; from: TaskStatus; to: TaskStatus; actorId: string } // 手で状態を変えた
   | { kind: 'EDITED'; fields: string[]; actorId: string } // 内容を編集した（fields … 変えた項目の名前）
