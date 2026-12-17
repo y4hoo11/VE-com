@@ -19,8 +19,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agv_main"))
 
 from agv_vision.marker_fit import PoseSample, brake_fit, brake_still, is_stalled  # noqa: E402
 from agv_vision.marker_guard import (GUARD_DEFAULTS, approach_speed, expected_speed, front_gap, guard_hit_before,  # noqa: E402
-                                     guard_params, marker_x_at, plan_stop, plan_text, robot_yaml_values, run_plan, start_problem)
-from agv_vision.marker_report import analyze, recommend_brake, report_dir, save_run  # noqa: E402
+                                     guard_params, marker_x_at, plan_stop, plan_text, robot_yaml_values, run_plan, start_problem,
+                                     UNKNOWN_SPEED)
+from agv_vision.marker_report import analyze, recommend_brake, report_dir, save_run, speed_evidence  # noqa: E402
 from test_marker_report import CFG  # noqa: E402
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "marker_runs_20261217"
@@ -91,8 +92,10 @@ class TestPlan:
             print("[look の例 1.05 m/s] まっすぐの回: 走れない（" + far + "）")
 
     def test_expected_speed(self):
-        assert expected_speed(0.08, 0.093, [(0.093, 1.05), (0.10, 1.2)]) == (1.05, "今日測った速さ")
-        assert expected_speed(0.08, 0.093, []) == (0.08, "今の換算")
+        assert expected_speed(0.08, 0.093, [(0.093, 1.05), (0.10, 1.2)], "2026-12-17") == (1.05, "2026-12-17 の実機の記録")
+        assert expected_speed(0.08, 0.093, []) == (0.08, UNKNOWN_SPEED)
+        v, src = expected_speed(0.08, 0.093, [(0.13, 1.6), (0.16, 2.4)])
+        assert v == 1.6 and "もっと強いスロットル" in src
 
 
 def brake_samples(v0=1.0, delay=0.15, decel=2.0, t_stop=1.8, hz=5.0, noise=0.005, seed=3) -> list[PoseSample]:
@@ -247,3 +250,100 @@ class TestReviewFixes:
         assert hit and "0.3 秒後まで" in how
         assert not guard_hit_before([[10.0, "CLEAR", ""], [11.5, "SLOW", ""]], 11.0)[0]
         assert guard_hit_before([[10.0, "HOLD", ""]], None)[0]
+
+
+def guard_slowed_run(slow_after: float, slow_for: float, v_fast: float = 1.0, v_slow: float = 0.7) -> dict:
+    """スロットル 0.100 で v_fast、slow_after 秒で安全ガードが 0.093 に下げて v_slow（0.3 秒で変わる）。カメラ 5 枚/秒。
+    ラズパイが出したスロットルは agv/safety（6 つ目）と robot_info の drive.thrOut に、受け取った時刻つきで残る"""
+    samples, recv, x, v = [], [], 3.4, 0.0
+    dt, t, t_end = 0.01, 0.0, slow_after + slow_for
+    k = 0
+    while t <= t_end + 1e-9:
+        if k % 20 == 0:
+            samples.append([100.0 + t, x, 0.0])
+            recv.append(500.0 + t + 0.05)
+        target = v_fast if t < slow_after else v_slow
+        v += max(-dt / 0.3, min(dt / 0.3, target - v)) if t >= 0.5 or t >= slow_after else 0.0
+        if t < 0.5:
+            v = v_fast * t / 0.5
+        x -= v * dt
+        t += dt
+        k += 1
+    log = [[500.0, "CLEAR", "", 3000, 0.0, 0.0], [500.02, "CLEAR", "", 3000, 0.0, 0.1],
+           [500.0 + slow_after, "SLOW", "前方障害物で減速 1.80m", 1800, 1.0, 0.093]]
+    output = [{"sentPm": 100, "thrOut": 0.1, "t": 500.6}]
+    cfg = dict(CFG, safety=dict(P), guard_source="ラズパイの安全ガードが今使っている値")
+    return {"kind": "straight", "throttle": 0.10, "steer": 0.0, "why": "安全ガードが SLOW になった（前方障害物で減速 1.80m）",
+            "samples": samples, "recv": recv, "drive": [[0.1, 0.0], [0.093, 0.0]], "output": output,
+            "guard": {"safety_log": log, "hit": True, "plan": []}, "cfg": cfg}
+
+
+class TestThrottleSegments:
+    """安全ガードが途中でスロットルを変えた回は、捨てずに、実際に出したスロットルごとの区間で速さを出す"""
+
+    def test_split_by_actual_throttle(self, tmp_path):
+        run = guard_slowed_run(2.0, 2.0)
+        r = analyze(run)
+        assert r.guard_hit and r.segments is not None and len(r.segments) == 2
+        (t1, v1), (t2, v2) = r.points
+        assert (t1, t2) == (0.1, 0.093)
+        assert v1 == pytest.approx(1.0, abs=0.03) and v2 == pytest.approx(0.7, abs=0.05)
+        assert "実際に出したスロットルごとに区切った" in r.message
+        save_run(tmp_path, run)
+        text = "\n".join(report_dir(tmp_path))
+        assert "スロットル 0.093 → 本当の速さ 0.7" in text and "（実際に出したスロットルの区間）" in text
+
+    def test_short_segment_is_shown(self, tmp_path):
+        run = guard_slowed_run(2.0, 0.6)
+        r = analyze(run)
+        assert len(r.segments) == 2 and r.segments[1].speed is None
+        assert r.points == [(0.1, pytest.approx(1.0, abs=0.03))]
+        assert "スロットル 0.093 の区間" in r.message and "短すぎて速さを出せない区間" in r.message
+        save_run(tmp_path, run)
+        assert "短すぎて速さを出せない区間" in "\n".join(report_dir(tmp_path))
+
+    def test_old_run_says_commanded_throttle(self, tmp_path):
+        r = analyze(json.loads((FIX / "080909_straight_+0.10.json").read_text(encoding="utf-8")))
+        assert r.segments is None and "スロットルの時刻が記録に無い" in r.message
+        shutil.copy(FIX / "080909_straight_+0.10.json", tmp_path)
+        assert "（スロットルは指令の値。安全ガードが途中で変えたので" in "\n".join(report_dir(tmp_path))
+
+
+class TestSpeedEvidence:
+    """走る前の速さの見積もり: 前の日の記録・測れなかった回の近づく速さも使う"""
+
+    def test_earlier_day(self, tmp_path):
+        shutil.copytree(FIX, tmp_path / "20261217")
+        (tmp_path / "20261218").mkdir()             # 今日はまだ何も無い
+        ev, day = speed_evidence(tmp_path)
+        assert day == "2026-12-17" and max(v for _, v in ev) > 1.0
+        v, src = expected_speed(0.08, 0.0933, ev, day)
+        assert v > 1.0 and "2026-12-17" in src
+        x, need, plan = run_plan(P, "straight", 0.0933, v, CAM_X, MC)
+        assert need > 3.5                           # 2.7m では近すぎる、と分かる
+
+    def test_failed_run_counts(self, tmp_path):
+        run = json.loads((FIX / "081144_straight_+0.09.json").read_text(encoding="utf-8"))
+        run["samples"] = run["samples"][:6]          # 短くて速さは出せない回
+        assert not analyze(run).ok
+        save_run(tmp_path / "20261218", run)
+        ev, _ = speed_evidence(tmp_path)
+        assert ev and max(v for _, v in ev) > 0.6
+
+    def test_nothing(self, tmp_path):
+        assert speed_evidence(tmp_path) == ([], "")
+        assert expected_speed(0.08, 0.0933, [])[1] == UNKNOWN_SPEED
+
+
+def test_settled_with_jitter():
+    """止まったあと、位置が ±1.5cm ぶれても「止まった」と見る（brake_still と同じ見分け）"""
+    rng = np.random.default_rng(4)
+    samples = brake_samples(noise=0.0)
+    t_rest = 101.8 + 0.15 + 1.0 / 2.0 + 0.05
+    jit = [PoseSample(s.t, s.x + (rng.uniform(-0.015, 0.015) if s.t > t_rest else 0.0), s.y) for s in samples]
+    post = [s for s in jit if s.t > 101.8]
+    tail = [s.x for s in post if s.t >= post[-1].t - 0.4]
+    assert max(tail) - min(tail) >= 0.02             # 前のやり方（0.4 秒の最大 − 最小 < 0.02m）では「止まっていない」になっていた
+    b = brake_fit(jit, 101.8, still_s=0.8, still_move=0.03)
+    assert b.settled and b.settled == brake_still(post, 0.8, 0.03)
+    assert b.distance == pytest.approx(0.40, abs=0.02)

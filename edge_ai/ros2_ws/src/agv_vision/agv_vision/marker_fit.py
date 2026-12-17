@@ -280,7 +280,7 @@ def _brake_model(u: np.ndarray, v0: float, tau: np.ndarray, a: np.ndarray) -> np
 
 
 def brake_fit(samples: list[PoseSample], t_stop: float, skip_s: float = 0.7, pre_s: float = 0.6,
-              still_s: float = 0.4, still_move: float = 0.02) -> BrakeResult | None:
+              still_s: float = 0.8, still_move: float = 0.03) -> BrakeResult | None:
     """止める指令（カメラの時計で t_stop）の前後の記録から、ブレーキの効き方を出す。
     前: 止める指令の前 pre_s 秒（走り出しの skip_s 秒は使わない）に直線を当てはめて、そのときの位置と速さ。
     後: 遅れ（0〜2 秒・0.01 秒きざみ）と減速（0.2〜12 m/s²・0.05 きざみ）の組を全部試し、いちばん合う組（最小二乗）。
@@ -311,8 +311,9 @@ def brake_fit(samples: list[PoseSample], t_stop: float, skip_s: float = 0.7, pre
         edges.append(f"遅れが探す範囲（{tau[0]:.0f}〜{tau[-1]:.2f} 秒）の端 {d_tau:.2f} 秒")
     if j == 0 or j == len(a) - 1:
         edges.append(f"減速が探す範囲（{a[0]:.1f}〜{a[-1]:.2f} m/s²）の端 {d_a:.2f} m/s²")
-    tail = s_post[u >= u[-1] - still_s]
-    settled = u[-1] > still_s and len(tail) >= 2 and float(tail.max() - tail.min()) < still_move
+    # 止まったかは、marker_check が記録を止めたときと同じ見分け（brake_still。同じ still_s・still_move を渡す）
+    settled = brake_still(post, still_s, still_move)
+    tail = s_post[u >= u[-1] - still_window(post, still_s)]
     dist = float(tail.mean()) if settled else float(s_post[-1])
     coast = dist - v0 * d_tau
     return BrakeResult(speed=v0, delay=d_tau, decel=d_a, distance=dist,
@@ -321,11 +322,18 @@ def brake_fit(samples: list[PoseSample], t_stop: float, skip_s: float = 0.7, pre
                        edge="・".join(edges))
 
 
+def still_window(post: list[PoseSample], still_s: float, min_frames: int = 4) -> float:
+    """止まったかを見る間 [s]: still_s と「画像の間（中央値）× (min_frames + 0.5)」の長いほう"""
+    if len(post) < 2:
+        return still_s
+    dt = float(np.median(np.diff([s.t for s in post])))
+    return max(still_s, dt * (min_frames + 0.5))
+
+
 def brake_still(post: list[PoseSample], still_s: float, min_move: float, min_frames: int = 4) -> bool:
     """止める指令のあと、車が止まったか。is_stalled は見る間に 4 枚以上の画像が要るので、見る間を
     「still_s」と「画像の間（中央値）× (min_frames + 0.5)」の長いほうにする（5 枚/秒で画像の間がぶれても 4 枚入るように）"""
     if len(post) < min_frames:
         return False
-    dt = float(np.median(np.diff([s.t for s in post])))
-    window = max(still_s, dt * (min_frames + 0.5))
+    window = still_window(post, still_s, min_frames)
     return post[-1].t - post[0].t >= window and is_stalled(post, window, min_move)

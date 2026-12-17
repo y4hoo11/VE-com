@@ -69,8 +69,8 @@ from agv_main.ros_utils import LATCHED, SENSOR, declare_tree
 from .aruco_core import ArucoLocalizer, MarkerDef
 from .marker_fit import PoseSample, brake_still, is_stalled
 from .marker_guard import (GUARD_DEFAULTS, approach_speed, expected_speed, guard_hit_before, guard_params, plan_text, run_plan,
-                           start_problem)
-from .marker_report import STALL, RunResult, analyze, load_runs, report_dir, report_lines, save_run
+                           start_problem, UNKNOWN_SPEED)
+from .marker_report import STALL, RunResult, analyze, report_dir, report_lines, save_run, speed_evidence
 
 OUT_DIR = "/workspace/ros2_ws/marker_runs"
 DEFAULTS = {
@@ -224,7 +224,9 @@ class MarkerCheck(Node):
             if self.rec_drive is not None and abs(float(d.get("throttle", 0.0))) > 0.0:
                 self.rec_drive.append((float(d.get("throttle", 0.0)), float(d.get("steer", 0.0))))
             if self.rec_safety is not None:
-                self.rec_safety.append([time.time(), self.safety, self.safety_reason, d.get("front_mm"), d.get("approach_mps")])
+                # [受け取った時刻, 状態, 理由, 前の物まで mm, LiDAR の近づく速さ, ラズパイが出したスロットル]
+                self.rec_safety.append([time.time(), self.safety, self.safety_reason, d.get("front_mm"), d.get("approach_mps"),
+                                        d.get("throttle")])
 
     def _on_info(self, m: String) -> None:
         try:
@@ -234,7 +236,7 @@ class MarkerCheck(Node):
         out = self.info.get("drive") if isinstance(self.info, dict) else None
         with self.lock:
             if self.rec_out is not None and isinstance(out, dict):
-                self.rec_out.append(out)
+                self.rec_out.append(dict(out, t=round(time.time(), 3)))   # 受け取った時刻（区間に分けるのに使う）
 
     # ---- 様子 ----
     def visible(self) -> bool:
@@ -289,23 +291,12 @@ class MarkerCheck(Node):
         安全ガードはこの値で speed_gain の分を足す）"""
         return max(self.speed_model.speed_to_thr(self.speed_for(thr)), float(self.cfg["speed_model"]["min_throttle"]))
 
-    def measured_today(self) -> list[tuple[float, float]]:
-        """今日測った (ラズパイが出したスロットル, 本当の速さ)。走る前に止める所を見積もるのに使う"""
-        out = []
-        for run in load_runs(self.out_dir()):
-            try:
-                r = analyze(run)
-            except Exception:       # 古い形・壊れた記録は見積もりに使わない
-                continue
-            if r.kind in ("straight", "brake") and r.speed:
-                out.append((r.throttle, r.speed))
-        return out
-
     def plan(self, kind: str, thr: float) -> tuple[float, float, object, str]:
         """走る前の見積もり: (止める所, 走り出しに要る所, 計算の中身, 速さがどこからか)。どちらもカメラからマーカーまで"""
         p, _ = self.guard_p()
         pthr = self.pi_throttle(thr)
-        v, src = expected_speed(max(0.0, self.speed_model.thr_to_speed(pthr)), pthr, self.measured_today())
+        ev, day = speed_evidence(self.out_dir().parent)    # いちばん新しい日の実機の記録（前の日でもよい）
+        v, src = expected_speed(max(0.0, self.speed_model.thr_to_speed(pthr)), pthr, ev, day)
         x, need, plan = run_plan(p, kind, pthr, v, float(self.cfg["camera_mount"]["x"]), self.cfg["marker_check"])
         return x, need, plan, src
 
@@ -461,6 +452,7 @@ class MarkerCheck(Node):
         return {"speed_model": dict(self.cfg["speed_model"]), "vehicle": dict(self.cfg["vehicle"]),
                 "camera_xy": list(self.loc.camera_xy), "accel_s": float(mc["accel_s"]),
                 "safety": p, "guard_source": src, "autocal": dict(self.cfg["autocal"]),
+                "brake_still_s": float(mc["brake_still_s"]), "stall_move": float(mc["stall_move"]),
                 **{k: float(mc[k]) for k in ("nav2_desired_linear_vel", "nav2_min_approach_linear_velocity",
                                              "nav2_regulated_linear_scaling_min_speed")}}
 
@@ -552,6 +544,10 @@ def _once(node: MarkerCheck, cmd: str, nums: list[float]) -> int:
         print(f"止める所（まっすぐ・スロットル {look_thr:.3f}。{gsrc}）: " + plan_text(x, need, plan, src))
         x, need, plan, src = node.plan("brake", look_thr)
         print(f"止める所（ブレーキ・スロットル {look_thr:.3f}）: " + plan_text(x, need, plan, src))
+        if src == UNKNOWN_SPEED:
+            print("注意: 実機の速さの記録が無いので、速さは robot.yaml の換算で見積もった。実機が速いと、この走り出しの距離では"
+                  "近すぎて、安全ガードが減速を始める前に測りきれない。最初の 1 回は、できるだけ遠く（マーカーが使える "
+                  f"{float(mc['max_distance']):.1f}m の近く）から走らせる")
         for w in node.warnings():
             print("注意: " + w)
         return 0
