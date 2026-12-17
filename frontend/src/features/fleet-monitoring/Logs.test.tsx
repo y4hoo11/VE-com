@@ -1,4 +1,4 @@
-// spec/fleet-monitoring/vehicle-reports.feature の FLEET-091・093・113（車両の記録の画面の、絞り込みの初めの形・重さを選ばないとき・一度に示す件数）。
+// spec/fleet-monitoring/vehicle-reports.feature の FLEET-090・091・093・113（車両の記録の画面の、絞り込み・絞り込みの初めの形・重さを選ばないとき・一度に示す件数）。
 // 運行管理システムへの問い合わせ（GET /api/logs）は、ここでは決まった答えを返すものに置き換える。
 // 運行管理システムが絞り込むところは、運行管理システムのシナリオのテスト（backend/test/scenarios/fleet-monitoring/vehicles-api.test.ts）が確かめる
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -53,6 +53,44 @@ afterEach(() => {
 
 const messages = () => screen.queryAllByText(/^記録 \d+ 件目$/).map((el) => el.textContent);
 const levelBox = (label: string) => screen.getByRole('checkbox', { name: label }) as HTMLInputElement;
+
+test('FLEET-090 車両の記録を、車両・重さ・期間・文字で絞り込むと、合う記録だけを新しい順に示す', async () => {
+  S.user = { id: 'yamada', name: 'yamada', role: 'VIEWER' };
+  S.vehicles = [{ id: 'AGV-01', name: '1号機' } as Vehicle, { id: 'AGV-02', name: '2号機' } as Vehicle];
+  // 運行管理システムは、絞り込みに合う2件を新しい順に返す（絞り込むところは backend の vehicles-api.test.ts）
+  const matched = [
+    { id: 'a', vehicleId: 'AGV-01', level: 'ERROR', message: 'タスク [部品運搬] の自動割り当てに失敗しました', details: null, timestamp: new Date('2026-12-03T11:00:00+09:00').toISOString() },
+    { id: 'b', vehicleId: 'AGV-01', level: 'ERROR', message: 'タスク [空箱回収] の自動割り当てに失敗しました', details: null, timestamp: new Date('2026-12-03T09:00:00+09:00').toISOString() },
+  ];
+  vi.mocked(api.get).mockImplementation((async (_url: string, cfg?: { params?: Params }) => {
+    requests.push(cfg?.params ?? {});
+    // 文字を入れ終わる前の頼み（絞り込みの途中）には、空で答える
+    return cfg?.params?.q ? { data: matched, headers: { 'x-total-count': '2' } } : { data: [], headers: { 'x-total-count': '0' } };
+  }) as typeof api.get);
+  render(<Logs />);
+
+  fireEvent.change(screen.getByDisplayValue('すべての車両'), { target: { value: 'AGV-01' } });
+  fireEvent.click(levelBox('お知らせ'));
+  fireEvent.click(levelBox('警告'));
+  fireEvent.change(screen.getByDisplayValue('直近24時間'), { target: { value: 'day' } });
+  fireEvent.change(screen.getByPlaceholderText('メッセージで検索'), { target: { value: '自動割り当て' } });
+
+  // 運行管理システムに、車両・重さ・期間の始まり（24時間前）・文字を指定して頼む
+  await waitFor(() => expect(screen.getByText('2件')).toBeInTheDocument());
+  expect(requests[requests.length - 1]).toEqual({
+    vehicleId: 'AGV-01',
+    level: 'ERROR',
+    from: new Date('2026-12-02T12:00:00+09:00').toISOString(),
+    q: '自動割り当て',
+    offset: 0,
+    limit: 100,
+  });
+  // 2件が、新しい順に示される
+  expect(screen.getAllByText(/の自動割り当てに失敗しました$/).map((el) => el.textContent)).toEqual([
+    'タスク [部品運搬] の自動割り当てに失敗しました',
+    'タスク [空箱回収] の自動割り当てに失敗しました',
+  ]);
+});
 
 test('FLEET-091 車両の記録を見始めると、初めは、すべての車両・3つの重さすべて・期間「直近24時間」で絞り込んでいる', async () => {
   render(<Logs />);

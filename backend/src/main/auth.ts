@@ -11,7 +11,8 @@ import { BcryptPasswords } from '../auth/outbound/bcryptPasswords';
 import { JwtTokens } from '../auth/outbound/jwtTokens';
 import { InMemoryLoginSessions } from '../auth/outbound/inMemoryLoginSessions';
 import { makeAuthHttpHandlers } from '../auth/inbound/httpHandlers';
-import { makeRequireAuth, requireRole } from '../auth/inbound/middleware';
+import { makeRequireAuth, makeSocketAuthenticate, requireRole } from '../auth/inbound/middleware';
+import { systemClock } from '../shared/outbound/systemClock';
 import type { AuthNotifier } from '../auth/application/ports';
 import { remoteOperation } from './remoteOperation';
 
@@ -32,12 +33,13 @@ function createAuth() {
   };
 
   // ---- ユースケース ----
-  const authenticate = makeAuthenticate({ users, tokens, sessions });
-  const login = makeLogin({ users, passwords, tokens, sessions, notifier, isUserDriving: remoteOperation.isUserDriving, loginHours: () => readLoginHours() });
+  const clock = systemClock;
+  const authenticate = makeAuthenticate({ users, tokens, sessions, clock });
+  const login = makeLogin({ users, passwords, tokens, sessions, notifier, isUserDriving: remoteOperation.isUserDriving, loginHours: () => readLoginHours(), clock });
 
   return {
-    /** トークンを確かめて利用者を返す（HTTP の requireAuth と、Socket.IO の接続の確認。main/server.ts が渡す） */
-    authenticate,
+    /** 画面の接続（Socket.IO）の確認。main/server.ts が渡す */
+    socketAuthenticate: makeSocketAuthenticate(authenticate),
     requireAuth: makeRequireAuth(authenticate),
     requireRole,
     /** 設定「ログインが有効な時間」を読む口を差し込む（main/settings.ts が呼ぶ） */
