@@ -103,7 +103,7 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
   <VChip v={v} />
   <BatteryGauge value={v.battery} />
-  <span className="ml-auto text-xs text-slate-500">最終受信 {off || !v.lastHb ? '—' : fmtT(v.lastHb)}</span>
+  <span className="ml-auto text-xs text-slate-500">最終受信 {v.lastHb ? fmtT(v.lastHb) : '—'}</span>
 </div>
 
       {v.err && (
@@ -125,7 +125,7 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
           )}
         </div>
       )}
-      {off && <div className="rounded-lg bg-slate-100 p-3 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">車両からデータが届いていません（OFFLINE）。電源とネットワークを確認してください。操作はできません。</div>}
+      {off && <div className="rounded-lg bg-slate-100 p-3 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">車両からデータが届いていません（通信断）。電源とネットワークを確認してください。操作はできません。</div>}
 
      {inDrawer ? (
   // 横から出るパネル：カメラ映像

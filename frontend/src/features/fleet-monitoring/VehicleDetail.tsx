@@ -93,15 +93,20 @@ export function VehicleDetail() {
             <Card
               title={
                 side === 'sensor' ? (
-                  <>
-                    物理センサー<span className="text-xs font-normal text-slate-500">アラウンドビュー（LiDAR）</span> {s.demo && <Tag tone="amber">デモ表示</Tag>}
-                  </>
+                  // 欄が狭いので、見出しは折り返さず、添え書きだけを「…」で切る
+                  <span className="flex min-w-0 items-baseline gap-2">
+                    <span className="shrink-0 whitespace-nowrap">物理センサー</span>
+                    <span className="truncate text-xs font-normal text-slate-500" title="アラウンドビュー（LiDAR）">
+                      アラウンドビュー（LiDAR）
+                    </span>
+                    {s.demo && <Tag tone="amber">デモ表示</Tag>}
+                  </span>
                 ) : (
                   '位置'
                 )
               }
               right={
-                <div className="flex rounded-lg bg-slate-100 p-0.5 text-xs font-normal dark:bg-slate-800">
+                <div className="flex shrink-0 rounded-lg bg-slate-100 p-0.5 text-xs font-normal whitespace-nowrap dark:bg-slate-800">
                   {(
                     [
                       ['sensor', 'センサー'],
@@ -141,7 +146,7 @@ export function VehicleDetail() {
               <tbody>
                 {logs.map((l) => (
                   <tr key={l.id} className="cursor-pointer border-b border-slate-100 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800" onClick={() => openLog(l.id)}>
-                    <td className="w-20 px-4 py-1.5 text-slate-500">{fmtT(l.at)}</td>
+                    <td className="w-32 px-4 py-1.5 whitespace-nowrap text-slate-500">{fmtT(l.at)}</td>
                     <td className="w-16 py-1.5">
                       <LvChip l={l.level} />
                     </td>

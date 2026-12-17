@@ -44,7 +44,8 @@ import {
 // ---------------------------------------------------------------
 // 型
 // ---------------------------------------------------------------
-export type DrawerState = { type: 'vehicle' | 'task' | 'log'; id: string } | null;
+// path は開いたときのページ。別のページへ移ったら閉じる（closeDrawerOnPageChange）
+export type DrawerState = { type: 'vehicle' | 'task' | 'log'; id: string; path: string } | null;
 
 export type ModalBody =
   | {
@@ -860,24 +861,31 @@ export function logout() {
 // ---------------------------------------------------------------
 // 画面の開け閉め
 // ---------------------------------------------------------------
+// 今のページ（#/tasks なら /tasks）。nav() で移した直後も、もう移った先のページを返す
+const pagePath = () => window.location.hash.replace(/^#/, '').split('?')[0] || '/';
+
 export function openVehicle(id: string) {
-  S.drawer = { type: 'vehicle', id };
+  S.drawer = { type: 'vehicle', id, path: pagePath() };
   S.popover = null;
   emit();
 }
 export function openTask(id: string) {
-  S.drawer = { type: 'task', id };
+  S.drawer = { type: 'task', id, path: pagePath() };
   S.popover = null;
   emit();
   loadTaskHistory(id);
 }
 export function openLog(id: number) {
-  S.drawer = { type: 'log', id: String(id) };
+  S.drawer = { type: 'log', id: String(id), path: pagePath() };
   emit();
 }
 export function closeDrawer() {
   S.drawer = null;
   emit();
+}
+/** ページが変わったら、前のページで開いた詳細を閉じる（タスクの詳細を開いたまま記録の画面へ移ると、残っていた） */
+export function closeDrawerOnPageChange() {
+  if (S.drawer && S.drawer.path !== pagePath()) closeDrawer();
 }
 export function openModal(m: ModalBody) {
   S.modal = { ...m, openedAt: now() };

@@ -55,7 +55,7 @@ export function Tasks() {
           <thead className="sticky top-0 bg-slate-50 text-left text-xs text-slate-500 dark:bg-slate-800">
             <tr>
               {['ID', 'タイトル', '出発地 → 目的地', '優先度', '状態', '車両', '進捗', '予定', ''].map((h) => (
-                <th key={h} className="px-3 py-2 font-semibold">
+                <th key={h} className="px-3 py-2 font-semibold whitespace-nowrap">
                   {h}
                 </th>
               ))}
