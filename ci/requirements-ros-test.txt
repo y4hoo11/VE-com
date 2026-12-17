@@ -4,6 +4,6 @@ numpy==1.26.4
 pyyaml==6.0.4
 opencv-python-headless==4.10.0.84
 pyserial==3.5
-pytest==8.3.5
+pytest==9.2.0
 # Excel から地図を作る道具（map/excel_to_map.py）とそのテスト
 openpyxl==3.1.5
