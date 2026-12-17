@@ -52,8 +52,11 @@ fi
 CORE_FILES=$(find ros2_ws -maxdepth 1 -type f -regex 'ros2_ws/core\(\.[0-9]+\)?' 2>/dev/null || true)
 CORE_NAMED=$(echo -n "$CORE_FILES" | grep -c . || true)
 if [ -n "$CORE_FILES" ] && command -v file >/dev/null 2>&1; then
-  # 名前が core でも、中身がコアファイルでないものは数えない
-  CORE_FILES=$(echo "$CORE_FILES" | xargs file | grep -i 'core file' | cut -d: -f1 || true)
+  # 名前が core でも、中身がコアファイルでないものは数えない。
+  # コンテナが作ったコアファイルは root だけが読める（0600）ので、file は中身を見られない。読めないものはコアファイルとして数える
+  CORE_FILES=$(echo "$CORE_FILES" | while read -r f; do
+    if [ ! -r "$f" ] || file "$f" | grep -qi 'core file'; then echo "$f"; fi
+  done)
 fi
 if [ -n "$CORE_FILES" ]; then
   CORE_N=$(echo "$CORE_FILES" | wc -l)

@@ -43,7 +43,10 @@ ok()   { echo "  OK  $*"; }
 ng()   { echo "  NG  $*"; }
 info() { echo "      $*"; }
 die()  { ng "$1"; shift; for l in "$@"; do info "$l"; done; exit 1; }
-pi()   { ssh "${SSH_OPTS[@]}" "$PI" "$@"; }
+# -n: ssh に標準入力を読ませない（while read のループの中で、残りの行を ssh が読んでしまうため）
+pi()   { ssh -n "${SSH_OPTS[@]}" "$PI" "$@"; }
+# Windows の docker.exe に渡すパス。Git Bash の /c/Users/... は、「dest=」の後ろだと C:/Users/... に直されないため
+to_win() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }
 
 case "$MODE" in start|measure) ;; *) die "MODE は start か measure にしてください（今: $MODE）" ;; esac
 
@@ -115,7 +118,7 @@ else
       -t "$IMAGE" \
       --label "ve-con.commit=$COMMIT" \
       --label "ve-con.built-on=PC1 $(date '+%Y-%m-%d %H:%M')" \
-      -o "type=docker,dest=$TAR.tmp" \
+      -o "type=docker,dest=$(to_win "$TAR.tmp")" \
       edge_ai/docker; then
     rm -f "$TAR.tmp"
     die "イメージを作れませんでした（上のエラーを見る）" \
@@ -167,7 +170,7 @@ pi "mkdir -p ~/$REMOTE && cd ~/$PI_DIR && for d in */; do [ \"\${d%/}\" = \"${SU
 HAVE="$(pi "cd ~/$REMOTE && sha256sum part.* 2>/dev/null" | sed "s/ \*/  /" || true)"
 
 i=0
-while read -r sum name; do
+while read -r sum name <&3; do   # 一覧は 3 番から読む（ループの中の ssh・scp が標準入力を読んでも、一覧が減らないように）
   i=$((i + 1))
   if grep -q "^$sum  $name\$" <<< "$HAVE"; then
     echo "  [$i/$NPARTS] $name はもう届いています"
@@ -187,7 +190,7 @@ while read -r sum name; do
     info "失敗しました。10 秒待ってやり直します"
     sleep 10
   done
-done < "$PART_DIR/SHA256SUMS"
+done 3< "$PART_DIR/SHA256SUMS"
 ok "全部届きました"
 
 # ---- 3. ラズパイで読み込む ----
