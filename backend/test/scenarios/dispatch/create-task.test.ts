@@ -114,5 +114,30 @@ test('DISPATCH-137 別の利用者を作った人に指定して送られてき�
   const saved = await testDb().task.findUniqueOrThrow({ where: { id: String(res.body.id) } });
   expect(saved.createdByUserId).toBe(operator.user!.id);
   const histories = await testDb().taskHistory.findMany({ where: { taskId: saved.id } });
-  expect(histories.map((h) => h.note)).toEqual([`タスクが作成されました (ユーザーID: ${operator.user!.id})`]);
+  expect(histories.map((h) => h.note)).toEqual([`タスクを作りました（操作: ${operator.user!.username}）`]);
+});
+
+test('DISPATCH-130 タイトル・地点・優先度を入れてタスクを作ると、割り当て待ちのタスクができ、タスクの履歴に残る', async () => {
+  const operator = await background();
+  const screen = await world.openScreen(operator);
+
+  const res = await createTask(operator, { priority: 4 });
+
+  expect(res.status).toBe(201);
+  const saved = await testDb().task.findMany();
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({
+    status: TaskStatus.PENDING,
+    assignedVehicleId: null,
+    title: '部品運搬',
+    startLocation: DOCK_A,
+    targetLocation: DOCK_B,
+    priority: 4,
+    scheduledAt: null,
+    autoAssign: true,
+    createdByUserId: operator.user!.id,
+  });
+  const histories = await testDb().taskHistory.findMany({ where: { taskId: saved[0].id } });
+  expect(histories.map((h) => [h.status, h.note])).toEqual([[TaskStatus.PENDING, `タスクを作りました（操作: ${operator.user!.username}）`]]);
+  await screen.waitForEvent('tasks:changed');
 });

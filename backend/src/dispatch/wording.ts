@@ -127,7 +127,7 @@ export function taskHistoryNote(e: TaskHistoryEvent): string | null {
     case 'ABORTED':
       return `タスク「${e.title}」を中止しました（CANCEL_TASK, 操作: ${e.actorName}）`;
     case 'CREATED':
-      return `タスクが作成されました (ユーザーID: ${e.userId || '不明'})`;
+      return `タスクを作りました（操作: ${e.actorName}）`;
     case 'REISSUED':
       return `タスク「${e.sourceTitle}」から再発行しました（操作: ${e.actorName}）`;
     case 'STATUS_CHANGED':

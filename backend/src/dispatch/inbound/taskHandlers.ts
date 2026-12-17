@@ -90,6 +90,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
           autoAssign,
           // 作った人はログインしている人だけ（作った人を指定する項目は無い。DISPATCH-137）
           userId: req.user?.id,
+          actorName: req.user?.username,
         });
         if (result.kind === 'done') deps.events.publish(result.events);
         send(res, presentCreateTask(result));
