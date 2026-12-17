@@ -312,15 +312,41 @@ class TestThrottleSegments:
 class TestSpeedEvidence:
     """走る前の速さの見積もり: 前の日の記録・測れなかった回の近づく速さも使う"""
 
-    def test_earlier_day(self, tmp_path):
+    def test_earlier_day(self, tmp_path, capsys):
         shutil.copytree(FIX, tmp_path / "20261217")
         (tmp_path / "20261218").mkdir()             # 今日はまだ何も無い
         ev, day = speed_evidence(tmp_path)
         assert day == "2026-12-17" and max(v for _, v in ev) > 1.0
         v, src = expected_speed(0.08, 0.0933, ev, day)
         assert v > 1.0 and "2026-12-17" in src
-        x, need, plan = run_plan(P, "straight", 0.0933, v, CAM_X, MC)
-        assert need > 3.5                           # 2.7m では近すぎる、と分かる
+        for kind in ("straight", "brake"):
+            x, need, plan = run_plan(P, kind, 0.0933, v, CAM_X, MC)
+            assert need > 3.5                       # 2.7m では近すぎる、と分かる
+            # マーカーが使える 3.5m より遠いので走らせない。どの値をどう変えればよいかまで出す
+            msg = start_problem(3.45, x, need, plan, src, 3.5, MC, 0.25)
+            assert msg is not None and f"走り出しに要る距離 {need:.2f}m" in msg and "3.5m より遠いので走らせない" in msg
+            assert "一辺 25cm で 3.5m → 一辺 50cm で約 7m" in msg
+            assert "vision.yaml の marker_size:" in msg and "marker_check.max_distance:" in msg and "marker_check.marker_z:" in msg
+            with capsys.disabled():
+                print(f"\n[look の例 {kind}・2026-12-17 の記録から] 走れない（{msg}）")
+
+    def test_spike_does_not_inflate(self, tmp_path):
+        """1 回だけ、2 枚続けてマーカーを見まちがえた（40cm 近くに見えた）回があっても、見積もりは本当の速さの近く"""
+        d = tmp_path / "20261218"
+        for spike in (False, True):
+            samples = [[100.0 + 0.2 * i, 4.0 - 1.0 * max(0.0, 0.2 * i - 0.25), 0.0] for i in range(14)]
+            if spike:
+                for i in (9, 10):
+                    samples[i][1] -= 0.4
+            run = {"kind": "straight", "throttle": 0.10, "steer": 0.0, "why": "マーカーまで 2.3m で止めた",
+                   "samples": samples, "drive": [[0.093, 0.0]], "cfg": dict(CFG)}
+            save_run(d, run)
+            short = dict(run, samples=samples[:8], why="マーカーが見えなくなった")   # 測れなかった回（近づく速さで見る）
+            assert not analyze(short).ok
+            save_run(d, short)
+        ev, _ = speed_evidence(tmp_path)
+        v, _ = expected_speed(0.08, 0.0933, ev)
+        assert v == pytest.approx(1.0, abs=0.12)
 
     def test_failed_run_counts(self, tmp_path):
         run = json.loads((FIX / "081144_straight_+0.09.json").read_text(encoding="utf-8"))
@@ -328,7 +354,7 @@ class TestSpeedEvidence:
         assert not analyze(run).ok
         save_run(tmp_path / "20261218", run)
         ev, _ = speed_evidence(tmp_path)
-        assert ev and max(v for _, v in ev) > 0.6
+        assert ev and max(v for _, v in ev) > 0.5     # まだ加速中の短い回なので、本当の速さ（約 1 m/s）より低めに出る
 
     def test_nothing(self, tmp_path):
         assert speed_evidence(tmp_path) == ([], "")

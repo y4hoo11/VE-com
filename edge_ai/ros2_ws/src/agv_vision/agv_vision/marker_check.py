@@ -323,7 +323,7 @@ class MarkerCheck(Node):
         b = math.degrees(math.atan2(f.y, f.x))
         if kind in ("straight", "brake"):
             x, need, plan, src = self.plan(kind, float(mc["throttles"][0]) if thr is None else thr)
-            p = start_problem(f.x, x, need, plan, src, float(mc["max_distance"]), mc)
+            p = start_problem(f.x, x, need, plan, src, float(mc["max_distance"]), mc, float(self.cfg["marker_size"]))
             if p:
                 out.append(p)
             if abs(b) > 15.0:

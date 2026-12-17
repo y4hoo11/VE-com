@@ -235,14 +235,32 @@ def plan_text(x: float, need: float, plan: StopPlan, speed_src: str) -> str:
     return (f"{plan.text()}（速さは{speed_src}）→ マーカーまで {x:.2f}m で止める。走り出しはマーカーまで {need:.2f}m 以上")
 
 
+MARKER_BOTTOM = 0.05     # マーカーの下辺の床からの高さ [m]（marker_z = これ + 一辺の半分）
+
+
+def bigger_marker(need: float, max_distance: float, marker_size: float) -> tuple[float, float, float]:
+    """need [m] から測れる、大きいマーカー。(一辺 [m]・使える距離 [m]・中心の高さ [m])。
+    同じ画素の大きさに映る距離は一辺に比例するので、使える距離も一辺に比例して延びる（25cm で 3.5m → 50cm で約 7m）。
+    一辺は 5cm きざみで切り上げる"""
+    size = up(marker_size * need / max(1e-6, max_distance), 0.05)
+    return size, max_distance * size / marker_size, MARKER_BOTTOM + size / 2.0
+
+
 def start_problem(marker_x: float, x: float, need: float, plan: StopPlan, speed_src: str, max_distance: float,
-                  mc: dict) -> str | None:
-    """まっすぐ・ブレーキの回を、今の所から走り出せない理由（無ければ None）"""
+                  mc: dict, marker_size: float = 0.25) -> str | None:
+    """まっすぐ・ブレーキの回を、今の所から走り出せない理由（無ければ None）。
+    走り出しに要る距離が、マーカーが使える距離より遠いときは走らせない（測る間・余裕を削って詰め込まない）。
+    そのときは、どの値をどう変えればよいかまで出す"""
     if need > max_distance:
-        return (f"安全ガードが減速を始める前に止めるにはマーカーまで {x:.2f}m で止める（{plan.text()}。速さは{speed_src}）。"
-                f"そこまでに加速 {float(mc['accel_s'])} 秒と測る {float(mc['measure_s'])} 秒を走るには、マーカーまで {need:.2f}m "
-                f"から走り出す必要があるが、マーカーが使える {max_distance:.1f}m より遠い。弱いスロットルにする"
-                "（いちばん弱いスロットルなら、これ以上は下げられない）か、大きいマーカーにして max_distance を延ばす")
+        size, dist, z = bigger_marker(need, max_distance, marker_size)
+        return (f"走り出しに要る距離 {need:.2f}m が、マーカーが使える距離（marker_check.max_distance）{max_distance:.1f}m より遠いので"
+                f"走らせない（{plan.text()}。速さは{speed_src}。マーカーまで {x:.2f}m で止めるには、そこまでに加速 "
+                f"{float(mc['accel_s'])} 秒と測る {float(mc['measure_s'])} 秒を走る必要がある）。"
+                f"大きいマーカーにすれば、使える距離は一辺に比例して延びる（一辺 {marker_size * 100:.0f}cm で "
+                f"{max_distance:.1f}m → 一辺 {marker_size * 2 * 100:.0f}cm で約 {max_distance * 2:.0f}m）。"
+                f"一辺 {size * 100:.0f}cm 以上のマーカーを下辺 {MARKER_BOTTOM * 100:.0f}cm で貼り、vision.yaml の marker_size: "
+                f"{size:.2f}・marker_check.max_distance: {dist:.1f}・marker_check.marker_z: {z:.3f}（貼る高さを変えたら中心の高さ）"
+                "に直す。マーカーは make_markers --size-mm で印刷する")
     if marker_x < need:
         return (f"マーカーまで {marker_x:.2f}m。{need:.2f}m 以上離す（マーカーまで {x:.2f}m で止めるため。{plan.text()}。"
                 f"速さは{speed_src}）")

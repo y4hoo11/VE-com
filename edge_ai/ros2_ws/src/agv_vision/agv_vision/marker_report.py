@@ -58,15 +58,30 @@ def load_runs(run_dir: str | Path) -> list[dict]:
     return runs
 
 
-def max_approach(samples: list[PoseSample], window_s: float = 0.5) -> float:
-    """記録の中で、マーカーで見た近づく速さのいちばん大きい値 [m/s]（安全ガードと同じ見方。測れなかった回にも使える）"""
-    return max([approach_speed(samples[:i + 1], window_s) for i in range(len(samples))] or [0.0])
+def steady_approach(run: dict) -> float:
+    """測れなかった回の速さの目安 [m/s]: 走り出しの加速（accel_s）より後の、マーカーで見た近づく速さの中央値。
+    窓の長さはその回の安全ガードの approach_window_s（0 なら 0.5 秒）。1 枚や 2 枚の見まちがいでは動かないよう、
+    いちばん大きい値ではなく中央値にする。画像の記録が足りなければ、止める所の計算の記録（guard.plan）の中央値"""
+    cfg = run.get("cfg") or {}
+    accel = float(cfg.get("accel_s", 0.7))
+    window = float(run_guard(cfg)[0]["approach_window_s"]) if cfg.get("speed_model") else 0.5
+    window = window if window > 0.0 else 0.5
+    samples = [PoseSample(*s) for s in run.get("samples", [])]
+    vals = [approach_speed(samples[:i + 1], window) for i in range(len(samples))
+            if samples and samples[i].t >= samples[0].t + accel]
+    vals = [v for v in vals if v > 0.0]
+    if not vals:
+        plan = [e for e in (run.get("guard") or {}).get("plan", []) if len(e) > 2]
+        vals = [float(e[2]) for e in plan if float(e[0]) >= float(plan[0][0]) + accel and float(e[2]) > 0.0]
+    return statistics.median(vals) if vals else 0.0
 
 
 def speed_evidence(base: str | Path) -> tuple[list[tuple[float, float]], str]:
     """走る前に速さを見積もるための、実機の記録（いちばん新しい日のもの。前の日でもよい）。
-    ([(実際に出したスロットル, 速さ)], 日付)。測れた回の速さ（区間ごと）に加えて、どの回でも（測れなかった回・ガードが
-    止めた回も）マーカーで見た近づく速さのいちばん大きい値と、止める所の計算の記録（guard.plan）の速さを使う。
+    ([(実際に出したスロットル, 速さ)], 日付)。1 回ごとに 1 つの頑丈な値にする:
+      - 速さを測れた回: 区間ごとの、直線を当てはめた本当の速さ（加速の分は除いてある）
+      - 測れなかった回（ガードが止めた・短すぎた）: 加速より後の、近づく速さの中央値（steady_approach）
+    回どうしは expected_speed が「いちばん速い回」を取る（走り出しが遠めになる側）。
     1 日目の最初の 1 回でも、前の日の記録から見積もれる（2026-12-18 から）。何も無ければ ([], "")"""
     days = sorted((p for p in Path(base).glob("[0-9]" * 8) if p.is_dir()), reverse=True)
     for d in days:
@@ -78,13 +93,13 @@ def speed_evidence(base: str | Path) -> tuple[list[tuple[float, float]], str]:
                 r = analyze(run)
             except Exception:       # 古い形・壊れた記録は見積もりに使わない
                 continue
-            ev += r.points
+            if r.points:
+                ev += r.points
+                continue
             thrs = [abs(float(x[0])) for x in run.get("drive", []) if abs(float(x[0])) > 0.0]
-            thr = max(thrs) if thrs else float(run.get("throttle", 0.0))
-            seen = [max_approach([PoseSample(*s) for s in run.get("samples", [])])]
-            seen += [float(e[2]) for e in (run.get("guard") or {}).get("plan", []) if len(e) > 2]
-            if max(seen) > 0.05:
-                ev.append((thr, max(seen)))
+            v = steady_approach(run)
+            if v > 0.05:
+                ev.append((max(thrs) if thrs else float(run.get("throttle", 0.0)), v))
         if ev:
             return ev, f"{d.name[:4]}-{d.name[4:6]}-{d.name[6:]}"
     return [], ""
