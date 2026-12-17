@@ -20,8 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .marker_fit import BrakeResult, PoseSample, Recommendation, TurnResult, brake_fit, recommend, straight_speed, turn_result
-from .marker_guard import (AUTOCAL_DEFAULTS, LIDAR_DELAY_S, down, guard_distances, guard_params, intervention_text,
-                           robot_yaml_values, up)
+from .marker_guard import (AUTOCAL_DEFAULTS, LIDAR_DELAY_S, down, guard_params, guard_straight, guard_uses_approach,
+                           intervention_text, robot_yaml_values, up)
 
 STALL = "STALL"
 STEER_ERR_MAX = 0.5      # 曲がる回の方向のずれ [度]。これより大きい回は、舵角のおすすめに使わない
@@ -101,6 +101,12 @@ class RunResult:
     brake: BrakeResult | None = None   # ブレーキの回: 当てはめた結果（2026-12-18 から）
     guard_hit: bool = False         # 安全ガードが途中で減速・停止させた（データはそのまま使う。理由は message に出す）
 
+    @property
+    def brake_ok(self) -> bool:
+        """ブレーキの回で、approach_latency_s・brake_decel のおすすめに使える（止まるまで見届けた・当てはめが範囲の端でない・
+        安全ガードが先に減速していない）"""
+        return self.brake is not None and self.brake.usable and not self.guard_hit
+
 
 def run_guard(cfg: dict) -> tuple[dict, dict, str]:
     """その回の安全ガードの値・自動補正の範囲・どこからの値か。記録に無い古い回は今の robot.yaml の値"""
@@ -155,6 +161,8 @@ def _analyze_brake(run: dict, samples: list[PoseSample], thr: float, note: str, 
            f"当てはめのずれ {b.rms * 100:.1f}cm。{why}）{note}")
     if not b.settled:
         msg += "\n    ※ 止まりきる前に記録が終わった（マーカーが見えなくなった・時間切れ）。止まるまでの距離は短めに出ている"
+    if b.edge:
+        msg += f"\n    ※ 当てはめが探す範囲の端に当たった（{b.edge}）。本当の値は範囲の外かもしれないので、ブレーキの値には使わない"
     return RunResult("brake", v is not None, thr, 0.0, speed=v, brake=b, message=msg)
 
 
@@ -205,21 +213,32 @@ def report_lines(cfg: dict, results: list[RunResult], vbats: list[float] | None 
     # ブレーキの回の、止める前の速さも使う（まっすぐ走っている間は同じ。2026-12-18 から）
     straight = [(r.throttle, r.speed) for r in results if r.ok and r.kind in ("straight", "brake") and r.speed]
     turns = [r for r in results if r.ok and r.kind == "turn"]
-    brakes = [r.brake for r in results if r.kind == "brake" and r.brake is not None and r.brake.settled]
+    # ブレーキの値（approach_latency_s・brake_decel）は、使える回だけから出す。使わない回も、理由をつけて見せる
+    brake_runs = [r for r in results if r.kind == "brake" and r.brake is not None]
+    brakes = [r.brake for r in brake_runs if r.brake_ok]
     out: list[str] = []
     for r in results:
         if r.stalled:
             out.append(f"※ {r.kind} の回で、スロットル {r.throttle:.3f} では動かなかった。min_throttle を上げるか相談する")
-    if not straight and not turns and not brakes:
+    if not straight and not turns and not brake_runs:
         return out + ["測れた回が無いので、おすすめの値は出せない"]
     out.append("=== 結果 ===")
     if vbats:
         out.append(f"  電池 {min(vbats):.2f}〜{max(vbats):.2f} V で測った（電池が減ると遅くなる）")
     for thr, v in straight:
         out.append(f"  まっすぐ  スロットル {thr:.3f} → 本当の速さ {v:.3f} m/s（今の換算 {old_gain * (thr - old_db):.3f} m/s）")
-    for b in brakes:
-        out.append(f"  ブレーキ  {b.speed:.2f} m/s から → 遅れ {b.delay:.2f} 秒・減速 {b.decel:.1f} m/s²・"
-                   f"止まるまで {b.distance:.2f}m")
+    for r in brake_runs:
+        b = r.brake
+        out.append(f"  ブレーキ  {b.speed:.2f} m/s から → 遅れ {b.delay:.2f} 秒・減速 {b.decel:.1f} m/s²・止まるまで {b.distance:.2f}m")
+        if r.guard_hit:
+            out.append(f"            ※ 安全ガードが先に減速したので、止める指令からのブレーキの値には使っていない（止める指令のときの速さ "
+                       f"{b.speed:.2f} m/s・遅れ {b.delay:.2f} 秒・減速 {b.decel:.1f} m/s² は、ガードが減速させたあとの値。理由は回ごとの行）")
+        elif not b.settled:
+            out.append("            ※ 止まりきる前に記録が終わったので、ブレーキの値には使っていない")
+        elif b.edge:
+            out.append(f"            ※ 当てはめが探す範囲の端に当たった（{b.edge}）ので、ブレーキの値には使っていない")
+    if brake_runs and not brakes:
+        out.append("  ※ ブレーキの値に使える回が無いので、approach_latency_s・brake_decel のおすすめは出さない。測り直す")
     n_hit = sum(1 for r in results if r.guard_hit)
     if n_hit:
         out.append(f"  ※ {n_hit} 回は安全ガードが途中で減速・停止させた。その回のデータもそのまま使っている（理由は回ごとの行）。"
@@ -358,12 +377,13 @@ def consistency_lines(cfg: dict, rec: Recommendation, straight: list[tuple[float
     for label, v, thr in (("いちばん遅い", floor_real, floor_thr), ("巡航", rec.cruise_speed, cruise_thr)):
         if v <= 0:
             continue
-        stop_d, slow_d, _ = guard_distances(p, thr, 0.0, v)
+        stop_d, slow_d, _ = guard_straight(p, thr, v)     # approach_window_s が 0 なら、本物と同じく近づく速さを使わない
+        basis = " LiDAR の近づく速さから" if guard_uses_approach(p) else "（approach_window_s が 0 なので、近づく速さを使わずに）"
         stop_gain = float(p["stop_distance"]) + float(p["speed_gain"]) * thr
         brake = v * lat_m + v * v / (2.0 * dec_m)
         left, left_gain = stop_d - brake, stop_gain - brake
         ok = left >= float(p["stop_distance"]) - 0.05 and brake_rec is not None
-        out.append(f"  {_mark(ok)} 止まる距離（{label} {v:.2f} m/s）: 止まるのに要るのは {brake:.2f}m。安全ガードは LiDAR の近づく速さから"
+        out.append(f"  {_mark(ok)} 止まる距離（{label} {v:.2f} m/s）: 止まるのに要るのは {brake:.2f}m。安全ガードは{basis}"
                    f"前端から {stop_d:.2f}m で止め、物まで {left:.2f}m 残る" + ("（ぶつかる）" if left < 0 else "")
                    + f"。減速を始めるのは {slow_d:.2f}m" + ("" if brake_rec else "（ブレーキが未測定）"))
         ok = left_gain >= 0.0

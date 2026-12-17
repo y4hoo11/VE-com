@@ -36,6 +36,33 @@ AUTOCAL_DEFAULTS = {"scale_min": 0.3, "scale_max": 4.0}
 LIDAR_DELAY_S = 0.13      # LiDAR の 1 回転ぶんの遅れ [s]（robot.yaml の approach_latency_s の説明と同じ）
 
 
+def guard_uses_approach(p: dict) -> bool:
+    """安全ガードが近づく速さを使うか（approach_window_s が 0 以下なら使わない。SafetyGuard.approach_speed が 0 を返す）"""
+    return float(p.get("approach_window_s", GUARD_DEFAULTS["approach_window_s"])) > 0.0
+
+
+def guard_straight(p: dict, throttle: float, speed: float) -> tuple[float, float, float]:
+    """まっすぐ近づくときの、安全ガードの (止まる距離, 減速を始める距離, k_curve)。本物のガードと同じく、
+    approach_window_s が 0 以下なら近づく速さは足さない（2026-12-18 から）"""
+    return guard_distances(p, throttle, 0.0, speed if guard_uses_approach(p) else 0.0)
+
+
+GUARD_LATE_S = 0.3   # 止める指令のあと、この秒数までに届いた安全ガードの状態も「止める前」とみなす（届くまでの遅れの分）
+
+
+def guard_hit_before(safety_log: list, stop_sent: float | None, late_s: float = GUARD_LATE_S) -> tuple[bool, str]:
+    """止める指令より前に、安全ガードが減速・停止させたか。(させた, どう見たか)。
+    safety_log: [この PC で受け取った時刻, 状態, ...]。agv/safety は通信の遅れの分だけ遅れて届くので、
+    止める指令の late_s 秒後までに受け取った状態も入れる（止める指令が届いたあとは、ガードは CLEAR を返すので、
+    この間の SLOW・HOLD は止める前のもの）"""
+    if stop_sent is None:
+        drove, how = safety_log, "走っている間に受け取った安全ガードの状態"
+    else:
+        drove = [e for e in safety_log if float(e[0]) <= float(stop_sent) + late_s]
+        how = f"止める指令の {late_s} 秒後までに受け取った安全ガードの状態（届くまでの遅れの分）"
+    return any(e[1] not in ("CLEAR", "NO_COMMAND", "") for e in drove), how
+
+
 def guard_params(safety: dict | None = None, length: float | None = None, live: dict | None = None) -> dict:
     """距離の計算に使う値。live（ラズパイが agv/safety に載せた今の値）があればそれ、無ければ robot.yaml の safety"""
     p = dict(GUARD_DEFAULTS)
@@ -107,7 +134,7 @@ def plan_stop(p: dict, throttle: float, speed: float, cam_x: float, margin: floa
               floor_x: float = 0.0) -> StopPlan:
     """安全ガードが減速を始める前に止める所。減速を始める距離 + margin + 速さ × lookahead_s
     （画像は 0.2 秒ごとにしか来ない・止める指令が届くまでの遅れの間に進む分）。floor_x より近くにはしない"""
-    stop_d, slow_d, _ = guard_distances(p, throttle, 0.0, speed)
+    stop_d, slow_d, _ = guard_straight(p, throttle, speed)
     gap = slow_d + margin + speed * lookahead_s
     x = max(floor_x, marker_x_at(gap, cam_x, p["half_length"]))
     return StopPlan(speed, throttle, stop_d, slow_d, front_gap(x, cam_x, p["half_length"]), x)
@@ -154,7 +181,7 @@ def intervention_text(run: dict, p: dict, cam_x: float, source: str) -> str:
     last = samples[-1]
     appr = approach_speed(samples, float(p["approach_window_s"]))
     thr = max([float(d[0]) for d in run.get("drive", []) if abs(float(d[0])) > 0] or [float(run["throttle"])])
-    stop_d, slow_d, _ = guard_distances(p, thr, 0.0, appr)
+    stop_d, slow_d, _ = guard_straight(p, thr, appr)
     gap = front_gap(last.x, cam_x, p["half_length"])
     # 画像は 0.2 秒ごとなので、ガードが変わったのは最後の画像から次の画像までのあいだ
     dt = (samples[-1].t - samples[0].t) / (len(samples) - 1) if len(samples) > 1 else 0.2

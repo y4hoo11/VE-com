@@ -251,6 +251,12 @@ class BrakeResult:
     stop_time: float        # 止める指令から止まるまで [s]（当てはめた値）
     rms: float              # 当てはめたあとのずれ [m]
     settled: bool           # 止まったのを見届けた（最後に still_s 秒動いていない）
+    edge: str = ""          # 当てはめが探す範囲の端に当たった（信用できない）ときの説明。"" なら端ではない
+
+    @property
+    def usable(self) -> bool:
+        """おすすめの値に使える（止まるまで見届けて、当てはめが範囲の端に当たっていない）"""
+        return self.settled and not self.edge
 
 
 def _along(samples: list[PoseSample], ref: list[PoseSample]) -> np.ndarray:
@@ -277,7 +283,8 @@ def brake_fit(samples: list[PoseSample], t_stop: float, skip_s: float = 0.7, pre
               still_s: float = 0.4, still_move: float = 0.02) -> BrakeResult | None:
     """止める指令（カメラの時計で t_stop）の前後の記録から、ブレーキの効き方を出す。
     前: 止める指令の前 pre_s 秒（走り出しの skip_s 秒は使わない）に直線を当てはめて、そのときの位置と速さ。
-    後: 遅れ（0〜1 秒・0.01 秒きざみ）と減速（0.2〜12 m/s²・0.05 きざみ）の組を全部試し、いちばん合う組（最小二乗）。
+    後: 遅れ（0〜2 秒・0.01 秒きざみ）と減速（0.2〜12 m/s²・0.05 きざみ）の組を全部試し、いちばん合う組（最小二乗）。
+    いちばん合う組が範囲の端（遅れ 0 か 2 秒近く・減速 0.2 か 12 近く）なら、本当の値は範囲の外かもしれないので edge に書く。
     止める指令の前が 2 枚・後が 3 枚に足りない・止める前にほとんど動いていなければ None"""
     if not samples:
         return None
@@ -294,15 +301,31 @@ def brake_fit(samples: list[PoseSample], t_stop: float, skip_s: float = 0.7, pre
         return None
     s_post = _along(post, ref) - s0
     u = np.array([s.t for s in post]) - t_stop
-    tau = np.arange(0.0, 1.0, 0.01)
+    tau = np.arange(0.0, 2.0, 0.01)
     a = np.arange(0.2, 12.0, 0.05)
     err = ((_brake_model(u, v0, tau, a) - s_post[None, None, :]) ** 2).mean(axis=2)
     i, j = np.unravel_index(int(np.argmin(err)), err.shape)
     d_tau, d_a = float(tau[i]), float(a[j])
+    edges = []
+    if i == 0 or i == len(tau) - 1:
+        edges.append(f"遅れが探す範囲（{tau[0]:.0f}〜{tau[-1]:.2f} 秒）の端 {d_tau:.2f} 秒")
+    if j == 0 or j == len(a) - 1:
+        edges.append(f"減速が探す範囲（{a[0]:.1f}〜{a[-1]:.2f} m/s²）の端 {d_a:.2f} m/s²")
     tail = s_post[u >= u[-1] - still_s]
     settled = u[-1] > still_s and len(tail) >= 2 and float(tail.max() - tail.min()) < still_move
     dist = float(tail.mean()) if settled else float(s_post[-1])
     coast = dist - v0 * d_tau
     return BrakeResult(speed=v0, delay=d_tau, decel=d_a, distance=dist,
                        decel_from_dist=v0 * v0 / (2.0 * coast) if coast > 0.01 else float("inf"),
-                       stop_time=d_tau + v0 / d_a, rms=math.sqrt(float(err[i, j])), settled=settled)
+                       stop_time=d_tau + v0 / d_a, rms=math.sqrt(float(err[i, j])), settled=settled,
+                       edge="・".join(edges))
+
+
+def brake_still(post: list[PoseSample], still_s: float, min_move: float, min_frames: int = 4) -> bool:
+    """止める指令のあと、車が止まったか。is_stalled は見る間に 4 枚以上の画像が要るので、見る間を
+    「still_s」と「画像の間（中央値）× (min_frames + 0.5)」の長いほうにする（5 枚/秒で画像の間がぶれても 4 枚入るように）"""
+    if len(post) < min_frames:
+        return False
+    dt = float(np.median(np.diff([s.t for s in post])))
+    window = max(still_s, dt * (min_frames + 0.5))
+    return post[-1].t - post[0].t >= window and is_stalled(post, window, min_move)

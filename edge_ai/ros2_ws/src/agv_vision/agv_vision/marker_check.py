@@ -67,8 +67,9 @@ from agv_main.drive_model import SpeedModel
 from agv_main.ros_utils import LATCHED, SENSOR, declare_tree
 
 from .aruco_core import ArucoLocalizer, MarkerDef
-from .marker_fit import PoseSample, is_stalled
-from .marker_guard import GUARD_DEFAULTS, approach_speed, expected_speed, guard_params, plan_text, run_plan, start_problem
+from .marker_fit import PoseSample, brake_still, is_stalled
+from .marker_guard import (GUARD_DEFAULTS, approach_speed, expected_speed, guard_hit_before, guard_params, plan_text, run_plan,
+                           start_problem)
 from .marker_report import STALL, RunResult, analyze, load_runs, report_dir, report_lines, save_run
 
 OUT_DIR = "/workspace/ros2_ws/marker_runs"
@@ -112,7 +113,7 @@ DEFAULTS = {
         # ブレーキの回（2026-12-18 から）
         "brake_throttles": [0.10],      # 聞きながら測るときのスロットル
         "brake_record_s": 3.0,          # 止める指令のあと、最長この秒数だけ記録を続ける
-        "brake_still_s": 0.6,           # この秒数動かなければ（stall_move）止まったとみなす
+        "brake_still_s": 0.8,           # この秒数動かなければ（stall_move）止まったとみなす（画像が 4 枚以上入る長さ。marker_fit.brake_still）
         "brake_min_decel": 0.5,         # ブレーキが思ったより効かなくても（この減速 [m/s²]・この遅れ [s]）、壁まで
         "brake_max_latency_s": 0.5,     # stop_distance が残る所で止める指令を送る
         "out_dir": OUT_DIR,             # 測った回を残すフォルダ（この下に日付のフォルダを作る）
@@ -429,11 +430,10 @@ class MarkerCheck(Node):
             safety_log = [[round(e[0], 3)] + list(e[1:]) for e in (self.rec_safety or [])]
             self.last_out = self.rec_out or []
             self.rec_front = self.rec_drive = self.rec_out = self.rec_recv = self.rec_safety = None
-        drove = [e for e in safety_log if stop_sent is None or e[0] <= stop_sent]
+        hit, hit_how = guard_hit_before(safety_log, stop_sent)
         out["guard"] = {"source": src, "params": p, "margin": float(mc["guard_margin"]),
                         "lookahead_s": float(mc["guard_lookahead_s"]), "stop_x": stop_x, "plan": log,
-                        "safety_log": safety_log,
-                        "hit": any(e[1] not in ("CLEAR", "NO_COMMAND", "") for e in drove)}
+                        "safety_log": safety_log, "hit": hit, "hit_method": hit_how}
         if stop_sent is not None:
             out["stop_sent"] = round(stop_sent, 4)
         return out
@@ -450,8 +450,7 @@ class MarkerCheck(Node):
                 post = list((self.rec_front or [])[n0:])
             if not self.visible():
                 return "止める指令のあと、止まる前にマーカーが見えなくなった"
-            still = float(mc["brake_still_s"])
-            if time.time() - t1 > still and is_stalled(post, still, float(mc["stall_move"])):
+            if brake_still(post, float(mc["brake_still_s"]), float(mc["stall_move"])):
                 return f"止める指令のあと、止まるまで記録した（{time.time() - t1:.1f} 秒）"
         return f"止める指令のあと {float(mc['brake_record_s']):.0f} 秒たっても止まりきらなかった"
 
@@ -534,7 +533,8 @@ def main(args=None):
 
 
 def _once(node: MarkerCheck, cmd: str, nums: list[float]) -> int:
-    """1 回だけ測る（または様子を見る）。終わりの値: 0 測れた / 1 測れなかった / 2 走らなかった / 3 動かなかった"""
+    """1 回だけ測る（または様子を見る）。終わりの値: 0 測れた / 1 測れなかった / 2 走らなかった / 3 動かなかった。
+    brake は、ブレーキの値に使える回が測れたときだけ 0（止まりきらない・当てはめが範囲の端・ガードが先に減速した なら 1）"""
     mc, sm = node.cfg["marker_check"], node.cfg["speed_model"]
     floor_thr, max_thr = float(sm["min_throttle"]), float(mc["max_throttle"])
     node.wait_ready(float(mc["ready_wait_s"]))
@@ -586,6 +586,8 @@ def _once(node: MarkerCheck, cmd: str, nums: list[float]) -> int:
     print(f"→ {res.message}\n記録: {path}")
     if res.stalled:
         return 3
+    if res.kind == "brake" and not res.brake_ok:     # ブレーキの値に使えない回（測れなかった・ガードが先に減速した など）
+        return 1
     return 0 if res.ok else 1
 
 
@@ -620,7 +622,7 @@ def _interactive(node: MarkerCheck) -> None:
             res, path = node.measure(kind, thr, steer)
             print(f"  → {res.message}（記録: {path.name}）")
             results.append(res)
-            done = res.ok and (res.kind != "brake" or res.brake is not None)   # ブレーキの回は、ブレーキまで測れたら次へ
+            done = res.ok and (res.kind != "brake" or res.brake_ok)   # ブレーキの回は、ブレーキの値に使える回が測れたら次へ
             if done or res.stalled or (res.turn is not None and not res.turn.direction_ok):
                 return ""
 

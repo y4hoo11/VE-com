@@ -17,9 +17,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agv_main"))
 
-from agv_vision.marker_fit import PoseSample, brake_fit  # noqa: E402
-from agv_vision.marker_guard import (GUARD_DEFAULTS, approach_speed, expected_speed, front_gap, guard_params,  # noqa: E402
-                                     marker_x_at, plan_stop, plan_text, robot_yaml_values, run_plan, start_problem)
+from agv_vision.marker_fit import PoseSample, brake_fit, brake_still, is_stalled  # noqa: E402
+from agv_vision.marker_guard import (GUARD_DEFAULTS, approach_speed, expected_speed, front_gap, guard_hit_before,  # noqa: E402
+                                     guard_params, marker_x_at, plan_stop, plan_text, robot_yaml_values, run_plan, start_problem)
 from agv_vision.marker_report import analyze, recommend_brake, report_dir, save_run  # noqa: E402
 from test_marker_report import CFG  # noqa: E402
 
@@ -187,3 +187,63 @@ class TestRealRuns:
         assert "ブレーキはまだ測っていない" in sec
         with capsys.disabled():
             print("\n[2026-12-17 の 3 回の report]\n" + text)
+
+
+class TestReviewFixes:
+    """2026-12-18 のレビューの指摘"""
+
+    def test_guard_hit_brake_is_shown_but_not_used(self, tmp_path):
+        """安全ガードが先に減速したブレーキの回: 回は見せるが、approach_latency_s・brake_decel には使わない"""
+        run = brake_run()
+        run["why"] = "安全ガードが SLOW になった（前方障害物で減速 1.70m）。止める指令のあと、止まるまで記録した"
+        save_run(tmp_path, run)
+        text = "\n".join(report_dir(tmp_path))
+        assert "ブレーキ  " in text and "安全ガードが先に減速したので、止める指令からのブレーキの値には使っていない" in text
+        assert "安全ガード: 最後の画像で" in text
+        assert "safety.brake_decel:" not in text and "おすすめは出さない" in text
+        assert not analyze(run).brake_ok
+
+    def test_window_zero_mirrors_the_guard(self, tmp_path):
+        """approach_window_s が 0 なら、本物のガードは近づく速さを使わない → 止まる距離が短くなり、ぶつかると出る"""
+        p0 = dict(P, approach_window_s=0.0)
+        assert plan_stop(p0, 0.093, 1.0, CAM_X, 0.0, 0.0).slow_d == pytest.approx(1.2 + 0.8 * 0.093)
+        for f in FIX.glob("*.json"):
+            run = json.loads(f.read_text(encoding="utf-8"))
+            run["cfg"]["safety"] = p0
+            (tmp_path / f.name).write_text(json.dumps(run), encoding="utf-8")
+        text = "\n".join(report_dir(tmp_path))
+        line = next(s for s in text.splitlines() if "止まる距離（いちばん遅い" in s)
+        assert line.startswith("  要確認") and "approach_window_s が 0" in line and "ぶつかる" in line
+        assert "前端から 0.52m で止め" in line
+
+    def test_edge_of_grid_is_flagged(self, tmp_path):
+        b = brake_fit(brake_samples(delay=0.0, noise=0.0), 101.8)
+        assert b.edge and "遅れ" in b.edge and not b.usable
+        b = brake_fit(brake_samples(decel=0.1, noise=0.0), 101.8)
+        assert "減速" in b.edge and not b.usable
+        run = brake_run(decel=0.1)
+        r = analyze(run)
+        assert "範囲の端" in r.message and not r.brake_ok
+        save_run(tmp_path, run)
+        text = "\n".join(report_dir(tmp_path))
+        assert "ブレーキの値には使っていない" in text and "safety.brake_decel:" not in text
+
+    def test_still_with_jittered_5fps(self):
+        """5 枚/秒で画像の間が ±0.04 秒ぶれても、止まっていれば止まったと分かる（0.6 秒だと 3 枚しか入らないことがある）"""
+        rng = np.random.default_rng(5)
+        t = 100.0 + np.cumsum(0.2 + rng.uniform(-0.04, 0.04, 12))
+        still = [PoseSample(float(ti), 2.0 + rng.normal(0, 0.003), 0.0) for ti in t]
+        moving = [PoseSample(float(ti), 2.0 - 0.3 * (ti - t[0]), 0.0) for ti in t]
+        assert brake_still(still, 0.6, 0.03)
+        assert not brake_still(moving, 0.6, 0.03)
+        # 前のやり方（0.6 秒の窓に 4 枚要る）では、止まっているのに見落とすことがある
+        assert not all(is_stalled(still[:k], 0.6, 0.03) for k in range(5, len(still) + 1))
+        assert all(brake_still(still[:k], 0.6, 0.03) for k in range(6, len(still) + 1))
+
+    def test_guard_state_arriving_late(self):
+        """止める指令の直前にガードが減速させ、その知らせが止める指令のあとに届いても見落とさない"""
+        log = [[10.0, "CLEAR", ""], [10.95, "CLEAR", ""], [11.2, "SLOW", "前方障害物で減速 1.70m"]]
+        hit, how = guard_hit_before(log, 11.0)
+        assert hit and "0.3 秒後まで" in how
+        assert not guard_hit_before([[10.0, "CLEAR", ""], [11.5, "SLOW", ""]], 11.0)[0]
+        assert guard_hit_before([[10.0, "HOLD", ""]], None)[0]
