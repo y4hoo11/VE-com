@@ -7,7 +7,8 @@
 #    bash edge_ai/scripts/send_robot_image.sh                    # 作る → 送る → ラズパイで起動し直す
 #    bash edge_ai/scripts/send_robot_image.sh pi@192.168.1.50    # 名前で見つからないとき（PI=... でもよい）
 #    MODE=measure bash edge_ai/scripts/send_robot_image.sh       # 起動し直すとき measure で（実機を測るとき）
-#    SKIP_BUILD=1 bash edge_ai/scripts/send_robot_image.sh       # 作り直さず、前に作ったファイルを送る（途中で切れたとき）
+#    SKIP_BUILD=1 bash edge_ai/scripts/send_robot_image.sh       # 作り直さず、前に作ったファイルを送る（材料が変わっていても）
+#    FORCE_BUILD=1 bash edge_ai/scripts/send_robot_image.sh      # 材料が同じでも作り直す
 #    NO_START=1 bash edge_ai/scripts/send_robot_image.sh         # 送って読み込むだけ。起動し直さない
 #
 #  なぜ要るか:
@@ -17,7 +18,8 @@
 #
 #  やること:
 #    1. PC1 で arm64（ラズパイ用）のイメージを作る（docker-compose.robot.yml と同じ Dockerfile・フォルダ）
-#    2. ファイルを 50MB ずつに分けて scp で送る（Wi-Fi が切れても、もう一度実行すれば続きから送る）
+#    2. ファイルを 50MB ずつに分けて scp で送る（Wi-Fi が切れても、もう一度実行すれば続きから送る。
+#       材料の edge_ai/docker が前と同じなら、作り直さずに前のファイルを使うので、届いた分は送り直さない）
 #    3. ラズパイで docker load して、start_robot.sh を「作り直さない」設定（NO_BUILD=1）で起動し直す
 #
 #  ※ ROS のプログラム（edge_ai/ros2_ws）はイメージに入っていない。ラズパイの git の中身がそのまま使われる。
@@ -64,9 +66,31 @@ ok "arm64（ラズパイ用）のイメージが作れます"
 COMMIT="$(git rev-parse HEAD)"
 DOCKER_TREE="$(git rev-parse HEAD:edge_ai/docker)"   # イメージの材料（edge_ai/docker）の中身を表す値
 info "PC1 の commit: ${COMMIT:0:7}  （$(git log -1 --format=%s | cut -c1-60)）"
+DIRTY=0
 if [ -n "$(git status --porcelain -- edge_ai/docker)" ]; then
+  DIRTY=1
   info "※ PC1 の edge_ai/docker に commit していない変更があります。それも入れたイメージになります:"
   git status --short -- edge_ai/docker | sed 's/^/        /'
+fi
+
+# 前に作ったファイルを使うか決める。使うときは、比べる commit・材料も、そのファイルを作ったときのものにする
+mkdir -p "$WORK_DIR"
+TAR="$WORK_DIR/robot-arm64.tar"
+META="$TAR.meta"                             # 作ったときの commit と材料（edge_ai/docker）の値
+meta() { sed -n "s/^$1=//p" "$META" 2>/dev/null; }
+REUSE=0
+if [ "${SKIP_BUILD:-0}" = "1" ]; then
+  [ -f "$TAR" ] && [ -f "$META" ] || die "前に作ったファイルがありません: $TAR" "SKIP_BUILD=1 を外して実行してください"
+  REUSE=1
+elif [ "${FORCE_BUILD:-0}" != "1" ] && [ "$DIRTY" = "0" ] && [ -f "$TAR" ] && [ "$(meta TREE)" = "$DOCKER_TREE" ]; then
+  # 材料が同じなら作り直さない（作り直すとファイルが変わり、ラズパイに届いた分を最初から送り直すことになるため）
+  REUSE=1
+  info "前に作ったファイルと材料（edge_ai/docker）が同じなので、作り直さずに使います（作り直すなら FORCE_BUILD=1）"
+fi
+if [ "$REUSE" = "1" ]; then
+  COMMIT="$(meta COMMIT)"
+  DOCKER_TREE="$(meta TREE)"
+  info "送るイメージを作ったときの commit: ${COMMIT:0:7}"
 fi
 
 # ラズパイの commit とくらべる（つながらなければ、送る前にもう一度確かめる）
@@ -102,11 +126,8 @@ else
 fi
 
 # ---- 1. イメージを作る ----
-mkdir -p "$WORK_DIR"
-TAR="$WORK_DIR/robot-arm64.tar"
 step "1. arm64 のイメージを作る（$IMAGE）"
-if [ "${SKIP_BUILD:-0}" = "1" ]; then
-  [ -f "$TAR" ] || die "前に作ったファイルがありません: $TAR" "SKIP_BUILD=1 を外して実行してください"
+if [ "$REUSE" = "1" ]; then
   info "作り直さず、前に作ったファイルを使います（$(date -r "$TAR" '+%Y-%m-%d %H:%M') に作ったもの）"
 else
   info "初めては数十分かかることがあります（PC1 で arm64 をまねて動かすため遅い）。2回目からは変わったところだけ作り直すので速い"
@@ -127,6 +148,7 @@ else
         "apt-get で止まったときは、少し待ってから実行し直す（ほとんどはネットワークの一時的な失敗）"
   fi
   mv -f "$TAR.tmp" "$TAR"
+  printf 'COMMIT=%s\nTREE=%s\n' "$COMMIT" "$DOCKER_TREE" > "$META"
   ok "作りました（$(( ($(date +%s) - START) / 60 )) 分）"
 fi
 SIZE_MB=$(( $(stat -c %s "$TAR") / 1024 / 1024 ))
@@ -138,8 +160,13 @@ PART_DIR="$WORK_DIR/parts-${SUM:0:12}"
 if [ ! -f "$PART_DIR/SHA256SUMS" ]; then
   rm -rf "$WORK_DIR"/parts-*
   mkdir -p "$PART_DIR"
-  split -b "$PART_SIZE" -d -a 3 "$TAR" "$PART_DIR/part."
-  (cd "$PART_DIR" && sha256sum part.* | sed "s/ \*/  /" > SHA256SUMS)   # Git Bash は名前の前に * を付けるので取る
+  # 一覧（SHA256SUMS）は、分けて値を出し終えてから置く。途中で止まったときに、足りない一覧が残らないように
+  if ! split -b "$PART_SIZE" -d -a 3 "$TAR" "$PART_DIR/part." \
+     || ! (cd "$PART_DIR" && sha256sum part.* | sed "s/ \*/  /" > SHA256SUMS.tmp); then   # Git Bash は名前の前に * を付けるので取る
+    rm -rf "$PART_DIR"
+    die "ファイルを分けられませんでした（PC1 の空きを確かめる: $WORK_DIR）"
+  fi
+  mv -f "$PART_DIR/SHA256SUMS.tmp" "$PART_DIR/SHA256SUMS"
 fi
 NPARTS=$(wc -l < "$PART_DIR/SHA256SUMS")
 

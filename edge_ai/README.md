@@ -144,13 +144,13 @@ cd /c/ve-con/VE-con                                     # PC1 のリポジトリ
 bash edge_ai/scripts/send_robot_image.sh                # 作る → 送る → ラズパイで起動し直す
 bash edge_ai/scripts/send_robot_image.sh pi@192.168.1.50   # 名前で見つからないとき
 MODE=measure bash edge_ai/scripts/send_robot_image.sh   # 起動し直すとき measure で
-SKIP_BUILD=1 bash edge_ai/scripts/send_robot_image.sh   # 送る途中で切れたとき（作り直さず、続きから送る）
+SKIP_BUILD=1 bash edge_ai/scripts/send_robot_image.sh   # 前に作ったファイルを、材料が変わっていてもそのまま送る
 ```
 
 - 先に PC1 とラズパイの commit をそろえる（ラズパイで `git pull`）。ROS のプログラム（`ros2_ws`）はイメージに入っておらず、
   ラズパイの git の中身で動くため。イメージの材料（`edge_ai/docker`）がちがうときは、スクリプトが止まって知らせる
 - 初めては数十分かかることがある（PC1 で arm64 をまねて作るため）。2回目からは変わったところだけ作り直す
-- ファイルは 50MB ずつに分けて送る。Wi-Fi が切れても `SKIP_BUILD=1` で続きから送れる
+- ファイルは 50MB ずつに分けて送る。Wi-Fi が切れても、もう一度実行すれば続きから送る（材料の `edge_ai/docker` が前と同じなら作り直さないので、届いた分は送り直さない。作り直すときは `FORCE_BUILD=1`）
 - ラズパイでは `NO_BUILD=1 bash edge_ai/scripts/start_robot.sh` で起動する（作り直さない）。
   あとで引数なしの `start_robot.sh` を実行すると、ラズパイで作り直そうとするので注意
 - 古いイメージはラズパイで `docker image prune` を実行すると消える
