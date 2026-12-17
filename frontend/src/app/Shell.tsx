@@ -1,7 +1,7 @@
 // どの画面にも出るもの：ヘッダー・異常のお知らせ帯・ポップオーバー・トースト
 import { useEffect, type MouseEvent } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { ERR, wpByName } from '../shared/store/data';
+import { countOpenTasksAt, ERR, wpByName } from '../shared/store/data';
 import {
   askClear,
   closePop,
@@ -356,7 +356,7 @@ function WpPop({ name }: { name: string }) {
   const s = useStore();
   const w = wpByName(name);
   if (!w) return null;
-  const n = s.tasks.filter((t) => (t.start === name || t.target === name) && ['PENDING', 'ASSIGNED', 'IN_PROGRESS'].includes(t.status)).length;
+  const n = countOpenTasksAt(w, s.tasks);
   return (
     <div className="space-y-1.5">
       <div className="font-bold">
