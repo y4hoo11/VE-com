@@ -81,7 +81,7 @@ export function waitingText(r: AutoWaitingReason): string {
     case 'OUTSIDE_OPERATING_HOURS':
       return `稼働時間帯（${r.hours}）の外です`;
     case 'BROKER_DISCONNECTED':
-      return 'MQTTブローカーにつながっていないため待っています';
+      return '車両との通信網につながっていないため待っています';
     case 'REPLANNING':
       return '割り当てを決め直しています';
     case 'ASSIGN_FAILED':
