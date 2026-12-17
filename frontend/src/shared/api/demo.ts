@@ -131,6 +131,20 @@ function makeTask(title: string, start: string, target: string, priority: number
     histories: [{ status: 'PENDING', note: 'タスクを作りました（操作: demo）', timestamp: iso(createdAt) }],
   };
 }
+// 一覧の ?view=active・?view=done を、運行管理システム（backend の taskQueries.ts）にならって絞る。
+// デモの取り消しは終わった日時を入れないので、そのときは最後の履歴の日時で並べる
+const OPEN: TStatus[] = ['PENDING', 'ASSIGNED', 'IN_PROGRESS'];
+const finishedAt = (t: DemoTask) => t.completedAt ?? t.histories[0]?.timestamp ?? '';
+function listTasks(view: unknown): DemoTask[] {
+  if (view === 'active') return tasks.filter((t) => OPEN.includes(t.status));
+  if (view === 'done') {
+    return tasks
+      .filter((t) => !OPEN.includes(t.status))
+      .sort((a, b) => finishedAt(b).localeCompare(finishedAt(a)))
+      .slice(0, 100);
+  }
+  return tasks;
+}
 function setTaskStatus(t: DemoTask, status: TStatus, note: string) {
   t.status = status;
   t.histories.unshift({ status, note, timestamp: iso() });
@@ -1075,7 +1089,7 @@ function route(method: string, path: string, params: Record<string, unknown>, bo
       return ok(vehicleJson(v));
     }
     case 'GET /tasks':
-      return ok(tasks.map((t) => ({ ...t, autoDispatchNote: t.status === 'PENDING' ? (autoNotes.get(t.id) ?? null) : null })));
+      return ok(listTasks(params.view).map((t) => ({ ...t, autoDispatchNote: t.status === 'PENDING' ? (autoNotes.get(t.id) ?? null) : null })));
     case 'GET /tasks/:id': {
       const t = tasks.find((x) => x.id === id);
       return t ? ok(t) : fail(404, 'タスクが見つかりません');
