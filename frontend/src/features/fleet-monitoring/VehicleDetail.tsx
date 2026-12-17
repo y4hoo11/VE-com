@@ -8,7 +8,7 @@ import { VehiclePanel } from './Drawer';
 import { Camera } from './Camera';
 import { MapView } from '../map/MapView';
 import { SonarView } from './SonarView';
-import { DRIVE_SEND_MS, LINEAR_DEFAULT, LINEAR_MAX, LINEAR_MIN, LINEAR_STEP, TURN_DEFAULT, TURN_SPEEDS, clampLinear, driveVelocity, type DriveKey } from './manualDriveSpeed';
+import { DRIVE_SEND_MS, LINEAR_DEFAULT, LINEAR_MAX, LINEAR_MIN, LINEAR_STEP, clampLinear, driveVelocity, turnSpeedFor, type DriveKey } from './manualDriveSpeed';
 import { Btn, Card, LvChip, Tag, VChip } from '../../shared/ui/ui';
 import { cx, fmtT } from '../../shared/ui/uiUtils';
 
@@ -174,7 +174,7 @@ function driveLabel(linear: number) {
   if (linear === 0) return { arrow: '■', text: '停止' };
   return linear > 0 ? { arrow: '↑', text: '前進' } : { arrow: '↓', text: '後退' };
 }
-// 前後の速さはスライダー、曲がる速さは3段階（manualDriveSpeed.ts。REMOTE-031・071）
+// 前後の速さはスライダーで選び、曲がる速さは前後の速さから決める（manualDriveSpeed.ts。REMOTE-031・071）
 
 // 自動で戻る異常（自己位置を見失った・障害物で進めないなど。SAFETY-020）は、手で動かして立て直せるよう、操縦は許す
 
@@ -194,17 +194,16 @@ function useManualDrive(v: Vehicle) {
   const [armed, setArmed] = useState(false);
   const [keys, setKeys] = useState<Set<DriveKey>>(new Set());
   const [linear, setLinear] = useState(LINEAR_DEFAULT);
-  const [turn, setTurn] = useState(TURN_DEFAULT);
   const reason = whyCannotDrive(v);
   const active = armed && !reason; // 車両が止められない状態になったら、操縦も自動で終わる
 
   // 送信ループから最新の値を読むための入れ物
   const keysRef = useRef(keys);
-  const speedRef = useRef({ linear, angular: TURN_SPEEDS[turn].angular });
+  const speedRef = useRef({ linear, angular: turnSpeedFor(linear) });
   const movingRef = useRef(false);
   useEffect(() => {
     keysRef.current = keys;
-    speedRef.current = { linear, angular: TURN_SPEEDS[turn].angular };
+    speedRef.current = { linear, angular: turnSpeedFor(linear) };
   });
 
   useEffect(() => {
@@ -275,8 +274,8 @@ function useManualDrive(v: Vehicle) {
 
   const shown = active ? keys : new Set<DriveKey>();
   // いま送っている指令（HUD のメーターとバーに出す）
-  const cmd = driveVelocity(shown, linear, TURN_SPEEDS[turn].angular);
-  return { active, armed, shown, linear, setLinear, turn, setTurn, reason, toggle, cmd };
+  const cmd = driveVelocity(shown, linear, turnSpeedFor(linear));
+  return { active, armed, shown, linear, setLinear, reason, toggle, cmd };
 }
 
 type Drive = ReturnType<typeof useManualDrive>;
@@ -363,7 +362,7 @@ function useEased(target: number) {
 }
 
 function DriveHud({ v, drive }: { v: Vehicle; drive: Drive }) {
-  const { active, shown, linear: speed, setLinear, turn, setTurn, reason } = drive;
+  const { active, shown, linear: speed, setLinear, reason } = drive;
   const linear = drive.cmd.linear;
   // 車両から速度は届かないので、針と数字は「送っている指令の速さ（想定）」。黄色の点が、指令そのもの
   const shownSpeed = useEased(active ? Math.abs(linear) : 0);
@@ -413,25 +412,6 @@ function DriveHud({ v, drive }: { v: Vehicle; drive: Drive }) {
               <span>{LINEAR_MIN.toFixed(2)}</span>
               <span>{((LINEAR_MIN + LINEAR_MAX) / 2).toFixed(2)}</span>
               <span>{LINEAR_MAX.toFixed(2)}</span>
-            </div>
-            {/* 曲がる速さは3段階（REMOTE-071） */}
-            <div className="mt-2 mb-1 text-[11px] text-white/70">曲がる速さ</div>
-            <div className="flex gap-1">
-              {TURN_SPEEDS.map((t, i) => (
-                <button
-                  key={t.label}
-                  type="button"
-                  title={`${t.angular} rad/s`}
-                  aria-pressed={turn === i}
-                  onClick={(e) => {
-                    setTurn(i);
-                    e.currentTarget.blur(); // フォーカスが残ると SPACE の緊急停止に干渉するので外す
-                  }}
-                  className={cx('flex-1 rounded px-1 py-0.5 text-[11px]', turn === i ? 'bg-cyan-400 font-bold text-slate-900' : 'bg-white/15 text-white hover:bg-white/25')}
-                >
-                  {t.label}
-                </button>
-              ))}
             </div>
           </div>
         </div>
