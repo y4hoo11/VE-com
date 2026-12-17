@@ -71,7 +71,7 @@ jobs:
           key: stryker-incremental-${{ matrix.key }}-${{ github.run_id }}
       - name: 結果の HTML を残す
         if: always()
-        uses: actions/upload-artifact@v4.6.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: stryker-report-${{ matrix.key }}
           path: ${{ matrix.dir }}/reports/mutation/
@@ -129,7 +129,7 @@ jobs:
               s.write("\n".join(out) + "\n")
       - name: 結果を残す（変異の中身は、手元で mutmut show <名前> で見る）
         if: always()
-        uses: actions/upload-artifact@v4.6.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: mutmut-report
           path: |
