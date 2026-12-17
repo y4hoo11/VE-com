@@ -64,7 +64,8 @@ export function Monitor() {
         </div>
 
         {/* 中段：倉庫マップ ＋ 車両一覧 */}
-        <div className="grid h-[58vh] min-h-[460px] grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_380px]">
+        {/* body は最低 1280px なので、画面の幅によらず 2 列にする（1 列にすると高さ 58vh を 2 段で分け合い、地図が潰れる） */}
+        <div className="grid h-[58vh] min-h-[460px] grid-cols-[minmax(0,1fr)_380px] gap-3">
           <Card
             title={
               <>
