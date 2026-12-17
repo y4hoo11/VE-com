@@ -197,6 +197,35 @@ test('FLEET-114 重さが知らない値・期間の始まりが日時として�
   expect(await viewer.get('/logs?from=yesterday')).toEqual({ status: 400, body: { error: '期間の日時が読めません' } });
 });
 
+test('FLEET-090 車両の記録を、車両・重さ・期間・文字で絞り込むと、合う記録だけを新しい順に示す', async () => {
+  await givenVehicle({ id: 'AGV-01' });
+  await givenVehicle({ id: 'AGV-02', name: '2号機' });
+  const at = (s: string) => new Date(`${s}+09:00`);
+  const records = [
+    { vehicleId: 'AGV-01', logLevel: LogLevel.ERROR, timestamp: at('2026-12-03T11:00:00'), message: 'タスク [部品運搬] の自動割り当てに失敗しました' },
+    { vehicleId: 'AGV-01', logLevel: LogLevel.ERROR, timestamp: at('2026-12-03T09:00:00'), message: 'タスク [空箱回収] の自動割り当てに失敗しました' },
+    { vehicleId: 'AGV-01', logLevel: LogLevel.ERROR, timestamp: at('2026-12-02T10:00:00'), message: 'タスク [棚補充] の自動割り当てに失敗しました' },
+    { vehicleId: 'AGV-01', logLevel: LogLevel.WARN, timestamp: at('2026-12-03T10:00:00'), message: 'タスク [部品運搬] を中止しました（操作: tanaka）' },
+    { vehicleId: 'AGV-02', logLevel: LogLevel.ERROR, timestamp: at('2026-12-03T11:30:00'), message: 'タスク [部品運搬] の自動割り当てに失敗しました' },
+  ];
+  for (const data of records) await testDb().vehicleLog.create({ data });
+  const yamada = await world.api.loginAs('VIEWER', 'yamada');
+
+  // 今は 2026-12-03 12:00。期間「直近24時間」は、端末の側が始まりを 24 時間前にして頼む（frontend の Logs.test.tsx）
+  const from = at('2026-12-02T12:00:00').toISOString();
+  const res = await fetch(`${world.api.baseUrl}/api/logs?vehicleId=AGV-01&level=ERROR&from=${from}&q=${encodeURIComponent('自動割り当て')}`, {
+    headers: { Authorization: `Bearer ${yamada.token}` },
+  });
+
+  expect(res.status).toBe(200);
+  expect(((await res.json()) as { message: string; timestamp: string }[]).map((l) => ({ message: l.message, timestamp: l.timestamp }))).toEqual([
+    { message: 'タスク [部品運搬] の自動割り当てに失敗しました', timestamp: at('2026-12-03T11:00:00').toISOString() },
+    { message: 'タスク [空箱回収] の自動割り当てに失敗しました', timestamp: at('2026-12-03T09:00:00').toISOString() },
+  ]);
+  // 件数（端末は「2件」と示す）
+  expect(res.headers.get('x-total-count')).toBe('2');
+});
+
 test('FLEET-112 車両の記録を文字で絞り込むときは、英字の大小を区別しない', async () => {
   await givenVehicle({ id: 'AGV-01' });
   const at = new Date('2026-12-03T10:00:00+09:00');

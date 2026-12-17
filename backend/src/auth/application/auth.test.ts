@@ -1,10 +1,13 @@
 // 認証の application の単体テスト（ポートを偽物にして、主な分かれ道だけ）
 import { describe, expect, test } from 'vitest';
-import type { AuthNotifier, AuthUser, Passwords, Tokens, Users } from './ports';
+import type { AuthNotifier, AuthUser, LoginSessions, Passwords, Tokens, Users } from './ports';
 import { makeAuthenticate, makeCheckPassword, makeLogin } from './login';
 import { makeManageUsers } from './manageUsers';
 
 const alice: AuthUser & { passwordHash: string } = { id: 'u1', username: 'alice', role: 'ADMIN', passwordHash: 'hash:secret' };
+
+const NOW = new Date('2026-12-03T09:00:00+09:00');
+const HOUR_MS = 60 * 60 * 1000;
 
 function setup(opts: { driving?: boolean; admins?: string[] } = {}) {
   const calls: string[] = [];
@@ -17,26 +20,31 @@ function setup(opts: { driving?: boolean; admins?: string[] } = {}) {
     withAdminsLocked: (work: (u: Users) => Promise<unknown>) => work(users),
   } as unknown as Users;
   const passwords: Passwords = { hash: async (p) => `hash:${p}`, matches: async (p, h) => h === `hash:${p}` };
+  // トークンは「token:利用者:番号:期限のミリ秒」
   const tokens: Tokens = {
-    issue: (c) => `token:${c.userId}:${c.sid}`,
-    read: (t) => (t.startsWith('token:') ? { userId: t.split(':')[1], username: 'alice', role: 'ADMIN', sid: t.split(':')[2] } : null),
+    issue: (c) => `token:${c.userId}:${c.sid}:${c.expiresAt.getTime()}`,
+    read: (t) => {
+      const [kind, userId, sid, exp] = t.split(':');
+      return kind === 'token' ? { userId, username: 'alice', role: 'ADMIN', sid, expiresAt: new Date(Number(exp)) } : null;
+    },
   };
   const current = new Map<string, string>();
-  const sessions = {
-    start: (id: string) => {
+  const sessions: LoginSessions = {
+    start: (id) => {
       current.set(id, 's2');
       return 's2';
     },
-    isCurrent: (id: string, sid: string | undefined) => !current.has(id) || current.get(id) === sid,
+    check: (id, sid) => (!current.has(id) ? 'unknown' : current.get(id) === sid ? 'current' : 'replaced'),
   };
+  const clock = { at: NOW, now: () => clock.at };
   const notifier: AuthNotifier = {
     usersChanged: () => calls.push('usersChanged'),
     replaceSession: (id) => calls.push(`replace:${id}`),
     disconnectUser: (id) => calls.push(`disconnect:${id}`),
   };
-  const login = makeLogin({ users, passwords, tokens, sessions, notifier, isUserDriving: () => !!opts.driving, loginHours: async () => 12 });
-  const authenticate = makeAuthenticate({ users, tokens, sessions });
-  return { login, authenticate, checkPassword: makeCheckPassword({ users, passwords }), manage: makeManageUsers({ users, passwords, notifier }), calls };
+  const login = makeLogin({ users, passwords, tokens, sessions, notifier, isUserDriving: () => !!opts.driving, loginHours: async () => 12, clock });
+  const authenticate = makeAuthenticate({ users, tokens, sessions, clock });
+  return { login, authenticate, clock, current, checkPassword: makeCheckPassword({ users, passwords }), manage: makeManageUsers({ users, passwords, notifier }), calls };
 }
 
 describe('設定の変更のサイン（本人のパスワード）', () => {
@@ -59,11 +67,39 @@ describe('ログイン', () => {
   test('ログインすると前の端末を切り、前のトークンは使えなくなる', async () => {
     const { login, authenticate, calls } = setup();
     const result = await login({ username: ' alice ', password: 'secret' });
-    expect(result).toEqual({ kind: 'done', token: 'token:u1:s2', user: { id: 'u1', username: 'alice', role: 'ADMIN' } });
+    const token = `token:u1:s2:${NOW.getTime() + 12 * HOUR_MS}`;
+    expect(result).toEqual({ kind: 'done', token, user: { id: 'u1', username: 'alice', role: 'ADMIN' } });
     expect(calls).toEqual(['replace:u1']);
-    expect(await authenticate('token:u1:s2')).toEqual({ id: 'u1', username: 'alice', role: 'ADMIN' });
-    expect(await authenticate('token:u1:s1')).toBeNull();
-    expect(await authenticate('garbage')).toBeNull();
+    expect(await authenticate(token)).toEqual({ kind: 'ok', user: { id: 'u1', username: 'alice', role: 'ADMIN' } });
+    expect(await authenticate(`token:u1:s1:${NOW.getTime() + 12 * HOUR_MS}`)).toEqual({ kind: 'rejected', reason: 'REPLACED', userId: 'u1' });
+    expect(await authenticate('garbage')).toEqual({ kind: 'rejected', reason: 'INVALID_TOKEN' });
+  });
+
+  test('AUTH-004 ログインから 12 時間たったら（09:00 に入り 21:01 に操作）、期限切れとして断る。21:00 より前なら通す', async () => {
+    const { login, authenticate, clock } = setup();
+    const result = await login({ username: 'alice', password: 'secret' });
+    if (result.kind !== 'done') throw new Error('ログインできませんでした');
+
+    clock.at = new Date('2026-12-03T20:59:59+09:00');
+    expect(await authenticate(result.token)).toMatchObject({ kind: 'ok' });
+    clock.at = new Date('2026-12-03T21:01:00+09:00');
+    expect(await authenticate(result.token)).toEqual({ kind: 'rejected', reason: 'EXPIRED', userId: 'u1' });
+  });
+
+  test('AUTH-012 再起動の前のログイン（運行管理システムが覚えていない番号）は、期限の内でも断る', async () => {
+    const { login, authenticate, clock, current } = setup();
+    const result = await login({ username: 'alice', password: 'secret' });
+    if (result.kind !== 'done') throw new Error('ログインできませんでした');
+
+    current.clear(); // 再起動すると、ログインの番号を忘れる
+    clock.at = new Date('2026-12-03T10:00:00+09:00');
+    expect(await authenticate(result.token)).toEqual({ kind: 'rejected', reason: 'RESTARTED', userId: 'u1' });
+  });
+
+  test('削除された利用者のトークンは断る', async () => {
+    const { authenticate, current } = setup();
+    current.set('gone', 's2'); // ログインしたあとで削除された
+    expect(await authenticate(`token:gone:s2:${NOW.getTime() + HOUR_MS}`)).toEqual({ kind: 'rejected', reason: 'USER_GONE', userId: 'gone' });
   });
 });
 
