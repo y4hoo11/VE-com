@@ -13,12 +13,16 @@
   agv/safety       std_msgs/String(JSON) 安全ガードの状態（変化時 + 1Hz）
   agv/events       std_msgs/String(JSON) Web に知らせる異常（mqtt_bridge が agv/{id}/emergency へ）
   agv/robot_info   std_msgs/String(JSON) 電池・温度など 1Hz（mqtt_bridge が agv/{id}/telemetry へ）
+                   "drive" = 今送っているスロットルの途中の値と ESC のパルス幅（drive_chain.py。2026-12-18 から）
   agv/clearance    std_msgs/String(JSON) 障害物までの距離 scan8（LiDAR 8 方向）・usFront（超音波）5Hz（mqtt_bridge が agv/{id}/clearance へ）
 サービス:
   zero_yaw         std_srvs/Trigger      IMU のヨー角を 0 に（止まっているときに）
 静的 TF（robot.yaml の laser / camera_mount から）:
   base_link→laser, base_link→camera_link→camera_optical_frame
   （static_transform_publisher を別に3つ起動しないのは、DDS の参加者（プロセス）の数を減らすため）
+ログ（2026-12-18 から）:
+  走っている間、指令の速さ → スロットル → ESP32 へ送る ‰ → パルス幅 µs を、値が変わったときに 1 秒に 1 回まで出す。
+  パルス幅は、起動時に ESP32 から読んだパラメータ（$R）で計算する（drive_chain.py・esc_pulse.py）
 """
 from __future__ import annotations
 
@@ -34,7 +38,9 @@ from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
+from .drive_chain import ChainLog, describe, log_line
 from .driving_limits import parse_driving_limits
+from .esc_pulse import parse_params
 from .robot_core import ROBOT_DEFAULTS, RobotCore, deep_merge
 from .ros_utils import EVENTS, LATCHED, SENSOR, declare_tree, json_msg, parse_json, rpy_to_quat, set_quat
 from .safety import CLEAR, ESTOP
@@ -70,6 +76,8 @@ class RobotBridgeBase(Node):
         self._autocal_seen = (0, 0, 0, True)   # ログに出した学習の回数（速さ前・後・舵角）とジャイロの向き
         self._last_safety_pub = 0.0
         self._scan_times: deque = deque(maxlen=20)
+        self._chain_log = ChainLog()           # 指令の速さ → スロットル → パルス幅 のログ（値が変わったとき、1 秒に 1 回まで）
+        self._params_req_t = 0.0               # ESP32 のパラメータ（パルス幅の計算用）を最後に頼んだ時刻
 
         self.esp = self.make_esp()
         self.esp.on_telemetry = lambda t: self._tel_q.append((time.time(), t))
@@ -216,6 +224,9 @@ class RobotBridgeBase(Node):
             else:
                 self._seq += 1
                 self.esp.send_drive(self._seq, d.steer, d.throttle)
+            chain = self.core.last_chain
+            if self._chain_log.check(chain, now):
+                self.get_logger().info(log_line(chain, self.esc_params()) if chain else "止まる: ESP32 へ停止の指令")
             for ev in d.events:
                 self.get_logger().warn(f"通知: {ev.get('code')} {ev.get('reason')}")
                 self._event(ev)
@@ -245,6 +256,8 @@ class RobotBridgeBase(Node):
                 self._event({"code": code, "reason": f"ESP32 の異常: {code} {text}", "source": "esp32"})
             elif code == "BOOT" and self.core.guard.estop_latched:
                 self.esp.send_estop(1)   # ESP32 が再起動しても緊急停止を保つ
+            if code == "BOOT" and isinstance(getattr(self.esp, "params", None), dict):
+                self.esp.params.clear()  # 再起動したら、保存してある値に戻っているので読み直す
 
     def _handle_telemetry(self) -> None:
         updated = False
@@ -385,7 +398,24 @@ class RobotBridgeBase(Node):
         ac = self.core.autocal.info(gain)
         info["autocal"] = ac
         self._log_autocal(ac)
+        # 今送っているスロットルの途中の値と、ESP32 が出すパルス幅（drive_chain.py。止まっているときは null）。2026-12-18 から
+        self._request_esc_params()
+        chain = self.core.last_chain
+        info["drive"] = describe(chain, self.esc_params()) if chain else None
         self.pub_info.publish(json_msg(info))
+
+    def esc_params(self) -> dict | None:
+        """ESP32 から読んだパラメータ（パルス幅の計算用）。まだ読めていなければ None"""
+        return parse_params(getattr(self.esp, "params", None))
+
+    def _request_esc_params(self) -> None:
+        """パラメータがまだ読めていなければ、ESP32 に頼む（5 秒に 1 回まで。シミュレーターの ESP32 には無い）"""
+        req = getattr(self.esp, "request_params", None)
+        now = time.time()
+        if req is None or not self.esp.online or self.esc_params() is not None or now - self._params_req_t < 5.0:
+            return
+        self._params_req_t = now
+        req()
 
     def _log_autocal(self, ac: dict) -> None:
         """自動補正が新しく学習したら、ログに出す（robot.yaml に書くとよい値も）"""

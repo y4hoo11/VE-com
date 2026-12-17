@@ -24,7 +24,8 @@ STEER_ERR_MAX = 0.5      # 曲がる回の方向のずれ [度]。これより�
 
 def save_run(out_dir: str | Path, run: dict) -> Path:
     """1 回分を JSON に残す。run: kind（straight / turn）・throttle・steer・why・samples [[t, 前, 左]]・
-    drive [[スロットル, ハンドル]]（ラズパイが実際に出した値）・cfg（測ったときの robot.yaml の値）など"""
+    drive [[スロットル, ハンドル]]（ラズパイが実際に出した値）・output（ラズパイの robot_info の "drive"。
+    ESP32 へ送った ‰ と ESC のパルス幅。2026-12-18 から）・cfg（測ったときの robot.yaml の値）など"""
     d = Path(out_dir)
     d.mkdir(parents=True, exist_ok=True)
     name = f"{time.strftime('%H%M%S')}_{run['kind']}_{float(run['steer'] if run['kind'] == 'turn' else run['throttle']):+.2f}"
@@ -62,6 +63,24 @@ def actual(drive: list, thr: float, steer: float) -> tuple[float, float, str]:
     return statistics.median(thrs), statistics.median(float(d[1]) for d in drive), note
 
 
+def output_text(output: list | None) -> str:
+    """走っている間にラズパイが ESP32 へ送った ‰ と、ESC のパルス幅（robot_info の "drive"。2026-12-18 から）の 1 行。
+    記録が無ければ ""（古い記録・ラズパイのコードが古い）"""
+    rows = [o for o in (output or []) if isinstance(o, dict) and o.get("sentPm")]
+    if not rows:
+        return ""
+    pms = [int(o["sentPm"]) for o in rows]
+    pm = statistics.median_low(pms)
+    esc = rows[pms.index(pm)].get("esc")
+    s = f"ESP32 へ {pm:+d}‰"
+    if min(pms) != max(pms):
+        s += f"（途中で {min(pms):+d}〜{max(pms):+d}‰ に変わった）"
+    if not esc:
+        return s + "（ESP32 のパラメータが読めていなかったので、パルス幅は分からない）"
+    clip = "・max_thr で切られた" if esc.get("clipped") else ""
+    return s + f" → 約 {esc['us']} µs（車の{esc['dir']}・{esc['param']}{clip}）"
+
+
 @dataclass
 class RunResult:
     kind: str                       # straight / turn
@@ -75,7 +94,15 @@ class RunResult:
 
 
 def analyze(run: dict) -> RunResult:
-    """1 回分の記録から、本当の速さ・曲がり方を出す"""
+    """1 回分の記録から、本当の速さ・曲がり方を出す。ESP32 へ送った ‰ とパルス幅の記録があれば、それも見せる"""
+    r = _analyze(run)
+    out = output_text(run.get("output"))
+    if out:
+        r.message += f"\n    出力: {out}"
+    return r
+
+
+def _analyze(run: dict) -> RunResult:
     cfg = run["cfg"]
     sm, veh = cfg["speed_model"], cfg["vehicle"]
     kind, why = run["kind"], str(run.get("why", ""))

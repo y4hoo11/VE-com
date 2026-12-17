@@ -14,7 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agv_main"))   # speed_fit を使う
 
-from agv_vision.marker_report import STALL, actual, analyze, load_runs, main, report_dir, save_run  # noqa: E402
+from agv_vision.marker_report import STALL, actual, analyze, load_runs, main, output_text, report_dir, save_run  # noqa: E402
 from test_marker_fit import CAM, L, drive, seen_from_camera  # noqa: E402
 
 CFG = {"speed_model": {"deadband": 0.06, "gain_mps": 2.4, "min_speed": 0.08, "min_throttle": 0.087},
@@ -107,3 +107,25 @@ class TestReport:
         assert main([str(tmp_path)]) == 0
         assert "speed_model.gain_mps" in capsys.readouterr().out
         assert main([]) == 1
+
+
+ESC93 = {"pm": 93, "us": 1418, "dir": "前進", "param": "esc_rev_us", "clipped": False}
+
+
+class TestOutput:
+    """ラズパイが ESP32 へ送った ‰ とパルス幅（robot_info の "drive"）の記録（2026-12-18 から）"""
+
+    def test_shown_in_message(self):
+        run = straight_run(0.13, 0.45)
+        run["output"] = [{"sentPm": 0}, {"sentPm": 93, "esc": ESC93}, {"sentPm": 93, "esc": ESC93}]
+        r = analyze(run)
+        assert "出力: ESP32 へ +93‰ → 約 1418 µs（車の前進・esc_rev_us）" in r.message
+
+    def test_changed_and_unknown_pulse(self):
+        s = output_text([{"sentPm": 90}, {"sentPm": 93}, {"sentPm": 95}])
+        assert "+93‰（途中で +90〜+95‰ に変わった）" in s
+        assert "パルス幅は分からない" in s
+
+    def test_old_runs_have_none(self):
+        assert output_text(None) == ""
+        assert "出力:" not in analyze(straight_run(0.13, 0.45)).message

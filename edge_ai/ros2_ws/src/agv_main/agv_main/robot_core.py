@@ -15,6 +15,7 @@ import numpy as np
 
 from .autocal import DEFAULTS as AUTOCAL_DEFAULTS
 from .autocal import AutoCal, Snapshot
+from .drive_chain import DriveChain
 from .drive_model import CmdVelConverter, SpeedModel, WheelOdometry, floor_throttle
 from .safety import ESTOP, NO_COMMAND, SafetyGuard, SafetyResult
 
@@ -154,6 +155,8 @@ class RobotCore:
         self.points: np.ndarray | None = None
         self.scan_time = 0.0
         self.last: DriveDecision | None = None
+        # 最後に走らせたときの、指令の速さ → 送るスロットルの途中の値（drive_chain.py。止まるときは None）。見るだけ
+        self.last_chain: DriveChain | None = None
 
     # ---- 入力 ----
     def set_cmd_vel(self, v: float, w: float, now: float) -> None:
@@ -231,5 +234,7 @@ class RobotCore:
             d = DriveDecision("stop", 0.0, 0.0, res, res.events)
         else:
             d = DriveDecision("drive", res.steer, floor_throttle(res.throttle, self.min_throttle), res, res.events)
+        self.last_chain = None if d.kind != "drive" else DriveChain(
+            v if ct > 0 else 0.0, self.converter.last_speed if ct > 0 else 0.0, thr, res.throttle, d.throttle)
         self.last = d
         return d
