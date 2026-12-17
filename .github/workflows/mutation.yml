@@ -26,7 +26,7 @@ jobs:
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci # prisma generate が読む。DB にはつながない
       JWT_SECRET: ci
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v4.4.0
         with:
           node-version: 24
@@ -82,7 +82,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: python:3.10-slim # ci.yml の pytest と同じ（ROS 2 Humble と同じ Python 3.10）
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v7.0.1
       - run: pip install --disable-pip-version-check -r ci/requirements-mutation.txt
       # 対象とテストは、各パッケージの setup.cfg の [mutmut] で絞っている（docs/architecture.md の 13章の中心部だけ）
       - name: 変異テスト（agv_main）
