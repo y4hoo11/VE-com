@@ -6,7 +6,7 @@
   ros__parameters:
     agv_id: "AGV-01"
     map_id: "demo_map"             # Web に送る地図の名前
-    waypoints_file: ""             # 空なら agv_navigation/config/waypoints.yaml
+    waypoints_file: ""             # 開発用。空なら config/waypoints/<地図名>.yaml（無ければ地点は無い。運行管理システムから届いた一覧があればそちら）
 
     # ---- mqtt_bridge ----
     mqtt:

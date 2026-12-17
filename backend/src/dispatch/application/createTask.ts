@@ -17,6 +17,8 @@ export interface CreateTaskInput {
   autoAssign?: boolean;
   /** 作成者として記録するユーザー（ログインしている人。いなければ記録しない） */
   userId?: string;
+  /** 作った人の名前（履歴に「（操作: 名前）」で残す。無ければ「不明」。DISPATCH-130） */
+  actorName?: string;
 }
 
 export type CreateTaskResult = Extract<NewTaskDecision, { kind: 'reject' }> | { kind: 'done'; task: TaskRecord; events: DispatchEvent[] };
@@ -51,7 +53,7 @@ export function makeCreateTask({
         autoAssign: input.autoAssign ?? true,
         createdByUserId: userId,
       });
-      await histories.add(created.id, TaskStatus.PENDING, { kind: 'CREATED', userId });
+      await histories.add(created.id, TaskStatus.PENDING, { kind: 'CREATED', actorName: input.actorName || '不明' });
       return created;
     });
     return { kind: 'done', task, events: [{ type: 'TasksChanged' }, { type: 'TaskCreated', taskId: task.id }] };

@@ -1,10 +1,11 @@
 // 地図と地点。ROS 側（edge_ai/ros2_ws/src/agv_navigation）の maps/*.yaml・*.pgm と地点ファイルを、ビルド時にすべて読み込む。
 // ROS 側のファイルは読むだけ（書き換えない）。座標はすべて Nav2 の map 座標 [m]（telemetry の x, y と同じ）。
-// 地点は config/waypoints/<地図名>.yaml。その地図のためのファイルが無ければ、地点は無いものとする（共通の config/waypoints.yaml は使わない。MAP-021・041）。
+// 地点は config/waypoints/<地図名>.yaml。その地図のためのファイルが無ければ、地点は無いものとする（MAP-021・041）。
 // 管理者が直した地図は、運行管理システムが DB に持つ地点に入れ替える（setMapWaypoints）。
 // 表示する地図は store.ts が決めて setActiveMap() で切り替える。MAP・WAYPOINTS・isFree などは「いま表示中の地図」のもの。
 // 地図を追加したら、Web を起動し直す（ビルド時に読み込むため）。
 import { parse } from 'yaml';
+import { findWaypoint, usesWaypoint } from '@ve-con/domain';
 import type { Pt, Waypoint } from './data';
 
 const MAP_YAMLS = import.meta.glob('../../../../edge_ai/ros2_ws/src/agv_navigation/maps/*.yaml', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
@@ -280,8 +281,8 @@ function makeApi(id: string) {
     });
   };
 
-  // 地点名か別名で探す（ROS の waypoints.yaml と同じく、別名でも指定できる）
-  const wpByName = (n: string | null | undefined) => (n ? waypoints.find((w) => w.name === n || w.aliases.includes(n)) : undefined);
+  // 地点名か別名で探す。前後の空白を取り、大文字・小文字は区別しない（運行管理システム・車両と同じ引き方。MAP-090）
+  const wpByName = (n: string | null | undefined) => findWaypoint(waypoints, n) ?? undefined;
 
   return {
     info,
@@ -360,3 +361,11 @@ export const isFree = (p: Pt) => active.isFree(p);
 export const planRoute = (from: Pt, to: Pt) => active.planRoute(from, to);
 export const wpByName = (n: string | null | undefined) => active.wpByName(n);
 export const scan8At = (p: Pt, theta: number, range?: number) => active.scan8At(p, theta, range);
+
+/**
+ * その地点を使う未完了のタスク（割り当て待ち・割り当て済み・実行中）の数。
+ * 出発地・目的地を地点名・別名のどちらで指定したタスクも数え、前後の空白と大文字・小文字の違いは同じとみなす（MAP-090）
+ */
+export function countOpenTasksAt(w: Pick<Waypoint, 'name' | 'aliases'>, tasks: readonly { status: string; start?: string | null; target?: string | null }[]): number {
+  return tasks.filter((t) => ['PENDING', 'ASSIGNED', 'IN_PROGRESS'].includes(t.status) && (usesWaypoint(w, t.start) || usesWaypoint(w, t.target))).length;
+}

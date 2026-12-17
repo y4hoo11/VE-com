@@ -15,7 +15,7 @@ import numpy as np
 
 from .autocal import DEFAULTS as AUTOCAL_DEFAULTS
 from .autocal import AutoCal, Snapshot
-from .drive_model import CmdVelConverter, SpeedModel, WheelOdometry
+from .drive_model import CmdVelConverter, SpeedModel, WheelOdometry, floor_throttle
 from .safety import ESTOP, NO_COMMAND, SafetyGuard, SafetyResult
 
 
@@ -28,7 +28,8 @@ ROBOT_DEFAULTS = {
                "camera_optical": "camera_optical_frame"},
     "esp32": {"port": "auto", "baud": 115200},
     "vehicle": {"wheelbase": 0.257, "max_steer_deg": 25.0, "length": 0.42, "width": 0.19, "max_steer_rate": 1.5},
-    "speed_model": {"deadband": 0.06, "gain_mps": 2.4, "min_speed": 0.12, "tau_s": 0.25, "ticks_per_meter": 0.0},
+    "speed_model": {"deadband": 0.06, "gain_mps": 2.4, "min_speed": 0.12, "min_throttle": 0.087, "tau_s": 0.25,
+                    "ticks_per_meter": 0.0},
     "laser": {"x": 0.05, "y": 0.0, "z": 0.12, "yaw_deg": 0.0, "min_range": 0.12, "max_range": 8.0},
     "camera_mount": {"x": 0.215, "y": -0.02, "z": 0.05, "pitch_deg": 0.0, "yaw_deg": 0.0},
     "safety": {
@@ -120,6 +121,9 @@ class RobotCore:
         safety_cfg["creep_throttle"] = ct if ct > 0 else self.speed_model.speed_to_thr(float(safety_cfg.get("creep_speed", 0.08)))
         # 減速の下限 = モーターが回る一番弱いスロットル（min_speed 分）
         safety_cfg["min_throttle"] = self.speed_model.speed_to_thr(self.speed_model.min_speed)
+        # いちばん弱いスロットル（speed_model.min_throttle）。ESP32 へ送る直前（step の出口）の1か所でかけるので、
+        #   換算・後退・減速・ゆっくり進むのどの道でも、これより弱くならない（2026-12-16 から）
+        self.min_throttle = float(sm_cfg.get("min_throttle", 0.0))
         self.guard = SafetyGuard(safety_cfg)
         self.converter = CmdVelConverter(veh, self.speed_model)
         # ハンドルが 1 秒あたりに動ける量（1.0 = 真ん中からいっぱいまで）。0 なら上限なし。2026-12-11 から
@@ -226,6 +230,6 @@ class RobotCore:
         elif res.state == NO_COMMAND:
             d = DriveDecision("stop", 0.0, 0.0, res, res.events)
         else:
-            d = DriveDecision("drive", res.steer, res.throttle, res, res.events)
+            d = DriveDecision("drive", res.steer, floor_throttle(res.throttle, self.min_throttle), res, res.events)
         self.last = d
         return d

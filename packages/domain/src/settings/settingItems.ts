@@ -29,6 +29,7 @@ export const SETTING_ITEMS = {
   loginHours: { label: 'ログインが有効な時間', rank: 1, def: String(LOGIN_HOURS_DEFAULT), num: { min: 1, max: 72, int: true } },
   battWarn: { label: 'バッテリー警告のしきい値', rank: 2, def: '30', num: { min: 10, max: 50, int: true } },
   battMin: { label: '割り当てない残量（充電に戻る基準）', rank: 2, def: '20', num: { min: 10, max: 50, int: true } },
+  // 「終日」か「08:00〜18:00」のような時刻の幅。幅の外はタスクを割り当てない（SETTINGS-105・106。読み方は settings/operatingHours.ts）
   hours: { label: '稼働時間帯（走行を許可する時間）', rank: 2, def: '終日' },
   // m/s。車両の自律走行の速さ（VCTRL-060）にそろえた（spec/settings/setting-values.feature の冒頭。前は km/h で既定 5・範囲 1〜6）
   maxSpeed: { label: '最高速度', rank: 3, def: '0.40', num: { min: 0.12, max: 0.5, digits: 2 } },
@@ -82,6 +83,24 @@ export function loginHours(stored: StoredSettings): number {
   const n = Number(stored.loginHours);
   const { min, max } = SETTING_ITEMS.loginHours.num;
   return Number.isInteger(n) && n >= min && n <= max ? n : LOGIN_HOURS_DEFAULT;
+}
+
+/** 全車両に送る走行の設定（SETTINGS-064・108） */
+export interface DrivingLimits {
+  /** 最高速度 [m/s]。車両は自律走行でこれを超えない */
+  maxSpeed: number;
+  /** 障害物検知で減速・停止を始める距離 [m] */
+  obstacleDistance: number;
+}
+
+/** 走行の設定を読む（保存されていない・数でない・範囲に合わない値は既定値。車両に範囲の外の値を送らないため） */
+export function drivingLimits(stored: StoredSettings): DrivingLimits {
+  const read = (k: 'maxSpeed' | 'obstacle') => {
+    const { def, num } = SETTING_ITEMS[k];
+    const n = Number(stored[k]);
+    return stored[k] !== undefined && stored[k] !== '' && Number.isFinite(n) && n >= num.min && n <= num.max ? n : Number(def);
+  };
+  return { maxSpeed: read('maxSpeed'), obstacleDistance: read('obstacle') };
 }
 
 /** 全車両が使う地図（保存されていない・空なら既定の地図） */

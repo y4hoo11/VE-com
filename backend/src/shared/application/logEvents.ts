@@ -27,6 +27,8 @@ export const LOG_EVENTS = [
   'MAP_PUBLISHED', // 使う地図を全車両へ配った
   'MARKERS_PUBLISHED', // 地図のマーカーの位置の一覧を全車両へ送った（MAP-073）
   'WAYPOINTS_PUBLISHED', // 地図の地点の一覧を全車両へ送った（MAP-052）
+  'DRIVING_LIMITS_PUBLISHED', // 最高速度と障害物の距離を全車両へ送った（SETTINGS-064・108）
+  'DRIVING_LIMITS_READ_FAILED', // 最高速度と障害物の距離を設定から読めず、送れなかった
 
   // ---- 画面とのやりとり（Socket.IO・HTTP） ----
   'SOCKET_CONNECTED', // 画面がつながった

@@ -42,6 +42,7 @@ def _setup(context, *args, **kwargs):
     agv_id = LaunchConfiguration("agv_id").perform(context)
     sim_map = LaunchConfiguration("sim_map").perform(context)
     sim_obstacles = LaunchConfiguration("sim_obstacles").perform(context)
+    measure = LaunchConfiguration("measure").perform(context).lower() in ("1", "true", "yes")
 
     p = _load_params(cfg_path)
     laser_f = p.get("frames", {}).get("laser", "laser")
@@ -51,6 +52,8 @@ def _setup(context, *args, **kwargs):
         overrides["agv_id"] = agv_id
     calib = (p.get("camera", {}) or {}).get("calib_file") or os.path.join(share, "config", "camera_calib.yaml")
     overrides["camera.calib_file"] = calib
+    if measure:   # 実機を測る間は、走りながらの自動補正を止める（走っている途中でスロットル・ハンドルが変わらないように）
+        overrides["autocal.enabled"] = False
     params = [cfg_path, overrides]
 
     actions = []
@@ -100,6 +103,8 @@ def generate_launch_description():
         DeclareLaunchArgument("rplidar_executable", default_value="rplidar_node",
                               description="rplidar_ros の実行ファイル名（古い版は rplidar_composition）"),
         DeclareLaunchArgument("camera", default_value="true"),
+        DeclareLaunchArgument("measure", default_value="false",
+                              description="true で走りながらの自動補正（autocal）を止める。marker_check で実機を測るとき"),
         DeclareLaunchArgument("sim_map", default_value=""),
         DeclareLaunchArgument("sim_obstacles", default_value="", description='例 "-2.0,-3.0,0.25; 1.0,0.0,0.2"'),
         OpaqueFunction(function=_setup),
