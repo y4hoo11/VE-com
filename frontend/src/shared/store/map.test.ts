@@ -1,6 +1,6 @@
 // 地図ごとの地点（spec/map/active-map.feature の MAP-041・090）。
 // その地図のための地点のファイルが無ければ、地図に地点を示さない（画面は地図ごとのファイルしか読まないので、共通の地点のファイルは読みようがない）
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test } from 'vitest';
 import { countOpenTasksAt, mapApi } from './map';
 
 describe('地図に示す地点', () => {
@@ -26,10 +26,12 @@ describe('MAP-090 画面でも、地点名を、前後の空白を取り、大�
   const api = mapApi('demo_map');
   const dockA = { name: 'Dock-A', x: 1, y: 2, thetaDeg: 0, aliases: ['入荷口', '入荷口A'], charger: false };
 
+  // 落ちても、ほかのテストに Dock-A を残さない
+  afterEach(() => api.setWaypoints([]));
+
   test.each(['dock-a', '　Dock-A　', ' Dock-A ', '入荷口A'])('出発地が「%s」なら Dock-A（入荷口）を引く', (location) => {
     api.setWaypoints([dockA]);
     expect(api.wpByName(location)).toMatchObject({ name: 'Dock-A', label: '入荷口' });
-    api.setWaypoints([]);
   });
 
   test.each(['dock-a', '　Dock-A　', '入荷口A'])('出発地が「%s」の未完了のタスクは、Dock-A を使うタスクに数える', (location) => {
