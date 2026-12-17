@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { COL, PAUSED_COL, PHASE, rosModeText, ST, TS, type Vehicle } from '../../shared/store/data';
 import { hasMap, MAP } from '../../shared/store/map';
-import { emit, estop, openLog, openVehicle, pickMap, S, savePrefs, task, useStore } from '../../shared/store/store';
+import { estop, openLog, openVehicle, pickMap, S, task, toggleView, useStore } from '../../shared/store/store';
 import { MapView } from '../map/MapView';
 import { Bar, Btn, Card, LvChip, Tag, VChip } from '../../shared/ui/ui';
 import { BatteryGauge, LOW_BATTERY } from './BatteryGauge';
@@ -253,11 +253,6 @@ function ViewSettingsMenu() {
     return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
 
-  const toggleItem = (k: keyof typeof S.view) => {
-    s.view[k] = !s.view[k];
-    savePrefs();
-    emit();
-  };
 
   return (
     <div ref={wrapRef} className="relative">
@@ -287,7 +282,7 @@ function ViewSettingsMenu() {
                   type="button"
                   role="switch"
                   aria-checked={checked}
-                  onClick={() => toggleItem(key)}
+                  onClick={() => toggleView(key)}
                   className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700/70"
                 >
                   <span>{label}</span>
