@@ -196,3 +196,43 @@ test('FLEET-114 重さが知らない値・期間の始まりが日時として�
   expect(await viewer.get('/logs?level=DEBUG')).toEqual({ status: 400, body: { error: '重さは「お知らせ」「警告」「異常」のどれかです' } });
   expect(await viewer.get('/logs?from=yesterday')).toEqual({ status: 400, body: { error: '期間の日時が読めません' } });
 });
+
+test('FLEET-112 車両の記録を文字で絞り込むときは、英字の大小を区別しない', async () => {
+  await givenVehicle({ id: 'AGV-01' });
+  const at = new Date('2026-12-03T10:00:00+09:00');
+  await testDb().vehicleLog.create({ data: { vehicleId: 'AGV-01', logLevel: LogLevel.INFO, message: 'Dock-B へ移動を指示しました（操作: tanaka）', timestamp: at } });
+  await testDb().vehicleLog.create({ data: { vehicleId: 'AGV-01', logLevel: LogLevel.INFO, message: 'Dock-A へ移動を指示しました（操作: tanaka）', timestamp: at } });
+  const operator = await world.api.loginAs('OPERATOR');
+
+  const res = await operator.get<{ vehicleId: string; message: string; timestamp: string }[]>('/logs?q=dock-b');
+
+  expect(res.status).toBe(200);
+  expect(res.body.map((l) => ({ vehicleId: l.vehicleId, message: l.message, timestamp: l.timestamp }))).toEqual([
+    { vehicleId: 'AGV-01', message: 'Dock-B へ移動を指示しました（操作: tanaka）', timestamp: at.toISOString() },
+  ]);
+});
+
+// FLEET-084 のうち、運行管理システムが経路を画面へ流し、保存しないところ。
+// 車両の今の位置から地図に線を引くところは、画面のテスト（frontend/src/features/map/MapView.test.tsx）が確かめる
+test('FLEET-084 車両から経路が届いたら、画面へ流すだけで、経路は保存されない', async () => {
+  await givenVehicle({ id: 'AGV-01', currentX: -3, currentY: -0.8 });
+  // 経路が届いても、車両の位置は変わらず、車両の記録も増えないことを見る（状態・通信の時刻は、経路と関係なく時間で変わるので見ない）
+  const position = async () => testDb().vehicle.findUnique({ where: { id: 'AGV-01' }, select: { currentX: true, currentY: true, currentTheta: true, currentMapId: true } });
+  const before = await position();
+  const operator = await world.api.loginAs('OPERATOR');
+  const screen = await world.openScreen(operator);
+
+  await world.vehicles.publish('AGV-01', 'path', { points: [[-1.5, 0], [2.25, 1]], goal: { x: 2.25, y: 1 } });
+
+  expect(await screen.waitForEvent('vehicle:path', (p: Record<string, unknown>) => p.id === 'AGV-01')).toEqual({
+    id: 'AGV-01',
+    points: [{ x: -1.5, y: 0 }, { x: 2.25, y: 1 }],
+    goal: { x: 2.25, y: 1 },
+  });
+  // 経路のあとに、記録に残る知らせ（地図を切り替えられなかった）を送り、それが DB に書かれるのを待つ。
+  // 経路を DB に書くなら、ここまでに書かれているはずなので、そのあとで位置と記録を見る
+  await world.vehicles.publish('AGV-01', 'map', { state: 'LOCKED', mapId: 'warehouse_a', reason: 'タスク実行中のため切り替えられません' });
+  await eventually(async () => expect(await testDb().vehicleLog.count({ where: { vehicleId: 'AGV-01' } })).toBe(1));
+  expect(await position()).toEqual(before);
+  expect((await testDb().vehicleLog.findMany({ where: { vehicleId: 'AGV-01' } })).map((l) => l.message)).toEqual(['地図: タスク実行中のため切り替えられません']);
+});
