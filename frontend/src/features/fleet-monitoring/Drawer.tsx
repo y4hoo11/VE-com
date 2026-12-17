@@ -118,7 +118,8 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
               安全を確認して解除…
             </Btn>
           )}
-          {v.err.code === 'LOCALIZATION_LOST' && (
+          {/* 解除が要る原因が残っている間は、現在地の設定は断られるので、先に解除へ進める */}
+          {v.err.lost && !v.err.latched && (
             <Btn size="sm" op className="mt-2" onClick={() => startMapMode('pose', v.id)}>
               現在地を設定する
             </Btn>

@@ -4,7 +4,8 @@
 // 運行の設定（バッテリーのしきい値）はサーバーに保存し、全端末で共有する。
 // 設定の変更は、申請・承認・サイン付きの変更を通す（下の「設定変更の申請」）。
 import { useSyncExternalStore } from 'react';
-import { isRecoverableEmergencyCode } from '@ve-con/domain';
+import { emergencyCodeOf, hasLatchedCause } from '@ve-con/domain';
+import { emergencyCauses } from './emergencyCauses';
 import { isAxiosError } from 'axios';
 import { api } from '../api/api';
 import { emitWithAck, socket, type SocketAck } from '../api/socket';
@@ -396,15 +397,21 @@ function toVehicle(a: ApiVehicle, prev?: Vehicle): Vehicle {
   };
 }
 
-// 異常の中身を作る（届いた code / reason、無ければ最新の ERROR ログから）
+// 異常の中身を作る（届いた code / reason、無ければ最新の ERROR ログから。解除が要るか・見失っているかは、原因の集まりから）
 function makeErr(v: Vehicle, reason?: string | null, code?: string | null, source?: string | null) {
-  const log = S.logs.find((l) => l.vid === v.id && l.level === 'ERROR');
+  const causes = emergencyCauses(S.logs, v.id, now(), code);
+  // 示す記録は、今も続いている原因のうち一番新しいもの（解除済みの緊急停止の記録を示して、また「解除…」を出さないように）
+  const errors = S.logs.filter((l) => l.vid === v.id && l.level === 'ERROR');
+  const log = errors.find((l) => causes.has(emergencyCodeOf(l.details?.code))) ?? errors[0];
   const d = (log?.details ?? {}) as { code?: unknown; source?: unknown; reason?: unknown };
   const c = code || (typeof d.code === 'string' ? d.code : '') || 'UNKNOWN';
+  if (!causes.size) causes.add(c);
   v.err = {
     code: c,
     reason: reason || (typeof d.reason === 'string' ? d.reason : '') || log?.message || '異常が発生しました',
-    latched: !isRecoverableEmergencyCode(c), // 解除の操作が要るのは、Web からの緊急停止と原因が分からない異常（一覧に無い原因も。SAFETY-020）
+    // 原因は1つとは限らないので、ボタンは原因の集まりで決める（緊急停止中に見失っても、解除と現在地の設定の両方へ進めるように）
+    latched: hasLatchedCause(causes), // 解除の操作が要るのは、Web からの緊急停止と原因が分からない異常（一覧に無い原因も。SAFETY-020）
+    lost: causes.has('LOCALIZATION_LOST'),
     source: source || (typeof d.source === 'string' ? d.source : '') || '—',
     at: log?.at ?? now(),
   };
@@ -694,8 +701,8 @@ function listen() {
       const v = veh(l.vid);
       addNote(l.vid, `${v?.name ?? l.vid}: ${l.message}`, 'ERROR', l.at);
       if (S.sound && S.notify.ERROR) playAlarm(); // 「異常」を受け取らない設定なら音も鳴らさない
-      // 異常の理由をログで補う（vehicle:update より後に届いた場合）
-      if (v && v.status === 'ERROR' && v.err?.code === 'UNKNOWN') makeErr(v);
+      // 異常の理由と原因の集まりをログで補う（vehicle:update より後に届いた場合・異常停止中に別の原因が足された場合）
+      if (v && v.status === 'ERROR' && v.err) makeErr(v, v.err.code === 'UNKNOWN' ? null : v.err.reason, v.err.code === 'UNKNOWN' ? null : v.err.code, v.err.source);
     } else if (l.level === 'WARN' && l.vid) {
       // 警告（オフラインになった・PC1 との接続が切れた・タスクの中止など）
       const v = veh(l.vid);
