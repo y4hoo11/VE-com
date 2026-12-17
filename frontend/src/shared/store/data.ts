@@ -133,7 +133,7 @@ export interface User {
 // ---------------------------------------------------------------
 // 地図・地点は map.ts（ROS 側の地図と、地図ごとの地点のファイルを読み込む）。ここからも使えるように出しておく
 // ---------------------------------------------------------------
-export { isFree, MAP_IDS, planRoute, scan8At, WAYPOINTS, wpByName } from './map';
+export { countOpenTasksAt, isFree, MAP_IDS, planRoute, scan8At, WAYPOINTS, wpByName } from './map';
 
 export const pathLen = (pts: Pt[]) =>
   pts.slice(1).reduce((s, b, i) => s + Math.hypot(b.x - pts[i].x, b.y - pts[i].y), 0);
