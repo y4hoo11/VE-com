@@ -117,6 +117,16 @@ def approach_speed(samples: list[PoseSample], window_s: float) -> float:
     return max(0.0, -slope)
 
 
+def image_lag(samples: list[PoseSample], recv: list[float], now: float) -> float:
+    """最後の画像が撮られてから今までに、ふだんより余計にたった秒数（2026-12-18 から）。
+    画像の時刻はラズパイの時計なので、「受け取った時刻 − 撮った時刻」のいちばん小さいものを時計のずれとみなして引く
+    （marker_report.stop_on_camera_clock と同じ見方）。Wi-Fi で画像がたまると、ここが伸びる"""
+    if not samples or len(recv) < len(samples):
+        return 0.0
+    offset = min(float(r) - s.t for s, r in zip(samples, recv))
+    return max(0.0, now - samples[-1].t - offset)
+
+
 @dataclass
 class StopPlan:
     speed: float          # 近づく速さ [m/s]

@@ -398,3 +398,14 @@ class TestExpectedSpeedCases:
         assert v > 2.0 and "強いほうへ延ばした見積もり" in src
         x, need, plan = run_plan(P, "straight", 0.13, v, CAM_X, MC)
         assert need > run_plan(P, "straight", 0.13, 1.05, CAM_X, MC)[1]
+
+
+def test_image_lag_grows_when_images_pile_up():
+    """2026-12-18 の実機: 画像の時計は PC より 0.2 秒進み、届く遅れが走るうちに 2 秒まで伸びた"""
+    from agv_vision.marker_guard import image_lag
+    stamps = [100.0, 100.2, 100.4, 100.6]
+    recv = [99.8, 100.0, 100.9, 101.6]          # 最初の 2 枚は待たずに届いた（時計のずれ −0.2）、あとはたまった
+    samples = [PoseSample(t, 3.0, 0.0) for t in stamps]
+    assert image_lag(samples, recv, 101.6) == pytest.approx(1.2)   # 撮ってから 1.0 秒 + 時計のずれ 0.2
+    assert image_lag(samples[:2], recv[:2], 100.05) == pytest.approx(0.05)
+    assert image_lag([], [], 5.0) == 0.0

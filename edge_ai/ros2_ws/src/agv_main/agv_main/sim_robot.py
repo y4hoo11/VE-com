@@ -100,9 +100,13 @@ class SimRobot(RobotBridgeBase):
         self.world = SimWorld(path, start=start, obstacles=parse_obstacles(sc["obstacles"]),
                               wheelbase=float(veh["wheelbase"]), max_steer_deg=steer_deg,
                               length=float(veh["length"]), width=float(veh["width"]),
-                              true_gain=gain, deadband=deadband, seed=int(sc["seed"]))
+                              true_gain=gain, deadband=deadband, seed=int(sc["seed"]),
+                              # 加速の遅れは、オドメトリと同じ speed_model.tau_s（実機で測った値）
+                              accel_tau=float(self.cfg["speed_model"].get("tau_s", 0.25)),
+                              stop_tau=float(self.cfg["speed_model"].get("stop_tau_s", self.cfg["speed_model"].get("tau_s", 0.25))))
         self.get_logger().info(f"シミュレーター: 地図 {path}, 初期位置 {start}, 障害物 {self.world.obstacles}, "
-                               f"車の速さ gain {gain} deadband {deadband}, いっぱいの舵角 {steer_deg}°")
+                               f"車の速さ gain {gain} deadband {deadband} 加速の遅れ {self.world.accel_tau} 秒・止まるときの遅れ {self.world.stop_tau} 秒, "
+                               f"いっぱいの舵角 {steer_deg}°")
         return SimEsp32(self.world)
 
     def _scan_tick(self) -> None:

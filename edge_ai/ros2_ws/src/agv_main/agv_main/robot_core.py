@@ -29,7 +29,7 @@ ROBOT_DEFAULTS = {
                "camera_optical": "camera_optical_frame"},
     "esp32": {"port": "auto", "baud": 115200},
     "vehicle": {"wheelbase": 0.257, "max_steer_deg": 25.0, "length": 0.42, "width": 0.19, "max_steer_rate": 1.5},
-    "speed_model": {"deadband": 0.06, "gain_mps": 2.4, "min_speed": 0.12, "min_throttle": 0.087, "tau_s": 0.25,
+    "speed_model": {"deadband": 0.06, "gain_mps": 2.4, "min_speed": 0.12, "min_throttle": 0.087, "tau_s": 0.25, "stop_tau_s": 0.25,
                     "ticks_per_meter": 0.0},
     "laser": {"x": 0.05, "y": 0.0, "z": 0.12, "yaw_deg": 0.0, "min_range": 0.12, "max_range": 8.0},
     "camera_mount": {"x": 0.215, "y": -0.02, "z": 0.05, "pitch_deg": 0.0, "yaw_deg": 0.0},
@@ -135,7 +135,8 @@ class RobotCore:
         self.body_length = float(veh.get("length", 0.42))
         self.body_width = float(veh.get("width", 0.19))
         self.odom = WheelOdometry(veh, self.speed_model, float(sm_cfg.get("tau_s", 0.25)),
-                                  float(sm_cfg.get("ticks_per_meter", 0.0)))
+                                  float(sm_cfg.get("ticks_per_meter", 0.0)),
+                                  float(sm_cfg.get("stop_tau_s", sm_cfg.get("tau_s", 0.25))))
         # 走りながらの自動補正（LiDAR の重ね合わせは別スレッドで計算する。車の制御を遅らせないため）
         self.autocal = AutoCal(dict(cfg.get("autocal") or {}), float(veh.get("wheelbase", 0.257)),
                                float(veh.get("max_steer_deg", 25.0)), threaded=autocal_threaded)

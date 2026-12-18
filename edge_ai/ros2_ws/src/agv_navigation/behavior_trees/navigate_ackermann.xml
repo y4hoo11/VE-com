@@ -32,7 +32,10 @@
             <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
             <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
           </Sequence>
-          <BackUp backup_dist="0.30" backup_speed="0.15"/>
+          <!-- 下がる速さは、実機がいちばん遅くても出る 0.91 m/s（robot.yaml の min_speed）。前は 0.15。
+               指令を 0.15 にしても車は 0.91 m/s で下がるので、後ろにぶつからないかの確かめ（simulate_ahead_time 2 秒）が
+               30cm 先までしか見ず、仮想空間で後ろの壁にぶつかった（2026-12-18） -->
+          <BackUp backup_dist="0.30" backup_speed="0.91"/>
           <Wait wait_duration="3"/>
         </RoundRobin>
       </ReactiveFallback>
