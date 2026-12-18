@@ -1,7 +1,7 @@
 // 横から出てくるパネル（車両・タスク・ログ）。車両の中身は車両詳細ページでも使う
 import type { ReactNode } from 'react';
 import { ERR, PHASE, rosModeText, wpByName, type Vehicle } from '../../shared/store/data'; // rosModeText を追加 K
-import { commandBlock } from './commandBlock';
+import { commandBlock, poseBlock } from './commandBlock';
 import {
   askCancel,
   reissueTask,
@@ -88,6 +88,7 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
   // 運行操作を送れないとき（理由をボタンの説明に出す）
   const ng = commandBlock(v, 'OTHER');
   const pauseNg = commandBlock(v, 'PAUSE'); // 一時停止は異常停止中でも送れる（REMOTE-077）
+  const poseNg = poseBlock(v); // 現在地の設定は、自然に戻る異常だけの異常停止中でも送れる（REMOTE-006）
   const pauseBtn = v.paused ? (
     <Btn size="sm" variant="pri" op disabled={!!ng} title={ng ?? undefined} onClick={() => resume(v.id)}>
       再開
@@ -205,6 +206,10 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
           <div className="flex flex-wrap gap-2">
             <Btn size="sm" disabled={!!ng} title={ng ?? undefined} onClick={() => askHome(v.id)}>
               充電箇所に戻る
+            </Btn>
+            {/* 自己位置を見失っていなくても、ずれに気づいたら地図で直せるように、いつも出す */}
+            <Btn size="sm" disabled={!!poseNg} title={poseNg ?? '地図で場所と向きを選び、車両に今の位置を教えます'} onClick={() => startMapMode('pose', v.id)}>
+              現在地を設定する
             </Btn>
           </div>
         </Section>

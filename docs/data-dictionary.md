@@ -5,7 +5,7 @@ DB の列・MQTT の項目・API の項目と、対応するドメインの言�
 
 | 場所 | 項目 | 型 | 対応するドメインの言葉 | メモ |
 |---|---|---|---|---|
-| MQTT `agv/{id}/telemetry` | `status`・`battery`・`x`・`y`・`theta`・`mapId` | JSON | 定期報告（状態・電池・位置・向き・地図） | `status` の無いものは車体の安全装置から届く。`speed`・`locQuality`・`piTemp`・`note`・`queued` などは保存せず画面に流す |
+| MQTT `agv/{id}/telemetry` | `status`・`battery`・`x`・`y`・`theta`・`mapId` | JSON | 定期報告（状態・電池・位置・向き・地図） | `status` の無いものは車体の安全装置から届く。`speed`・`locQuality`・`piTemp`・`note`・`queued` などは保存せず画面に流す。`paused`（一時停止中）は画面に流し、運行管理システムもメモリに覚える（現在地の設定を送るかどうかに使う） |
 | MQTT `agv/{id}/task` | `taskId`・`status`・`phase`・`progress`・`message` | JSON | 進捗・段階 | `taskId: null` と `command`（`GOTO`・`RETURN_HOME`）はタスクではない移動 |
 | MQTT `agv/{id}/emergency` | `code`・`reason`・`source` | JSON | 緊急停止の知らせ・異常の原因 | `code` が無ければ原因が分からない（`UNKNOWN`） |
 | MQTT `agv/{id}/online` | `online` | boolean | 車両との接続が切れた知らせ | `false` は自律走行PC の遺言 |

@@ -141,6 +141,13 @@ export interface PendingMoveStore {
   get(vehicleId: string): boolean | null;
 }
 
+/** 車両が一時停止中だと知らせてきているか（車両ごと。最後に届いた定期報告。今はメモリ。docs/architecture.md の 11.1 の表） */
+export interface PausedStore {
+  set(vehicleId: string, paused: boolean): void;
+  /** まだ分からない（一時停止かどうかを含む定期報告を受け取っていない）ときは null */
+  get(vehicleId: string): boolean | null;
+}
+
 /** 【仮】テスト用に手でオンラインにした車両（通信の途切れを見張らない。今はメモリ） */
 export interface TestOnlineStore {
   set(vehicleId: string, on: boolean): void;

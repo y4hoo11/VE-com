@@ -17,6 +17,8 @@ export function makeSendVehicleCommand(deps: {
   emergency: EmergencyRecovery;
   map: RemoteMap;
   isManualDriving: (vehicleId: string) => boolean;
+  /** 車両が一時停止中だと知らせてきているか（車両の状態監視が定期報告から覚えたもの） */
+  isPaused: (vehicleId: string) => boolean;
   commands: RemoteCommands;
   vehicleLog: RemoteVehicleLog;
 }): SendVehicleCommand {
@@ -30,6 +32,7 @@ export function makeSendVehicleCommand(deps: {
       recoverable: () => deps.emergency.allowsRecovery(vehicleId),
       latched: () => deps.emergency.hasLatched(vehicleId),
       isManualDriving: () => deps.isManualDriving(vehicleId),
+      paused: () => deps.isPaused(vehicleId),
       activeTasks: () => deps.vehicles.countActiveTasks(vehicleId),
     });
     if (refusal) return { ok: false, refusal };

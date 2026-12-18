@@ -25,7 +25,8 @@ export type CommandRefusal =
   | 'VEHICLE_OFFLINE'
   | 'VEHICLE_IN_EMERGENCY'
   | 'MANUAL_DRIVING'
-  | 'VEHICLE_HAS_TASK';
+  | 'VEHICLE_HAS_TASK'
+  | 'TASK_NOT_PAUSED';
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
@@ -66,6 +67,8 @@ export interface CommandVehicleFacts {
   /** 解除待ちの緊急停止があるか（Web から緊急停止をかけた直後で、車両の知らせがまだ届いていないときも true） */
   latched: () => boolean;
   isManualDriving: () => boolean;
+  /** 車両が一時停止中だと知らせてきているか（最後に届いた定期報告。まだ届いていなければ false） */
+  paused: () => boolean;
   activeTasks: () => Promise<number>;
 }
 
@@ -74,6 +77,8 @@ export interface CommandVehicleFacts {
  * 異常停止中・解除待ちの緊急停止があるときは送らない（REMOTE-003・058）。ただし次は送る：
  *   - 一時停止（止める命令は断らない。自然に戻る異常の原因が消えて走り出す前に止めておける：REMOTE-077）
  *   - 自己位置を見失った・障害物で進めないなど自動で戻る異常だけのときの「現在地の設定」（REMOTE-006）
+ * 地点へ移動・ホームへ戻るは、手動操縦中・タスクの途中には送らない（REMOTE-004）。
+ * 現在地の設定は、手動操縦中でも送る。タスクの途中は、一時停止中・異常停止中（止まっている）のときだけ送る（REMOTE-080・081）
  */
 export async function decideVehicleCommand(command: VehicleCommand, facts: CommandVehicleFacts): Promise<CommandRefusal | null> {
   if (facts.status === null) return 'VEHICLE_NOT_FOUND';
@@ -81,6 +86,12 @@ export async function decideVehicleCommand(command: VehicleCommand, facts: Comma
   if (command.type === 'PAUSE') return null;
   if (facts.latched()) return 'VEHICLE_IN_EMERGENCY';
   if (facts.status === 'ERROR' && !(command.type === 'SET_POSE' && (await facts.recoverable()))) return 'VEHICLE_IN_EMERGENCY';
+  if (command.type === 'SET_POSE') {
+    // 位置を教え直すと車両は経路を引き直す。走っている最中に急に止まって向きを変えないよう、タスクの途中は止まっているときだけ送る（REMOTE-080・081）。
+    // 手動操縦中は、操縦している人が車両を止めて動かしているので送る（REMOTE-080）
+    if ((await facts.activeTasks()) > 0 && facts.status !== 'ERROR' && !facts.paused()) return 'TASK_NOT_PAUSED';
+    return null;
+  }
   if (MOVE_COMMANDS.includes(command.type)) {
     if (facts.isManualDriving()) return 'MANUAL_DRIVING';
     if ((await facts.activeTasks()) > 0) return 'VEHICLE_HAS_TASK';

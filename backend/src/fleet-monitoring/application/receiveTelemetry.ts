@@ -1,7 +1,7 @@
 // fleet-monitoring/application/receiveTelemetry.ts
 // 車両から定期報告（MQTT の agv/{id}/telemetry）が届いた（FLEET-001〜008）。車両の状態の写しを更新する。2つに分ける：
 //   arrived … 届いたその場で（列に入れる前に、届いた順に）呼ぶ。メモリだけを触る
-//     1. PC1 の報告なら、やりかけの移動があるかを覚える
+//     1. PC1 の報告なら、やりかけの移動があるか・一時停止中かを覚える
 //     2. 異常以外の状態が届いたら、安全が覚えている自動で戻る異常の原因を忘れる（解除の操作が要る原因は残す。FLEET-003・009）
 //        （列で待たせると、あとから届いた緊急停止で立てたラッチを、前に届いた報告が消してしまうため。docs/architecture.md の 11.1）
 //     3. 状態の入った報告（自律走行PC から）なら、届いた時刻を覚える（FLEET-083）
@@ -14,7 +14,7 @@
 //     5. 画面に写しを知らせる → 通信断から戻したら記録に残す → 状態が変わったら知らせる（自動割り当てのやり直し）
 import { pendingMoveFromTelemetry, statusForNewVehicle, telemetryClearsEmergency, telemetryStatusUpdate } from '@ve-con/domain';
 import type { FleetEventPublisher } from './events';
-import type { Clock, EmergencyCauses, FleetVehicleLog, PendingMoveStore, TelemetryWriter } from './ports';
+import type { Clock, EmergencyCauses, FleetVehicleLog, PausedStore, PendingMoveStore, TelemetryWriter } from './ports';
 
 /** 届いた定期報告（入口が JSON を読んだもの。telemetry は画面にそのまま流す追加の項目を、入口が形を確かめて選んだもの） */
 export interface TelemetryReport {
@@ -42,6 +42,7 @@ const battery = (v: unknown) => {
 export function makeReceiveTelemetry(deps: {
   vehicles: TelemetryWriter;
   pendingMoves: PendingMoveStore;
+  paused: PausedStore;
   emergency: EmergencyCauses;
   vehicleLog: FleetVehicleLog;
   events: FleetEventPublisher;
@@ -55,6 +56,7 @@ export function makeReceiveTelemetry(deps: {
     arrived(vehicleId, m) {
       const pending = pendingMoveFromTelemetry(m);
       if (pending !== undefined) deps.pendingMoves.set(vehicleId, pending);
+      if (typeof m.paused === 'boolean') deps.paused.set(vehicleId, m.paused);
       if (telemetryClearsEmergency(m.status)) deps.emergency.forgetRecovered(vehicleId);
       if (hasStatus(m)) statusHeardAt.set(vehicleId, deps.clock.now());
     },
