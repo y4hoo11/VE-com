@@ -17,6 +17,7 @@ import { Screen } from './screen';
 import { flushCommands } from './flush';
 import { releaseLocks } from './locks';
 import { DevLog } from './devLog';
+import { startBrokerLink, type BrokerLink } from './brokerLink';
 
 export interface ScenarioWorld {
   /** HTTP の API を呼ぶ（loginAs で役割を選ぶ） */
@@ -32,10 +33,21 @@ export interface ScenarioWorld {
    * そのあとで commandsFor を見れば「何も送られていない」を確かめられる。印の車両とタスク（ID は flush で始まる）が DB に残る
    */
   flushCommands(operator: ApiClient): Promise<string>;
+  /**
+   * 運行管理システムとブローカーの接続だけを切る・つなぎ直す（brokerLink.ts）。setupScenario({ brokerLink: true }) のときだけ使える。
+   * 切ったままテストが終わっても、次のテストの前につなぎ直す
+   */
+  readonly brokerLink: { cut(): Promise<void>; restore(): Promise<void> };
 }
 
-export function setupScenario(): ScenarioWorld {
+export interface ScenarioOptions {
+  /** 運行管理システムとブローカーのあいだに門を置き、world.brokerLink で切れるようにする */
+  brokerLink?: boolean;
+}
+
+export function setupScenario(options: ScenarioOptions = {}): ScenarioWorld {
   let backend: TestBackend | undefined;
+  let link: BrokerLink | undefined;
   let api: Api | undefined;
   let vehicles: FakeVehicles | undefined;
   let devLog: DevLog | undefined;
@@ -43,6 +55,10 @@ export function setupScenario(): ScenarioWorld {
 
   beforeAll(async () => {
     await resetDb();
+    if (options.brokerLink) {
+      link = await startBrokerLink();
+      process.env.MQTT_BROKER_URL = link.url; // backend を読み込む前に入れる
+    }
     vehicles = await FakeVehicles.connect();
     devLog = await DevLog.start();
     backend = await startTestBackend(vehicles);
@@ -61,12 +77,15 @@ export function setupScenario(): ScenarioWorld {
   // 画面を切る（手動操縦などの、画面につながった状態を次のテストに残さない）
   afterEach(async () => {
     for (const s of screens.splice(0)) s.close();
+    // 切ったままテストが落ちても、次のテストに持ち越さない
+    if (link?.isCut && vehicles) await link.restore(vehicles);
     // テストが途中で落ちても、ロックを持ったトランザクションを次のテストに残さない（locks.ts）
     await releaseLocks();
   });
 
   afterAll(async () => {
     await backend?.stop();
+    await link?.stop();
     devLog?.close();
     await vehicles?.close();
     await closeTestDb();
@@ -95,6 +114,16 @@ export function setupScenario(): ScenarioWorld {
     flushCommands(operator: ApiClient) {
       if (!vehicles) throw new Error('ブローカーにまだつないでいません（setupScenario の beforeAll の前）');
       return flushCommands(vehicles, operator);
+    },
+    brokerLink: {
+      cut() {
+        if (!link) throw new Error('ブローカーとの接続を切るには、setupScenario({ brokerLink: true }) にします');
+        return link.cut();
+      },
+      restore() {
+        if (!link || !vehicles) throw new Error('ブローカーとの接続を切るには、setupScenario({ brokerLink: true }) にします');
+        return link.restore(vehicles);
+      },
     },
   };
 }

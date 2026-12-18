@@ -219,7 +219,7 @@ test('（今の動き）覚えていない車両：原因の無い異常の記�
   expect(await setPose(screen, id)).toEqual(REFUSED_COMMAND);
 });
 
-test('（今の動き）覚えていない車両：10分より古い記録は使わない（分からなければ断る）', async () => {
+test('REMOTE-054 覚えていない車両で、直近10分の記録に異常が無く原因が分からないなら、現在地の設定も手動操縦も断る（10分より古い記録は使わない）', async () => {
   const id = 'S-restore-old';
   await givenVehicle({ id, status: VehicleStatus.ERROR });
   await givenErrorLog(id, LOOKBACK_MS / 60000 + 1, { code: 'LOCALIZATION_LOST' });

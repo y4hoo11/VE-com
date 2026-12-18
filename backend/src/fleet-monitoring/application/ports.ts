@@ -41,7 +41,8 @@ export interface TelemetryChange {
   currentTheta?: number;
   /** 今のまま、届いた値を確かめずに使う（空なら変えない） */
   currentMapId?: unknown;
-  lastHeartbeat: Date;
+  /** 状態の入った定期報告のときだけ渡す（FLEET-083） */
+  lastHeartbeat?: Date;
 }
 
 /** 未登録の車両から定期報告が届いたときに作る項目（今のまま、届いた値を確かめずに使うものがある） */

@@ -65,6 +65,8 @@ export const LOG_EVENTS = [
   'WAYPOINTS_LOADED', // 地点のファイルを読んだ
   'WAYPOINTS_READ_FAILED', // 地点のファイルを読めなかった
   'WAYPOINTS_RELOADED', // 起動のときに読めなかった DB の地点を、あとから読めた（MAP-103）
+  'MAP_SWITCH_UNKNOWN', // 車両から、知らない種類の地図の切り替えの知らせが届いた。車両の記録には残さない（MAP-037）
+  'MAP_SWITCH_FROM_UNKNOWN_VEHICLE', // 登録されていない車両から、地図の切り替えの知らせが届いた。車両の記録には残さない（MAP-014）
 ] as const;
 
 export type LogEvent = (typeof LOG_EVENTS)[number];

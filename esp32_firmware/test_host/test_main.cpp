@@ -165,6 +165,30 @@ static void testStopBrake() {
   CHECK(g_pwm_us[P.ch_esc] == 1500);
 }
 
+// 実機の値で、スロットル（‰）→ ESC のパルス幅（2026-12-18 から）。
+//   ラズパイ側の同じ計算（agv_main/esc_pulse.py）のテスト test/test_esc_pulse.py の PULSE_TABLE と同じ表。
+//   片方を変えたら、もう片方も合わせる
+static void testPulseTable() {
+  printf("[pulse table]\n");
+  struct Case { int thr; int us; };
+  // thr_invert 1 なので、車の前進（+）は esc_rev_us（1500 より小さい）、車の後退（-）は esc_fwd_us（1500 より大きい）
+  const Case cases[] = {{93, 1418}, {-87, 1566}, {200, 1368}, {300, 1368}, {-300, 1602}, {1, 1460}};
+  for (const Case& c : cases) {
+    P = Params();
+    P.thr_invert = 1;
+    P.max_thr = 200;
+    P.esc_deadband_us = 40;
+    P.esc_fwd_us = 350;
+    P.esc_rev_us = 500;
+    P.esc_neutral_us = 1500;
+    Drive d;
+    d.begin();
+    run(d, 1000, 0, c.thr);  // 後退は ブレーキ → ニュートラル → 後退 のあと
+    if (g_pwm_us[P.ch_esc] != c.us) printf("  thr %d: %d us（期待 %d us）\n", c.thr, g_pwm_us[P.ch_esc], c.us);
+    CHECK(g_pwm_us[P.ch_esc] == c.us);
+  }
+}
+
 static void testDrive() {
   printf("[drive]\n");
   P = Params();
@@ -236,6 +260,7 @@ int main() {
   testParams();
   testTicks();
   testDrive();
+  testPulseTable();
   testStopBrake();
   testStopBrakeBySpeed();
   if (fails) {

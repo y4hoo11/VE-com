@@ -1,13 +1,11 @@
 // spec/dispatch/cancel-task.feature のシナリオのテスト。外の窓口（HTTP の API・MQTT・画面の Socket.IO・DB）だけを通す（docs/architecture.md の 16.1）
-//
-// 書いていないもの：
-//   - DISPATCH-034（@未確認。車両との通信網につながっていないときの警告）… テストの中でブローカーとの接続だけを切る手段がまだ無い
 import { expect, test } from 'vitest';
 import { LogLevel, TaskStatus, VehicleStatus } from '@prisma/client';
 import { eventually, givenSetting, givenTask, givenVehicle, lockRow, setupScenario, testDb, waitForLockWaiters, waitForStatementsDone } from '../../support';
 import { SQL, startAutoRunHeldAtVehicle, type AutoRunBody } from './races';
 
-const world = setupScenario();
+// DISPATCH-034 の「運行管理システムが車両との通信網につながっていない」は、運行管理システムとブローカーの接続だけを切って作る（test/support/brokerLink.ts）
+const world = setupScenario({ brokerLink: true });
 
 const MESSAGE_CANCELLED = 'タスクをキャンセル（削除）しました';
 const MESSAGE_ABORTED = 'タスクを中止しました';
@@ -108,6 +106,30 @@ test.each([
   expect(await world.vehicles.waitForCommand(vehicleId, (c) => c.action === 'CANCEL_TASK')).toEqual({ action: 'CANCEL_TASK', taskId: taskX });
   // 車両Aの状態は <車両の状態> のままである
   expect((await testDb().vehicle.findUniqueOrThrow({ where: { id: vehicleId } })).status).toBe(vehicleStatus);
+});
+
+test('DISPATCH-034 運行管理システムが車両との通信網につながっていなくても、取り消しは記録し、つながり直したら中止の命令を送る', async () => {
+  // Given タスクXが実行中で、車両Aに割り当てられている
+  await givenVehicle({ id: 'A034', name: '車両A', status: VehicleStatus.RUNNING });
+  await givenTask({ id: 'X034', title: 'タスクX', status: TaskStatus.IN_PROGRESS, assignedVehicleId: 'A034', startedAt: new Date() });
+  const operator = await world.api.loginAs('OPERATOR');
+  // And 運行管理システムが車両との通信網につながっていない
+  await world.brokerLink.cut();
+
+  // When オペレーターがタスクXを取り消す
+  const res = await operator.delete('/tasks/X034');
+
+  // Then タスクXの状態は取り消し済みになる
+  expect((await testDb().task.findUniqueOrThrow({ where: { id: 'X034' } })).status).toBe(TaskStatus.CANCELLED);
+  // And 応答に警告「車両との通信網につながっていないため、中止の命令がまだ車両に届いていません」が付く
+  expect(res.status).toBe(200);
+  expect(res.body).toEqual({ message: MESSAGE_ABORTED, warning: '車両との通信網につながっていないため、中止の命令がまだ車両に届いていません' });
+  // 切れているあいだは、車両Aに中止の命令は届いていない
+  expect(world.vehicles.commandsFor('A034')).toEqual([]);
+
+  // And 運行管理システムが車両との通信網につながり直したら、車両Aに中止の命令（タスクXの ID）が送られる
+  await world.brokerLink.restore();
+  expect(await world.vehicles.waitForCommand('A034', (c) => c.action === 'CANCEL_TASK')).toEqual({ action: 'CANCEL_TASK', taskId: 'X034' });
 });
 
 test.each([

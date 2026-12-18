@@ -68,5 +68,9 @@ Claude outputs/
 # ラズパイで録った rosbag（大きいので Git に入れない）
 edge_ai/ros2_ws/bags/
 
+# ラズパイでプログラムが落ちたときに残るコアファイル（ros2_ws の直下にだけできる。2026-12-18 から）
+edge_ai/ros2_ws/core
+edge_ai/ros2_ws/core.[0-9]*
+
 # marker_check で測った回（edge_ai/ros2_ws/run_marker_check.sh。PC1 に残す）
 edge_ai/ros2_ws/marker_runs/

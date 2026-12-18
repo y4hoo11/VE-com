@@ -40,7 +40,7 @@ function createFleetMonitoring() {
   // ---- ユースケース ----
   const telemetry = makeReceiveTelemetry({ vehicles, pendingMoves, paused: pausedVehicles, emergency: { forgetRecovered: (id) => safety.latch.forgetRecovered(id), hasLatched: (id) => safety.latch.hasLatched(id) }, vehicleLog, events, clock });
   const disconnected = makeVehicleDisconnected({ vehicles, vehicleLog, events });
-  const mapSwitch = makeReportMapSwitch({ vehicles, vehicleLog, events });
+  const mapSwitch = makeReportMapSwitch({ vehicles, vehicleLog, events, logger: log });
   const manage = makeManageVehicles({ uow, vehicles, testOnline, vehicleLog, events, clock });
   const queries = makeFleetQueries({ vehicles, logs: new PrismaVehicleLogReader(prisma) });
   // 設定「ログの保存期間」を過ぎた車両の記録を消す（SETTINGS-103）
