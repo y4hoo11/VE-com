@@ -230,7 +230,7 @@ planner_server:
       angle_quantization_bins: 72
       analytic_expansion_ratio: 3.5
       analytic_expansion_max_length: 3.0
-      minimum_turning_radius: 0.60             # = 0.257 / tan(25°) ≒ 0.55 に余裕。舵角を実測したら直す
+      minimum_turning_radius: 0.70             # 実測の舵いっぱい 22°（2026-12-18）: 0.257 / tan(22°) ≒ 0.64 に余裕
       reverse_penalty: 2.5                     # 後退は前進よりこれだけ「高くつく」→ 必要なときだけ下がる
       change_penalty: 0.5
       non_straight_penalty: 1.2
