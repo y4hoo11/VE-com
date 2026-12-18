@@ -1,5 +1,6 @@
-// 単発の命令（一時停止・再開・積み降ろし完了・地点へ移動・ホームへ戻る・現在地の設定）の今の動きを外から固定するテスト。
-// シナリオ（spec/remote-operation/）はまだ無いので、ID は付けず「（今の動き）」の名前にする。
+// 単発の命令（一時停止・再開・積み降ろし完了・地点へ移動・ホームへ戻る・現在地の設定）を外から確かめるテスト。
+// シナリオは spec/remote-operation/vehicle-commands.feature（REMOTE-068 は manual-drive.feature）。続きは vehicle-command-more.test.ts。
+// シナリオに無い今の動きは、ID を付けず「（今の動き）」の名前にする。
 // 外の窓口（画面の Socket.IO・MQTT・DB）だけを通す（docs/architecture.md の 16.1）
 //
 // 書いていないもの：
@@ -7,41 +8,48 @@
 //     単体テスト（src/remote-operation/application/remoteOperation.test.ts）で確かめる
 import { expect, test } from 'vitest';
 import { LogLevel, TaskStatus, VehicleStatus } from '@prisma/client';
-import { eventually, givenTask, givenVehicle, setupScenario, testDb } from '../../support';
+import { eventually, givenTask, givenVehicle, setupScenario, testDb, type Screen } from '../../support';
 
 const world = setupScenario();
 
+// 送った命令を記録したことが、運行管理システムを開いている全員（送った人・ほかの人）の画面に届く
+async function waitForLogOnScreens(screens: Screen[], vehicleId: string, message: string) {
+  for (const s of screens) {
+    expect(await s.waitForEvent<Record<string, unknown>>('log:new', (p) => p.vehicleId === vehicleId && p.message === message)).toMatchObject({ level: 'INFO' });
+  }
+}
+
 test.each([
-  ['PAUSE', {}, { action: 'PAUSE' }, '一時停止'],
-  ['RESUME', {}, { action: 'RESUME' }, '再開'],
-  ['CONFIRM', {}, { action: 'CONFIRM' }, '積み降ろし完了'],
-  ['RETURN_HOME', {}, { type: 'RETURN_HOME' }, 'ホームへ戻る'],
-  ['GOTO', { target: ' Dock-B ' }, { type: 'GOTO', target: 'Dock-B' }, 'Dock-B へ移動'],
-  ['GOTO', { x: 1.234, y: -2 }, { type: 'GOTO', x: 1.234, y: -2 }, '(1.23, -2.00) へ移動'],
-  ['SET_POSE', { x: 1, y: 2, theta: Math.PI / 2 }, { action: 'SET_POSE', x: 1, y: 2, theta: Math.PI / 2 }, '現在地を設定（x 1.00 / y 2.00 / 向き 90°）'],
-] as const)('（今の動き）%s %j を送ると、命令を送って記録に残す', async (type, extra, command, desc) => {
-  const id = `C-${type}-${Object.keys(extra).join('')}`;
+  ['地点 Dock-B へ移動', { type: 'GOTO', target: 'Dock-B' }, { type: 'GOTO', target: 'Dock-B' }, 'Dock-B へ移動'],
+  ['ホームへ戻る', { type: 'RETURN_HOME' }, { type: 'RETURN_HOME' }, 'ホームへ戻る'],
+  ['現在地を x 1.0・y 2.0・向き 1.57 ラジアンに設定', { type: 'SET_POSE', x: 1.0, y: 2.0, theta: 1.57 }, { action: 'SET_POSE', x: 1, y: 2, theta: 1.57 }, '現在地を設定（x 1.00 / y 2.00 / 向き 90°）'],
+  ['一時停止', { type: 'PAUSE' }, { action: 'PAUSE' }, '一時停止'],
+  ['再開', { type: 'RESUME' }, { action: 'RESUME' }, '再開'],
+] as const)('REMOTE-001 待機中の車両に「%s」を送ったら、車両に命令を送り、記録に残し、全員に知らせる', async (_label, data, command, desc) => {
+  const id = `C-send-${data.type}`;
   await givenVehicle({ id });
   const operator = await world.api.loginAs('OPERATOR');
   const screen = await world.openScreen(operator);
-  expect(await screen.emit('vehicle_command', { vehicleId: id, type, ...extra })).toEqual({ ok: true });
+  const otherScreen = await world.openScreen(await world.api.loginAs('VIEWER'));
+  expect(await screen.emit('vehicle_command', { vehicleId: id, ...data })).toEqual({ ok: true });
   expect(await world.vehicles.waitForCommand(id)).toEqual(command);
+  const message = `${desc}を指示しました（操作: ${operator.user!.username}）`;
   await eventually(async () => {
     const logs = await testDb().vehicleLog.findMany({ where: { vehicleId: id } });
-    expect(logs.map((l) => ({ level: l.logLevel, message: l.message }))).toEqual([
-      { level: LogLevel.INFO, message: `${desc}を指示しました（操作: ${operator.user!.username}）` },
-    ]);
+    expect(logs.map((l) => ({ level: l.logLevel, message: l.message }))).toEqual([{ level: LogLevel.INFO, message }]);
   });
+  await waitForLogOnScreens([screen, otherScreen], id, message);
 });
 
 test.each([
-  ['閲覧者', 'VIEWER', { vehicleId: 'C-x', type: 'PAUSE' }, '閲覧のみの権限では操作できません'],
-  ['車両IDが無い', 'OPERATOR', { type: 'PAUSE' }, '車両IDが指定されていません'],
-  ['命令の種類が違う', 'OPERATOR', { vehicleId: 'C-x', type: 'JUMP' }, '命令の種類が正しくありません'],
-  ['移動先が無い', 'OPERATOR', { vehicleId: 'C-x', type: 'GOTO', x: 1 }, '移動先が指定されていません'],
-  ['現在地が足りない', 'OPERATOR', { vehicleId: 'C-x', type: 'SET_POSE', x: 1, y: 2 }, '現在地の指定が正しくありません'],
-  ['未登録の車両', 'OPERATOR', { vehicleId: 'C-none', type: 'PAUSE' }, '車両が見つかりません'],
-] as const)('（今の動き）単発の命令を断る：%s', async (_label, role, data, error) => {
+  ['REMOTE-052', '地点名も座標も付けない地点へ移動', 'OPERATOR', { vehicleId: 'C-x', type: 'GOTO' }, '移動先が指定されていません'],
+  ['REMOTE-052', '地点名が空白だけで、座標が x 3.0 だけの地点へ移動', 'OPERATOR', { vehicleId: 'C-x', type: 'GOTO', target: '   ', x: 3.0 }, '移動先が指定されていません'],
+  ['REMOTE-052', '向きを付けない現在地の設定', 'OPERATOR', { vehicleId: 'C-x', type: 'SET_POSE', x: 1.0, y: 2.0 }, '現在地の指定が正しくありません'],
+  ['REMOTE-052', '決まっていない種類（前へ跳ぶ）の命令', 'OPERATOR', { vehicleId: 'C-x', type: 'JUMP_FORWARD' }, '命令の種類が正しくありません'],
+  ['REMOTE-052', '車両を指定しない一時停止', 'OPERATOR', { type: 'PAUSE' }, '車両IDが指定されていません'],
+  ['REMOTE-002', '閲覧者からの一時停止', 'VIEWER', { vehicleId: 'C-x', type: 'PAUSE' }, '閲覧のみの権限では操作できません'],
+  ['REMOTE-003', '未登録の車両への一時停止', 'OPERATOR', { vehicleId: 'C-none', type: 'PAUSE' }, '車両が見つかりません'],
+] as const)('%s 単発の命令を断り、何も送らず、記録も増やさない：%s', async (_id, _label, role, data, error) => {
   await givenVehicle({ id: 'C-x' });
   const user = await world.api.loginAs(role);
   const screen = await world.openScreen(user);
@@ -63,24 +71,63 @@ test.each([
   expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'RESUME' })).toEqual({ ok: false, error });
 });
 
+// 車両をタスクや手動操縦の途中にする。task はタスクXの状態（割り当て待ちなら車両には割り当てない）、driving はその画面から手動操縦を始めるか
+async function givenBusyVehicle(id: string, screen: Screen, busy: { task?: TaskStatus; driving?: boolean }) {
+  await givenVehicle({ id, status: busy.task === TaskStatus.IN_PROGRESS && !busy.driving ? VehicleStatus.RUNNING : VehicleStatus.IDLE });
+  // 手動操縦はタスクを持つ車両では始められないので、先に始めてからタスクを置く
+  if (busy.driving) expect(await screen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: true });
+  if (busy.task) await givenTask({ id: `X-${id}`, title: 'タスクX', status: busy.task, ...(busy.task === TaskStatus.PENDING ? {} : { assignedVehicleId: id }) });
+}
+
+const isMoveCommand = (c: Record<string, unknown>) => c.type === 'GOTO' || c.type === 'RETURN_HOME' || c.action === 'SET_POSE';
+const HAS_TASK = 'タスクを実行中です。先にタスクを中止してください';
+const DRIVING = '手動操縦中です。操縦をやめてから操作してください';
+
 test.each([
-  ['GOTO', { target: 'Dock-B' }],
-  ['RETURN_HOME', {}],
-  ['SET_POSE', { x: 0, y: 0, theta: 0 }],
-] as const)('（今の動き）移動の命令（%s）は、タスクを実行中・手動操縦中の車両には送れない。一時停止などは送れる', async (type, extra) => {
-  const busy = `C-busy-${type}`;
-  await givenVehicle({ id: busy, status: VehicleStatus.RUNNING });
-  await givenTask({ id: `T-${busy}`, status: TaskStatus.IN_PROGRESS, assignedVehicleId: busy });
-  const driving = `C-driving-${type}`;
-  await givenVehicle({ id: driving });
+  ['タスクXを実行中', 'run-goto', { task: TaskStatus.IN_PROGRESS }, { type: 'GOTO', target: 'Dock-B' }, HAS_TASK],
+  ['タスクXを実行中', 'run-home', { task: TaskStatus.IN_PROGRESS }, { type: 'RETURN_HOME' }, HAS_TASK],
+  ['タスクXを実行中', 'run-pose', { task: TaskStatus.IN_PROGRESS }, { type: 'SET_POSE', x: 1.0, y: 2.0, theta: 0 }, HAS_TASK],
+  ['タスクXが割り当て済み', 'assigned-home', { task: TaskStatus.ASSIGNED }, { type: 'RETURN_HOME' }, HAS_TASK],
+  ['手動操縦中', 'drive-pose', { driving: true }, { type: 'SET_POSE', x: 1.0, y: 2.0, theta: 0 }, DRIVING],
+  ['手動操縦中', 'drive-goto', { driving: true }, { type: 'GOTO', target: 'Dock-B' }, DRIVING],
+  ['手動操縦中で、タスクXも実行中', 'drive-run-home', { driving: true, task: TaskStatus.IN_PROGRESS }, { type: 'RETURN_HOME' }, DRIVING],
+] as const)('REMOTE-004 %s の車両への移動の命令（%s）は断り、何も送らず、記録も増やさない', async (_label, name, busy, data, error) => {
+  const id = `C-busy-${name}`;
   const operator = await world.api.loginAs('OPERATOR');
   const screen = await world.openScreen(operator);
-  expect(await screen.emit('manual_drive_start', { vehicleId: driving })).toEqual({ ok: true });
+  await givenBusyVehicle(id, screen, busy);
+  const before = await testDb().vehicleLog.count({ where: { vehicleId: id } });
 
-  expect(await screen.emit('vehicle_command', { vehicleId: busy, type, ...extra })).toEqual({ ok: false, error: 'タスクを実行中です。先にタスクを中止してください' });
-  expect(await screen.emit('vehicle_command', { vehicleId: driving, type, ...extra })).toEqual({ ok: false, error: '手動操縦中です。操縦をやめてから操作してください' });
-  expect(await screen.emit('vehicle_command', { vehicleId: busy, type: 'PAUSE' })).toEqual({ ok: true });
-  expect(await screen.emit('vehicle_command', { vehicleId: driving, type: 'CONFIRM' })).toEqual({ ok: true });
+  expect(await screen.emit('vehicle_command', { vehicleId: id, ...data })).toEqual({ ok: false, error });
+  await world.flushCommands(await world.api.loginAs('OPERATOR', '印を送る人'));
+  // 手動操縦中なら、手動操縦の見回りが送る止める指示（速さ 0）は数えない
+  const sent = world.vehicles.commandsFor(id);
+  expect('driving' in busy ? sent.filter(isMoveCommand) : sent).toEqual([]);
+  expect(await testDb().vehicleLog.count({ where: { vehicleId: id } })).toBe(before);
+});
+
+test.each([
+  ['タスクXを実行中', '一時停止', { task: TaskStatus.IN_PROGRESS }, 'PAUSE'],
+  ['タスクXを実行中', '再開', { task: TaskStatus.IN_PROGRESS }, 'RESUME'],
+  ['タスクXを実行中', '積み降ろし完了', { task: TaskStatus.IN_PROGRESS }, 'CONFIRM'],
+  ['手動操縦中で、タスクXは割り当て待ち', '一時停止', { driving: true, task: TaskStatus.PENDING }, 'PAUSE'],
+] as const)('REMOTE-005 %s の車両にも「%s」を送り、記録に残す。タスクXの状態は変わらない', async (_label, desc, busy, type) => {
+  const id = `C-busy-ok-${type}-${'driving' in busy ? 'drive' : 'run'}`;
+  const operator = await world.api.loginAs('OPERATOR');
+  const screen = await world.openScreen(operator);
+  await givenBusyVehicle(id, screen, busy);
+
+  expect(await screen.emit('vehicle_command', { vehicleId: id, type })).toEqual({ ok: true });
+  expect(await world.vehicles.waitForCommand(id, (c) => c.action === type)).toEqual({ action: type });
+  await eventually(async () => {
+    const logs = await testDb().vehicleLog.findMany({ where: { vehicleId: id, message: { endsWith: `を指示しました（操作: ${operator.user!.username}）` } } });
+    expect(logs.map((l) => ({ level: l.logLevel, message: l.message }))).toEqual([
+      { level: LogLevel.INFO, message: `${desc}を指示しました（操作: ${operator.user!.username}）` },
+    ]);
+  });
+  expect((await testDb().task.findUniqueOrThrow({ where: { id: `X-${id}` } })).status).toBe(busy.task);
+  // 画面を閉じて手動操縦が終わると、割り当て待ちのタスクXが自動で割り当てられうるので、次のテストに持ち越さないよう消しておく
+  await testDb().task.delete({ where: { id: `X-${id}` } });
 });
 
 test.each([
