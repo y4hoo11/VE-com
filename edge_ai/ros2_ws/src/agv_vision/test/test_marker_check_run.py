@@ -88,12 +88,15 @@ class FakeCheck(mc_mod.MarkerCheck):
         self.lock = threading.Lock()
         self.seen_at, self.front = 0.0, None
         self.rec_front = self.rec_drive = self.rec_out = self.rec_recv = self.rec_safety = None
+        self.mid, self.offsets = 0, {0: 0.0, 1: -1.0, 2: 1.0}   # 壁に向かって左から 2・0・1 番
+        self.seen_by_id, self.front_by_id = {}, {}
+        self.rec_obs = self.rec_frames = self.rec_frames_recv = None
         self.last_out = []
         self.guard_live = None
         self.speed_model = SpeedModel(self.cfg["speed_model"])
         self.safety, self.safety_reason = "CLEAR", ""
         self.info = {"esp32": True, "autocal": {"applied": False}}
-        self.frames = 0
+        self.frames, self.last_stamp = 0, 0.0
         self.loc = type("Loc", (), {"camera_xy": (0.215, -0.02)})()
         self.car: FakeCar | None = None
 
@@ -189,3 +192,27 @@ def test_autocal_applied_refuses(tmp_path):
     assert not any("自動補正" in s for s in check.problems("turn", 1.0, 0.10))
     check.info = {"esp32": True, "autocal": {"applied": False}}
     assert not any("自動補正" in s for s in check.problems("straight", 0.0, 0.10))
+
+
+def seen(check: FakeCheck, **marks):
+    """今見えているマーカー（番号 → (前, 左)）を入れる"""
+    now = time.time()
+    for k, (x, y) in marks.items():
+        i = int(k[1:])
+        check.seen_by_id[i] = now
+        check.front_by_id[i] = PoseSample(now, x, y, i)
+
+
+def test_turn_placement_with_three_markers(tmp_path):
+    """曲がる回は、曲がる側の端のマーカーが画面の真ん中より曲がる側にあるか、まだ画面の外なら走れる"""
+    check = FakeCheck(tmp_path)
+    seen(check, m1=(2.5, 0.0))                       # 1 番（右の端）に向けた。0・2 番は左の画面の外
+    assert check.turn_side_problem(1.0) is None      # 左に曲がる: 0・1 番がこれから入ってくる
+    assert "右の端の 1 番" in check.turn_side_problem(-1.0)   # 右に曲がる: 右にはもうマーカーが無い
+    check2 = FakeCheck(tmp_path)
+    seen(check2, m2=(2.5, 0.5), m0=(2.5, -0.5))      # 2 番（左の端）が左に見えている
+    assert check2.turn_side_problem(1.0) is None
+    assert check2.problems("turn", 1.0) == []
+    check3 = FakeCheck(tmp_path)
+    seen(check3, m0=(1.2, 0.3))
+    assert any("1.8m 以上離す" in p for p in check3.problems("turn", -1.0))

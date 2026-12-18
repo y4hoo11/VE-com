@@ -32,7 +32,8 @@ def save_run(out_dir: str | Path, run: dict) -> Path:
     drive [[スロットル, ハンドル]]（ラズパイが実際に出した値）・output（ラズパイの robot_info の "drive"。
     ESP32 へ送った ‰ と ESC のパルス幅。2026-12-18 から）・cfg（測ったときの robot.yaml の値）など。
     2026-12-18 から: recv（画像ごとの、この PC で受け取った時刻）・guard（止める所の計算と、安全ガードの状態の移り変わり）・
-    ブレーキの回は stop_sent（止める指令を送った、この PC の時刻）"""
+    ブレーキの回は stop_sent（止める指令を送った、この PC の時刻）。obs [[t, 前, 左, 番号]]（写ったマーカー全部）・
+    offsets（番号 → 基準のマーカーから壁に沿って左へ [m]）。samples は基準のマーカーだけ"""
     d = Path(out_dir)
     d.mkdir(parents=True, exist_ok=True)
     name = f"{time.strftime('%H%M%S')}_{run['kind']}_{float(run['steer'] if run['kind'] == 'turn' else run['throttle']):+.2f}"
@@ -341,7 +342,12 @@ def _analyze(run: dict) -> RunResult:
 
     L = float(veh["wheelbase"])
     kappa0 = math.tan(steer * math.radians(float(veh["max_steer_deg"]))) / L
-    r = turn_result(samples, L, steer, cam=tuple(cfg["camera_xy"]), kappa0=kappa0, skip_s=accel_s)
+    # 壁に並べた何枚かのマーカーの記録（obs [[t, 前, 左, 番号]]・offsets。2026-12-18 から）があれば、それをまとめて使う
+    offsets = {int(k): float(v) for k, v in (run.get("offsets") or {}).items()}
+    if run.get("obs") and offsets:
+        samples = [PoseSample(*o) for o in run["obs"]]
+    r = turn_result(samples, L, steer, cam=tuple(cfg["camera_xy"]), kappa0=kappa0, skip_s=accel_s,
+                    offsets=offsets if run.get("obs") else None)
     if r is None:
         return RunResult(kind, False, thr, steer,
                          message=f"測れなかった（{why}。向きが 10° も変わらなかった）。マーカーが画面の端に映るように置いて、もう一度")
@@ -349,7 +355,8 @@ def _analyze(run: dict) -> RunResult:
         return RunResult(kind, False, thr, steer, turn=r, message="ハンドルと逆に曲がった。ESP32 のハンドルの向き（steer_invert）を確かめる")
     msg = (f"半径 {r.radius:.2f}m・本当の舵角 {r.steer_deg:.1f}°（いっぱいなら {r.max_steer_deg:.1f}°）・"
            f"回る速さ {math.degrees(abs(r.yaw_rate)):.0f}°/秒・速さ {r.speed:.2f} m/s"
-           f"（向きが {abs(r.sweep_deg):.0f}° 変わる間を測った。方向のずれ {r.bearing_err_deg:.2f}°。{why}）{note}")
+           f"（向きが {abs(r.sweep_deg):.0f}° 変わる間を測った。使ったマーカー {'・'.join(map(str, r.marker_ids))} 番。"
+           f"方向のずれ {r.bearing_err_deg:.2f}°。{why}）{note}")
     if r.bearing_err_deg > STEER_ERR_MAX:
         msg += f"\n    ※ 方向のずれが {STEER_ERR_MAX}° より大きい（滑った・マーカーを見まちがえた など）。測り直すと正確"
     return RunResult(kind, True, thr, steer, turn=r, message=msg)
