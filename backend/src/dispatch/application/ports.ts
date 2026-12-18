@@ -5,7 +5,7 @@
 // ロックを取る順番（11.1）：**いつも 車両 → タスク**。割り当て・取り消し・状態の手動の変更は、この順番でロックする（デッドロックを避けるため）。
 // 状態を書き換えるときは、**今の状態が from のときだけ**書き換える（changeStatusIf・assignIfPending・updateIf）。書き換えなかったら false（null）。
 // 車両からの進捗はロックしない。「終わっていないときだけ」書く（reportProgressIfUnfinished）
-import type { PlanTask, PlanVehicle, Point, TaskPhase, TaskStatus, VehicleStatus } from '@ve-con/domain';
+import type { OperatingHours, PlanTask, PlanVehicle, Point, TaskPhase, TaskStatus, VehicleStatus } from '@ve-con/domain';
 import type { UnitOfWork } from '../../shared/application/unitOfWork';
 
 export type { Clock } from '../../shared/application/clock';
@@ -122,7 +122,7 @@ export type TaskHistoryEvent =
   | { kind: 'ASSIGNED'; source: AssignSource; vehicleId: string; basis: AssignBasis | null }
   | { kind: 'CANCELLED'; title: string; actorName: string } // 割り当て待ちを取り消した
   | { kind: 'ABORTED'; title: string; actorName: string } // 割り当て済み・実行中を中止した
-  | { kind: 'CREATED'; userId: string | null }
+  | { kind: 'CREATED'; actorName: string } // 作った（DISPATCH-130）
   | { kind: 'REISSUED'; sourceTitle: string; actorName: string }
   | { kind: 'STATUS_CHANGED'; from: TaskStatus; to: TaskStatus; actorId: string } // 手で状態を変えた
   | { kind: 'EDITED'; fields: string[]; actorId: string } // 内容を編集した（fields … 変えた項目の名前）
@@ -232,6 +232,8 @@ export interface DispatchSettings {
   batteryThresholds(): Promise<{ battMin: number; battWarn: number }>;
   /** 全車両が使っている地図 */
   activeMapId(): Promise<string>;
+  /** 設定「稼働時間帯」。幅の外はタスクを割り当てない（SETTINGS-105） */
+  operatingHours(): Promise<OperatingHours>;
 }
 
 /** ほかのコンテキストがメモリに持っている車両の状態（docs/architecture.md の 11.1 の表） */

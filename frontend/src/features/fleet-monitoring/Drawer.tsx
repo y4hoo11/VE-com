@@ -103,7 +103,7 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
   <VChip v={v} />
   <BatteryGauge value={v.battery} />
-  <span className="ml-auto text-xs text-slate-500">最終受信 {off || !v.lastHb ? '—' : fmtT(v.lastHb)}</span>
+  <span className="ml-auto text-xs text-slate-500">最終受信 {v.lastHb ? fmtT(v.lastHb) : '—'}</span>
 </div>
 
       {v.err && (
@@ -118,14 +118,15 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
               安全を確認して解除…
             </Btn>
           )}
-          {v.err.code === 'LOCALIZATION_LOST' && (
+          {/* 解除が要る原因が残っている間は、現在地の設定は断られるので、先に解除へ進める */}
+          {v.err.lost && !v.err.latched && (
             <Btn size="sm" op className="mt-2" onClick={() => startMapMode('pose', v.id)}>
               現在地を設定する
             </Btn>
           )}
         </div>
       )}
-      {off && <div className="rounded-lg bg-slate-100 p-3 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">車両からデータが届いていません（OFFLINE）。電源とネットワークを確認してください。操作はできません。</div>}
+      {off && <div className="rounded-lg bg-slate-100 p-3 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">車両からデータが届いていません（通信断）。電源とネットワークを確認してください。操作はできません。</div>}
 
      {inDrawer ? (
   // 横から出るパネル：カメラ映像
@@ -209,21 +210,21 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
         </Section>
       )}
 
-      <div className="space-y-2">
-  {inDrawer && (
-    <Btn className="w-full" onClick={() => nav(`/vehicles/${v.id}`)}>
-      カメラ・操作
-    </Btn>
-  )}
-  <button
-    type="button"
-    disabled={off || v.status === 'ERROR'}
-    onClick={() => estop(v.id)}
-    className="w-full rounded-lg bg-red-600 py-3.5 text-base font-extrabold tracking-wider text-white hover:bg-red-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-red-300 dark:disabled:bg-red-950"
-  >
-    {v.status === 'ERROR' ? '停止中' : `■ ${v.name} を緊急停止`}
-  </button>
-</div>
+            {inDrawer && (
+        <div className="space-y-2">
+          <Btn className="w-full" onClick={() => nav(`/vehicles/${v.id}`)}>
+            カメラ・操作
+          </Btn>
+          <button
+            type="button"
+            disabled={off || v.status === 'ERROR'}
+            onClick={() => estop(v.id)}
+            className="w-full rounded-lg bg-red-600 py-3.5 text-base font-extrabold tracking-wider text-white hover:bg-red-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-red-300 dark:disabled:bg-red-950"
+          >
+            {v.status === 'ERROR' ? '停止中' : `■ ${v.name} を緊急停止`}
+          </button>
+        </div>
+      )}
     </>
   );
 }

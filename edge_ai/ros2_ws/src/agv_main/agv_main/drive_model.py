@@ -42,19 +42,34 @@ class SpeedModel:
             return 0.0
         return math.copysign(self.gain * (a - self.deadband), thr)
 
-    def speed_to_thr(self, v: float) -> float:
+    def raise_speed(self, v: float) -> float:
+        """min_speed より遅い指令を min_speed に引き上げた速さ（ほぼ 0 の指令は 0 = 止まる）"""
         if abs(v) < 0.01:
             return 0.0
-        v = math.copysign(max(abs(v), self.min_speed), v)
+        return math.copysign(max(abs(v), self.min_speed), v)
+
+    def speed_to_thr(self, v: float) -> float:
+        v = self.raise_speed(v)
+        if v == 0.0:
+            return 0.0
         return math.copysign(min(1.0, self.deadband + abs(v) / self.gain), v)
 
     def drive_thr(self, v: float) -> float:
         """走らせるときのスロットル。後退は reverse_scale の割合の速さにする
-        （min_speed の引き上げより後でかけるので、前進のいちばん遅い速さより遅く後退できる）"""
+        （min_speed の引き上げより後でかけるので、前進のいちばん遅い速さより遅く後退できる。
+        いちばん弱いスロットル min_throttle は、ここではなく RobotCore.step の出口でかける）"""
         thr = self.speed_to_thr(v)
         if thr < 0 and self.reverse_scale != 1.0:
             thr = -(self.deadband + (abs(thr) - self.deadband) * self.reverse_scale)
         return thr
+
+
+def floor_throttle(thr: float, floor: float) -> float:
+    """走らせるスロットル thr（-1〜1）を、いちばん弱いスロットル floor より弱くしない。0（止まる）はそのまま。
+    弱すぎると TT-02 のモーターは回らずに電流だけ流れて焼けてしまう（2026-12-16 から）"""
+    if abs(thr) < 1e-6 or abs(thr) >= floor:
+        return thr
+    return math.copysign(floor, thr)
 
 
 STEER_ONLY_FULL_W = 0.5   # 止まっているときの回転指令 [rad/s]。これ以上でハンドルいっぱい
@@ -70,11 +85,13 @@ class CmdVelConverter:
         self.last_steer = 0.0
         # 走りながら学習した補正（autocal.py）。speed_scale(向き) = 本当の速さ ÷ 換算の速さ
         self.speed_scale = None
+        self.last_speed = 0.0   # 最後に換算した速さ（自動補正で直し、min_speed まで引き上げたあと）[m/s]。ログ用
 
     def set_max_steer_deg(self, deg: float) -> None:
         self.max_steer = math.radians(float(deg))
 
     def convert(self, v: float, w: float) -> tuple[float, float]:
+        self.last_speed = 0.0
         if abs(v) < 0.01:
             # その場旋回はできない。回転の指令だけ来たら、ハンドルだけ切って待つ（止まる）
             # 回転 0.5 rad/s 以上でハンドルいっぱい。それより小さければその割合だけ切る（WASD の少しずつ切る操作用）
@@ -86,6 +103,7 @@ class CmdVelConverter:
         self.last_steer = steer
         if self.speed_scale is not None:
             v = v / max(0.1, float(self.speed_scale(1 if v > 0 else -1)))   # 本当に v で走るスロットルにする
+        self.last_speed = self.speed.raise_speed(v)
         return steer, self.speed.drive_thr(v)
 
     def curvature(self, steer: float) -> float:

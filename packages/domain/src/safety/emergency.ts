@@ -29,6 +29,12 @@ export const UNKNOWN_EMERGENCY_CODE = 'UNKNOWN';
 /** Web から緊急停止を送ったときの原因（ROS からの知らせを待たずに、すぐラッチ扱いにする） */
 export const WEB_ESTOP_CODE = 'WEB_ESTOP';
 
+/**
+ * 「緊急状態を解除」したときの記録の書き出し。記録から「解除済みか」を判断するのに使う
+ * （運行管理システムは再起動したあと、画面は異常の原因を集めるとき）。変えると古い記録を読めなくなる
+ */
+export const RELEASE_LOG_PREFIX = '緊急状態を解除しました';
+
 /** 記録をさかのぼって原因を読み直す時間 [ms]。これより古い記録は使わない（分からなければ「送らない」側に倒す） */
 export const EMERGENCY_LOOKBACK_MS = 10 * 60 * 1000;
 

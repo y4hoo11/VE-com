@@ -14,6 +14,7 @@ function setup(opts: { driving?: boolean; admins?: string[] } = {}) {
     findAuthUser: async (id: string) => (id === alice.id ? { id, username: alice.username, role: alice.role } : null),
     findRole: async (id: string) => (id === alice.id ? alice.role : null),
     adminIds: async () => opts.admins ?? [alice.id],
+    withAdminsLocked: (work: (u: Users) => Promise<unknown>) => work(users),
   } as unknown as Users;
   const passwords: Passwords = { hash: async (p) => `hash:${p}`, matches: async (p, h) => h === `hash:${p}` };
   const tokens: Tokens = {

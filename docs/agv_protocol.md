@@ -64,7 +64,7 @@ PC1 の `mqtt_bridge` が受け取り、ROS の `agv/command` として `mission
 | 手動操縦（追加） | `{"action":"MANUAL_DRIVE","linear":0.2,"angular":0.0}` | PC1 |
 | 地図の切り替え（追加） | `{"action":"SET_MAP","mapId":"warehouse_a"}`（ふつうは 2-8 の全車両向けを使う。1台だけ試すとき用） | PC1 |
 
-`startLocation` / `targetLocation` は `edge_ai/ros2_ws/src/agv_navigation/config/waypoints.yaml` の名前（または別名）。
+`startLocation` / `targetLocation` は、使っている地図の地点の名前（または別名）。地点は 2-10 の一覧、届いていなければ `edge_ai/ros2_ws/src/agv_navigation/config/waypoints/<地図名>.yaml` から引く。
 `"1.5,-2.0"` のような「x,y」文字列も使えます。
 
 全車両一斉停止: `agv/broadcast/stop` に `{"action":"EMERGENCY_STOP"}`
@@ -212,7 +212,7 @@ PC1 の `mqtt_bridge` が接続時に `{"online":true}` を retain で出す。�
 - backend が **retain** で出す。出すのは「設定の変更が適用されたとき」と「MQTT につながったとき」。
   retain なので、あとから起動した車両もつないだ時点で受け取る
 - PC1 の `mqtt_bridge` が受け取り、ROS の `agv/map_config`（ラッチ）で `mission_manager` に渡す（中身は SET_MAP と同じ扱い）
-- `mapId` は地図ファイルの名前（`agv_navigation/maps/<mapId>.yaml`）。地点は `config/waypoints/<mapId>.yaml`（無ければ共通の `waypoints.yaml`）
+- `mapId` は地図ファイルの名前（`agv_navigation/maps/<mapId>.yaml`）。地点は 2-10 の一覧、届いていなければ `config/waypoints/<mapId>.yaml`（それも無ければ地点は無い）
 
 PC1（mission_manager）の動き:
 
@@ -245,6 +245,41 @@ PC1（mission_manager）の動き:
 | `FAILED` | 切り替えられなかった（`reason` に理由） | ERROR |
 
 ---
+
+### 2-10. PC2 → 全車両: `agv/config/waypoints/<地図名>`・`agv/config/markers/<地図名>`（追加。retain）
+
+管理者が地図の画面で直した、地図ごとの地点とマーカーの位置の一覧（MAP-052〜055・073〜076）。backend が直したときと MQTT につながったときに **retain** で出す（地点は、一度でも直した地図だけ）。
+
+```json
+{"mapId":"warehouse_a","revision":3,"waypoints":[{"name":"Dock-C","x":3.0,"y":1.5,"theta_deg":0,"aliases":[],"charger":false}]}
+{"mapId":"warehouse_a","revision":2,"markers":[{"id":1,"mount":"wall","x":-13.5,"y":13.5,"z":0.175,"facing_deg":180}]}
+```
+
+- 形は車両のファイル（`config/waypoints/<地図名>.yaml`・`agv_vision/config/markers/<地図名>.yaml`）と同じ。マーカーの `z` は中心の高さ
+- PC1 の `mqtt_bridge` が受け取り、ROS の `agv/waypoints_config`・`agv/markers_config`（すべての地図の最新を `{"lists": [...]}` にまとめたラッチ。あとから起動したノードも、すべての地図の分を受け取る）で渡す
+- 地点（`mission_manager`）: 地図ごとに覚える。使っている地図のものは、止まってから入れ替える（タスク中・移動中・手動操縦中・走行中は待つ）。
+  届いていない地図はその地図のファイル、それも無ければ地点は無い。起動したときに `Home` が無くて現在地を決められなかったときは、届いた一覧の `Home` から始める
+- マーカーの位置（`marker_localizer`）: 使っている地図（2-2 の `mapId`）のものに、走っている途中でもすぐ入れ替える。一覧に無いマーカーは補正に使わない。
+  届いていない地図はその地図のファイル（`config/markers/<地図名>.yaml`）、それも無ければマーカーは無い
+- 版（`revision`）も中身も前と同じ一覧（つなぎ直したときに届き直したもの）は、入れ替え直さない。版が前より小さくても、同じ版で中身が違っても使う（backend の DB を作り直すと、版は 1 から数え直す）
+- 地点名を使う命令（`TASK_ASSIGN`・`GOTO`・`RETURN_HOME`・`SET_POSE`）が届いたとき、タスクのあとに自分で Home へ戻るときは、入れ替え待ちの地点の一覧に先に入れ替えてから地点名を引く（MAP-106）
+
+### 2-11. PC2 → 全車両: `agv/config/driving`（追加。retain）
+
+管理者が設定で決めた「最高速度」と「障害物検知で減速・停止を始める距離」（SETTINGS-064・108）。backend が設定を変えたときと MQTT につながったときに **retain** で出す（一度も変えていなければ既定値）。
+
+```json
+{"max_speed":0.30,"obstacle_distance":0.60}
+```
+
+| 項目 | 単位 | 範囲 | 車両での使い方 |
+|---|---|---|---|
+| `max_speed` | m/s | 0.12〜0.50 | PC1 の `speed_limit` が、Nav2 の巡航の速さ（`FollowPath.desired_linear_vel`）と `velocity_smoother` の前への上限をこの値にする。後ろへの上限は `nav2_params.yaml` の値（0.3）とこの値の遅い方。手動操縦（`MANUAL_DRIVE`）は Nav2 を通らないので効かない |
+| `obstacle_distance` | m | 0.2〜2 | ラズパイ（シミュレーターでは `sim_robot`）の安全ガードが、止まる距離（`robot.yaml` の `safety.stop_distance`）をこの値にする。減速を始める距離（`slow_distance`）は、`robot.yaml` の2つの差を保って動かす（0.45・1.2 なら、0.60 のとき 1.35）。手動操縦でも効く |
+
+- PC1 の `mqtt_bridge` が受け取り、ROS の `agv/driving_config`（ラッチ。同じ JSON）で渡す
+- 形が違う・範囲の外の値は、どちらも使わない（車両は今の値のまま走る）
+- 届くと、ファイル（`nav2_params.yaml`・`robot.yaml`）に手で書いた値の代わりに使う。届くまではファイルの値で走る
 
 ## 3. シリアル通信（ラズパイ ⇔ ESP32）
 

@@ -32,7 +32,8 @@ export interface Waypoint {
 export interface VErr {
   code: string;
   reason: string;
-  latched: boolean; // true = 解除の操作が必要
+  latched: boolean; // true = 解除の操作が必要（原因のどれか1つでも）
+  lost: boolean; // true = 原因に自己位置の喪失がある（解除が要る原因が無くなれば、現在地を設定できる）
   source: string;
   at: number;
   clearAt?: number; // モック用: この時刻に自動で戻る
@@ -131,9 +132,9 @@ export interface User {
 }
 
 // ---------------------------------------------------------------
-// 地図・地点は map.ts（ROS 側の地図と waypoints.yaml を読み込む）。ここからも使えるように出しておく
+// 地図・地点は map.ts（ROS 側の地図と、地図ごとの地点のファイルを読み込む）。ここからも使えるように出しておく
 // ---------------------------------------------------------------
-export { isFree, MAP_IDS, planRoute, scan8At, WAYPOINTS, wpByName } from './map';
+export { countOpenTasksAt, isFree, MAP_IDS, planRoute, scan8At, WAYPOINTS, wpByName } from './map';
 
 export const pathLen = (pts: Pt[]) =>
   pts.slice(1).reduce((s, b, i) => s + Math.hypot(b.x - pts[i].x, b.y - pts[i].y), 0);

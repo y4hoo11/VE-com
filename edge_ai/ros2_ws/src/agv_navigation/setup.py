@@ -28,6 +28,7 @@ setup(
     entry_points={
         'console_scripts': [
             'mission_manager = agv_navigation.mission_manager:main',
+            'speed_limit = agv_navigation.speed_limit:main',
             'check_waypoints = agv_navigation.check_waypoints:main',
             'send_task = agv_navigation.send_task:main',
         ],

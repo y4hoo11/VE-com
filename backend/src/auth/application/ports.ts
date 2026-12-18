@@ -48,6 +48,11 @@ export interface Users {
   update(id: string, change: UserChange): Promise<UserWriteResult>;
   setPasswordHash(id: string, passwordHash: string): Promise<void>;
   delete(id: string): Promise<void>;
+  /**
+   * 管理者の数を確かめてから削除・役割の変更をする間、ほかの同じ操作を待たせる（AUTH-029）。
+   * work に渡す users は、同じトランザクションの中で読み書きする。work が終わるとトランザクションを確定する
+   */
+  withAdminsLocked<T>(work: (users: Users) => Promise<T>): Promise<T>;
 }
 
 /** パスワードのハッシュ */

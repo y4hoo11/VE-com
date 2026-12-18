@@ -65,15 +65,21 @@ export function decideTaskEdit(current: TaskStatus, change: { contentChange: boo
   return { kind: 'accept', statusTo: to };
 }
 
-// ---- 作成（DISPATCH-135・173・175）----
+// ---- 作成（DISPATCH-133・135・173・175）----
+
+/** タスクのタイトルの長さの上限（前後の空白を取ったあとの文字数。車両の表示名と同じ。DISPATCH-133） */
+export const TASK_TITLE_MAX = 50;
+
+/** タイトルの長さが上限を超えているか（前後の空白を取ってから数える。DISPATCH-133） */
+export const isTaskTitleTooLong = (title: string): boolean => [...title.trim()].length > TASK_TITLE_MAX;
 
 export type NewTaskDecision =
   | { kind: 'accept'; title: string }
-  | { kind: 'reject'; code: 'TITLE_BLANK' | 'SAME_START_AND_TARGET' }
+  | { kind: 'reject'; code: 'TITLE_BLANK' | 'TITLE_TOO_LONG' | 'SAME_START_AND_TARGET' }
   | { kind: 'reject'; code: 'START_NOT_ON_MAP' | 'TARGET_NOT_ON_MAP'; location: string; mapId: string };
 
 /**
- * タスクを作ってよいか。タイトルは前後の空白を取ってから確かめ、取ったものを返す（DISPATCH-173）。
+ * タスクを作ってよいか。タイトルは前後の空白を取ってから確かめ、取ったものを返す（DISPATCH-173）。50 文字を超えたら断る（DISPATCH-133）。
  * 指定された出発地・目的地が使用する地図に無ければ断る（DISPATCH-135）。出発地と目的地が同じなら断る（DISPATCH-175）。
  * 地点を指定しないタスクは今どおり作る（割り当てのときに待ちの理由を付ける。DISPATCH-010・011）
  */
@@ -83,6 +89,7 @@ export function decideNewTask(
 ): NewTaskDecision {
   const title = task.title.trim();
   if (!title) return { kind: 'reject', code: 'TITLE_BLANK' };
+  if (isTaskTitleTooLong(title)) return { kind: 'reject', code: 'TITLE_TOO_LONG' };
   // 空の文字は、指定していないのと同じに扱う
   const start = task.startLocation || null;
   const target = task.targetLocation || null;

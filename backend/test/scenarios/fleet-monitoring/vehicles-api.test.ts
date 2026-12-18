@@ -1,6 +1,6 @@
 // 車両の登録・編集・削除・一覧、車両の記録の一覧、テスト用のオンライン切り替えの、今の動きを外から固定するテスト。
 // シナリオ（spec/）の無いところだけ、ID は付けず「（今の動き）」の名前にする（FLEET-040・041 は vehicle-status.test.ts、
-// vehicle-management.feature の @done のシナリオは vehicle-management.test.ts）。
+// vehicle-management.feature の @done のシナリオは vehicle-management.test.ts。FLEET-068 だけはここにある）。
 // 外の窓口（HTTP の API・画面の Socket.IO・DB）だけを通す（docs/architecture.md の 16.1）
 import { expect, test } from 'vitest';
 import { LogLevel, TaskStatus, VehicleStatus } from '@prisma/client';
@@ -33,7 +33,7 @@ test.each([
   ['表示名が空', { id: 'AGV-13', name: '  ' }, ERROR_NAME],
   ['表示名が長すぎる', { id: 'AGV-13', name: 'あ'.repeat(51) }, ERROR_NAME],
   ['カメラの URL の形が違う', { id: 'AGV-13', name: 'x', cameraUrl: 'ftp://x' }, ERROR_CAMERA],
-  ['2つめのカメラの URL が文字でない', { id: 'AGV-13', name: 'x', camera2Url: 3 }, ERROR_CAMERA],
+  ['2つ目のカメラの URL が文字でない', { id: 'AGV-13', name: 'x', camera2Url: 3 }, ERROR_CAMERA],
 ])('（今の動き）車両の登録：%s なら 400', async (_label, body, error) => {
   const admin = await world.api.loginAs('ADMIN');
   expect(await admin.post('/vehicles', body)).toEqual({ status: 400, body: { error } });
@@ -104,22 +104,29 @@ test('（今の動き）車両の削除：無い車両は 404', async () => {
   expect(await admin.delete('/vehicles/AGV-97')).toEqual({ status: 404, body: { error: '車両が見つかりません' } });
 });
 
-// ---- 【仮】テスト用のオンライン切り替え ----
+// ---- テスト用のオンライン切り替え ----
 
-test('（今の動き）テスト用にオンラインにすると、待機中にし、通信が無くても通信断にしない', async () => {
+// 「【テスト】1号機 をオンラインにしました」は端末の側で出す（frontend/src/shared/store/testOnline.test.ts）
+test('FLEET-068 通信断の車両を手でつながっている扱いにすると、待機中にし、運行管理システムを再起動するまで、定期報告が無くても通信断にしない', async () => {
   const id = 'AGV-23';
-  await givenVehicle({ id, status: VehicleStatus.OFFLINE, lastHeartbeat: null });
-  const admin = await world.api.loginAs('ADMIN');
-  const screen = await world.openScreen(admin);
+  await givenVehicle({ id, name: '1号機', status: VehicleStatus.OFFLINE, lastHeartbeat: null });
+  const admin = await world.api.loginAs('ADMIN', 'admin');
+  const operator = await world.api.loginAs('OPERATOR');
+  const screens = [await world.openScreen(admin), await world.openScreen(operator)];
   const before = new Date();
   const res = await admin.post<Record<string, unknown>>(`/vehicles/${id}/test-online`, { online: true });
   expect(res.status).toBe(200);
   expect(res.body).toMatchObject({ id, status: 'IDLE' });
   expect(new Date(res.body.lastHeartbeat as string).getTime()).toBeGreaterThanOrEqual(before.getTime() - 1000);
-  expect(await screen.waitForEvent('vehicle:update', (p: Record<string, unknown>) => p.id === id)).toEqual({ id, status: 'IDLE' });
+  const saved = await vehicle(id);
+  expect(saved?.status).toBe(VehicleStatus.IDLE);
+  expect(saved?.lastHeartbeat?.getTime()).toBeGreaterThanOrEqual(before.getTime() - 1000);
+  for (const screen of screens) {
+    expect(await screen.waitForEvent('vehicle:update', (p: Record<string, unknown>) => p.id === id)).toEqual({ id, status: 'IDLE' });
+  }
   const logs = await testDb().vehicleLog.findMany({ where: { vehicleId: id } });
   expect(logs.map((l) => ({ level: l.logLevel, message: l.message }))).toEqual([
-    { level: LogLevel.INFO, message: `【テスト】手動でオンラインにしました（操作: ${admin.user!.username}）` },
+    { level: LogLevel.INFO, message: '【テスト】手動でオンラインにしました（操作: admin）' },
   ]);
 
   // 最後の定期報告を古くしても、見回りは通信断にしない（同じ条件のほかの車両が通信断になったことで、見回りが走ったと分かる）
@@ -188,4 +195,44 @@ test('FLEET-114 重さが知らない値・期間の始まりが日時として�
   const viewer = await world.api.loginAs('VIEWER');
   expect(await viewer.get('/logs?level=DEBUG')).toEqual({ status: 400, body: { error: '重さは「お知らせ」「警告」「異常」のどれかです' } });
   expect(await viewer.get('/logs?from=yesterday')).toEqual({ status: 400, body: { error: '期間の日時が読めません' } });
+});
+
+test('FLEET-112 車両の記録を文字で絞り込むときは、英字の大小を区別しない', async () => {
+  await givenVehicle({ id: 'AGV-01' });
+  const at = new Date('2026-12-03T10:00:00+09:00');
+  await testDb().vehicleLog.create({ data: { vehicleId: 'AGV-01', logLevel: LogLevel.INFO, message: 'Dock-B へ移動を指示しました（操作: tanaka）', timestamp: at } });
+  await testDb().vehicleLog.create({ data: { vehicleId: 'AGV-01', logLevel: LogLevel.INFO, message: 'Dock-A へ移動を指示しました（操作: tanaka）', timestamp: at } });
+  const operator = await world.api.loginAs('OPERATOR');
+
+  const res = await operator.get<{ vehicleId: string; message: string; timestamp: string }[]>('/logs?q=dock-b');
+
+  expect(res.status).toBe(200);
+  expect(res.body.map((l) => ({ vehicleId: l.vehicleId, message: l.message, timestamp: l.timestamp }))).toEqual([
+    { vehicleId: 'AGV-01', message: 'Dock-B へ移動を指示しました（操作: tanaka）', timestamp: at.toISOString() },
+  ]);
+});
+
+// FLEET-084 のうち、運行管理システムが経路を画面へ流し、保存しないところ。
+// 車両の今の位置から地図に線を引くところは、画面のテスト（frontend/src/features/map/MapView.test.tsx）が確かめる
+test('FLEET-084 車両から経路が届いたら、画面へ流すだけで、経路は保存されない', async () => {
+  await givenVehicle({ id: 'AGV-01', currentX: -3, currentY: -0.8 });
+  // 経路が届いても、車両の位置は変わらず、車両の記録も増えないことを見る（状態・通信の時刻は、経路と関係なく時間で変わるので見ない）
+  const position = async () => testDb().vehicle.findUnique({ where: { id: 'AGV-01' }, select: { currentX: true, currentY: true, currentTheta: true, currentMapId: true } });
+  const before = await position();
+  const operator = await world.api.loginAs('OPERATOR');
+  const screen = await world.openScreen(operator);
+
+  await world.vehicles.publish('AGV-01', 'path', { points: [[-1.5, 0], [2.25, 1]], goal: { x: 2.25, y: 1 } });
+
+  expect(await screen.waitForEvent('vehicle:path', (p: Record<string, unknown>) => p.id === 'AGV-01')).toEqual({
+    id: 'AGV-01',
+    points: [{ x: -1.5, y: 0 }, { x: 2.25, y: 1 }],
+    goal: { x: 2.25, y: 1 },
+  });
+  // 経路のあとに、記録に残る知らせ（地図を切り替えられなかった）を送り、それが DB に書かれるのを待つ。
+  // 経路を DB に書くなら、ここまでに書かれているはずなので、そのあとで位置と記録を見る
+  await world.vehicles.publish('AGV-01', 'map', { state: 'LOCKED', mapId: 'warehouse_a', reason: 'タスク実行中のため切り替えられません' });
+  await eventually(async () => expect(await testDb().vehicleLog.count({ where: { vehicleId: 'AGV-01' } })).toBe(1));
+  expect(await position()).toEqual(before);
+  expect((await testDb().vehicleLog.findMany({ where: { vehicleId: 'AGV-01' } })).map((l) => l.message)).toEqual(['地図: タスク実行中のため切り替えられません']);
 });
