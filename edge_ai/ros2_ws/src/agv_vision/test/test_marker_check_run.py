@@ -11,6 +11,7 @@ ROS の通信もカメラも使わない（rclpy などの import だけ要る�
 from __future__ import annotations
 
 import copy
+import json
 import sys
 import threading
 import time
@@ -30,11 +31,13 @@ from agv_vision.marker_guard import guard_params  # noqa: E402
 
 
 class FakeCar(threading.Thread):
-    def __init__(self, check, x0: float, delay: float = 0.12, decel: float = 2.0, guard_on: bool = True):
+    def __init__(self, check, x0: float, delay: float = 0.12, decel: float = 2.0, guard_on: bool = True,
+                 thr_in: float | None = None):
         super().__init__(daemon=True)
         self.check, self.x, self.v, self.cmd = check, x0, 0.0, 0.0
         self.delay, self.decel, self.guard_on = delay, decel, guard_on
         self.stop_at: float | None = None
+        self.thr_in = thr_in       # 指定すると、agv/safety の "thrIn"（安全ガードが見るスロットル）として知らせる
         self.alive = True
 
     def run(self):
@@ -51,6 +54,10 @@ class FakeCar(threading.Thread):
                 if now - self.stop_at > self.delay:
                     self.v = max(0.0, self.v - self.decel * dt)
             self.x -= self.v * dt
+            if self.thr_in is not None and self.cmd > 0:
+                msg = type("Msg", (), {"data": json.dumps({"state": "CLEAR", "reason": "", "throttle": 0.093,
+                                                           "thrIn": self.thr_in})})()
+                self.check._on_safety(msg)
             if self.guard_on and self.cmd > 0:
                 gap = self.x + 0.215 - 0.225
                 stop_d, slow_d, _ = guard_distances(p, 0.093, 0.0, self.v)
@@ -89,6 +96,12 @@ class FakeCheck(mc_mod.MarkerCheck):
         self.frames = 0
         self.loc = type("Loc", (), {"camera_xy": (0.215, -0.02)})()
         self.car: FakeCar | None = None
+
+    def count_subscribers(self, topic: str) -> int:
+        return 1
+
+    def count_publishers(self, topic: str) -> int:
+        return 1
 
     def send(self, v: float, w: float) -> None:
         if self.car is not None:
@@ -144,3 +157,35 @@ def test_guard_hit_is_kept(tmp_path):
     assert res.guard_hit and "安全ガードが SLOW になった" in res.message
     assert "安全ガード: 最後の画像で" in res.message and "ラズパイの言い分: SLOW" in res.message
     assert path.exists()
+
+
+def test_guard_input_throttle_is_used(tmp_path):
+    """ラズパイの安全ガードが見るスロットル（thrIn。自動補正・ラズパイの換算の後）が自分の見積もりより強ければ、
+    そのスロットルで止める所を出す"""
+    check = FakeCheck(tmp_path)
+    check.car = FakeCar(check, 3.8, thr_in=0.3)
+    check.car.start()
+    time.sleep(0.3)
+    try:
+        res, path = check.measure("straight", 0.10, 0.0)
+    finally:
+        check.car.alive = False
+    run = json.loads(path.read_text(encoding="utf-8"))
+    plan = run["guard"]["plan"]
+    assert plan and all(e[3] == 0.3 for e in plan[1:])
+    assert any(len(e) > 6 and e[6] == 0.3 for e in run["guard"]["safety_log"])
+
+
+def test_autocal_applied_refuses(tmp_path):
+    """走りながらの自動補正が使われていたら、まっすぐ・ブレーキは走らせない（直し方も出す）"""
+    check = FakeCheck(tmp_path)
+    check.safety = "CLEAR"
+    with check.lock:
+        check.seen_at, check.front = time.time() + 100.0, PoseSample(0.0, 3.4, 0.0)   # マーカーが見えている
+    check.info = {"esp32": True, "autocal": {"applied": True}}
+    for kind in ("straight", "brake"):
+        p = check.problems(kind, 0.0, 0.10)
+        assert any("自動補正が使われている" in s and "start_robot.sh measure" in s for s in p)
+    assert not any("自動補正" in s for s in check.problems("turn", 1.0, 0.10))
+    check.info = {"esp32": True, "autocal": {"applied": False}}
+    assert not any("自動補正" in s for s in check.problems("straight", 0.0, 0.10))

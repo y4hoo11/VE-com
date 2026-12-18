@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np  # noqa: E402
 
-from agv_main.drive_chain import ChainLog, DriveChain, describe, log_line  # noqa: E402
+from agv_main.drive_chain import ChainLog, DriveChain, describe, guard_input, log_line  # noqa: E402
 from agv_main.esc_pulse import DEFAULTS  # noqa: E402
 from agv_main.robot_core import ROBOT_DEFAULTS, RobotCore, deep_merge  # noqa: E402
 
@@ -105,3 +105,24 @@ class TestChainLog(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGuardInput(unittest.TestCase):
+    """agv/safety の "thrIn"（安全ガードが判断に使ったスロットル）。marker_check が同じスロットルで止める所を出す（2026-12-18 から）"""
+
+    def test_is_what_the_guard_evaluates(self):
+        c = core(gain_mps=6.0)
+        seen = []
+        orig = c.guard.evaluate
+
+        def spy(now, steer, thr, *a, **kw):
+            seen.append(thr)
+            return orig(now, steer, thr, *a, **kw)
+        c.guard.evaluate = spy
+        d = step(c, 0.05)
+        self.assertAlmostEqual(guard_input(c.last_chain), round(seen[-1], 3))
+        self.assertAlmostEqual(guard_input(c.last_chain), 0.073)     # min_throttle（0.087）で上げる前
+        self.assertAlmostEqual(d.throttle, 0.087)                    # ESP32 へは下限で上げた値
+
+    def test_not_driving(self):
+        self.assertEqual(guard_input(None), 0.0)

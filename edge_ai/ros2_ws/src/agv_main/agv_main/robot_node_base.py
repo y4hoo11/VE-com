@@ -38,7 +38,7 @@ from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
-from .drive_chain import ChainLog, describe, log_line
+from .drive_chain import ChainLog, describe, guard_input, log_line
 from .driving_limits import parse_driving_limits
 from .esc_pulse import parse_params
 from .robot_core import ROBOT_DEFAULTS, RobotCore, deep_merge
@@ -351,6 +351,8 @@ class RobotBridgeBase(Node):
             "approach_mps": round(res.approach, 2) if res else 0.0,   # LiDAR で測った、物に近づく速さ
             # 止まる・減速を始める距離の計算に使っている今の値（marker_check が同じ式で止める所を決める。2026-12-18 から）
             "guard": {k: round(v, 3) for k, v in g.params().items()},
+            # 安全ガードが判断に使ったスロットル（換算の出口）。知らせる時（safety_should_publish）は変えない。2026-12-18 から
+            "thrIn": guard_input(self.core.last_chain),
         }))
 
     def battery_percent(self) -> int | None:

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -160,20 +161,33 @@ def start_needed(stop_x: float, speed: float, accel_s: float, measure_s: float) 
 UNKNOWN_SPEED = "今の換算（実機の速さは、まだ 1 回も測っていない）"
 
 
-def expected_speed(model_speed: float, throttle: float, measured: list[tuple[float, float]], day: str = "") -> tuple[float, str]:
+SAME_THR = 0.003     # 実際に出したスロットルの差がこれ以内なら「同じスロットル」の記録とみなす
+
+
+def expected_speed(model_speed: float, throttle: float, measured: list[tuple[float, float]], day: str = "",
+                   model_at: Callable[[float], float] | None = None) -> tuple[float, str]:
     """走る前に見積もる速さ。(速さ, どこから)。measured はいちばん新しい日の (実際に出したスロットル, 速さ)
-    （marker_report.speed_evidence。測れなかった回の近づく速さも入る）。
-    - 同じかもっと弱いスロットルの記録があれば、そのいちばん速い値（換算より遅ければ換算）
-    - もっと強いスロットルの記録しか無ければ、その中でいちばん遅い値（これより遅いはずなので、走り出しは遠めになる）
-    - 何も無ければ換算の速さ。UNKNOWN_SPEED を返すので、look が「近すぎるかもしれない」と出す"""
+    （marker_report.speed_evidence。測れなかった回の近づく速さも入る）。model_at はスロットル → 換算の速さ。
+    どの場合も、見積もりは遅すぎない側（走り出しが遠めになる側）に寄せる:
+    - 同じスロットル（± SAME_THR）の記録があれば、そのいちばん速い値
+    - もっと強いスロットルの記録があれば、その中でいちばん遅い値（本当の速さはこれより遅いはず）
+    - もっと弱いスロットルの記録しか無ければ、「本当の速さ ÷ 換算」のいちばん大きい比 × このスロットルの換算の速さ
+      （強いほうへ延ばした見積もり。弱いスロットルの速さそのままでは、遅すぎる側になる）
+    - 何も無ければ換算の速さ。UNKNOWN_SPEED を返すので、look が「近すぎるかもしれない」と出す
+    換算のほうが速ければ換算を使う"""
     when = f"{day} の" if day else ""
-    near = [v for t, v in measured if t <= throttle + 0.003]
-    if near:
-        if max(near) > model_speed:
-            return max(near), f"{when}実機の記録"
-        return model_speed, "今の換算"
-    if measured:
-        return max(model_speed, min(v for _, v in measured)), f"{when}もっと強いスロットルの記録（これより遅いはず）"
+    same = [v for t, v in measured if abs(t - throttle) <= SAME_THR]
+    if same:
+        return max(model_speed, max(same)), f"{when}実機の記録（同じスロットル）"
+    stronger = [v for t, v in measured if t > throttle + SAME_THR]
+    if stronger:
+        return max(model_speed, min(stronger)), f"{when}もっと強いスロットルの記録（本当の速さはこれより遅いはず）"
+    weaker = [(t, v) for t, v in measured if t < throttle - SAME_THR]
+    if weaker:
+        ratios = [v / model_at(t) for t, v in weaker if model_at is not None and model_at(t) > 0.0]
+        est = max(ratios) * model_speed if ratios and model_speed > 0.0 else 0.0
+        est = max(est, max(v for _, v in weaker))
+        return max(model_speed, est), f"{when}もっと弱いスロットルの記録から、換算との比で強いほうへ延ばした見積もり"
     return model_speed, UNKNOWN_SPEED
 
 

@@ -75,3 +75,10 @@ class ChainLog:
             return False   # 変わったが、まだ 1 秒たっていない（次の周期でもう一度見る）
         self._key, self._t = key, now
         return True
+
+
+def guard_input(c: DriveChain | None) -> float:
+    """安全ガードが判断に使ったスロットル（換算の出口 thr_conv。自動補正の後・min_throttle で上げる前）。
+    agv/safety の "thrIn" に載せ、marker_check が安全ガードと同じスロットルで止める所を出す（2026-12-18 から）。
+    走っていないとき（指令待ち・緊急停止）は 0"""
+    return round(c.thr_conv, 3) if c is not None else 0.0

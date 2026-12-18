@@ -92,7 +92,7 @@ class TestPlan:
             print("[look の例 1.05 m/s] まっすぐの回: 走れない（" + far + "）")
 
     def test_expected_speed(self):
-        assert expected_speed(0.08, 0.093, [(0.093, 1.05), (0.10, 1.2)], "2026-12-17") == (1.05, "2026-12-17 の実機の記録")
+        assert expected_speed(0.08, 0.093, [(0.093, 1.05), (0.10, 1.2)], "2026-12-17") == (1.05, "2026-12-17 の実機の記録（同じスロットル）")
         assert expected_speed(0.08, 0.093, []) == (0.08, UNKNOWN_SPEED)
         v, src = expected_speed(0.08, 0.093, [(0.13, 1.6), (0.16, 2.4)])
         assert v == 1.6 and "もっと強いスロットル" in src
@@ -373,3 +373,28 @@ def test_settled_with_jitter():
     b = brake_fit(jit, 101.8, still_s=0.8, still_move=0.03)
     assert b.settled and b.settled == brake_still(post, 0.8, 0.03)
     assert b.distance == pytest.approx(0.40, abs=0.02)
+
+
+class TestExpectedSpeedCases:
+    """走る前の速さの見積もり: 記録のスロットルが同じ・もっと強い・もっと弱い（2026-12-18 から）"""
+
+    @staticmethod
+    def model(t: float) -> float:
+        return max(0.0, 2.4 * (t - 0.06))
+
+    def test_same_throttle(self):
+        v, src = expected_speed(self.model(0.0933), 0.0933, [(0.093, 1.05), (0.093, 0.90), (0.13, 1.9)], "2026-12-17", self.model)
+        assert v == 1.05 and "同じスロットル" in src
+
+    def test_only_stronger(self):
+        v, src = expected_speed(self.model(0.0933), 0.0933, [(0.13, 1.6), (0.16, 2.4)], model_at=self.model)
+        assert v == 1.6 and "もっと強いスロットル" in src
+
+    def test_only_weaker_is_extrapolated_upward(self):
+        """0.093 で 1.05 m/s（換算 0.08 の約 13 倍）しか無いとき、0.13 は 13 倍 × 換算 0.17 ≈ 2.2 m/s と見る
+        （弱いスロットルの 1.05 m/s のままだと、走り出しが近すぎる）"""
+        v, src = expected_speed(self.model(0.13), 0.13, [(0.093, 1.05)], model_at=self.model)
+        assert v == pytest.approx(1.05 / self.model(0.093) * self.model(0.13))
+        assert v > 2.0 and "強いほうへ延ばした見積もり" in src
+        x, need, plan = run_plan(P, "straight", 0.13, v, CAM_X, MC)
+        assert need > run_plan(P, "straight", 0.13, 1.05, CAM_X, MC)[1]

@@ -170,6 +170,9 @@ class MarkerCheck(Node):
         self.rec_recv: list[float] | None = None
         self.rec_safety: list[list] | None = None
         self.guard_live: dict | None = None     # ラズパイの安全ガードが今使っている値（agv/safety の "guard"）
+        # 安全ガードが判断に使ったスロットル（ラズパイの換算の出口。min_throttle の前・自動補正の後。agv/safety の "thrIn"）。
+        # 走っている間だけ。止める所の計算に使う（2026-12-18 から）
+        self.thr_in = 0.0
         self.speed_model = SpeedModel(self.cfg["speed_model"])
         self.safety = ""
         self.safety_reason = ""
@@ -221,12 +224,14 @@ class MarkerCheck(Node):
         if isinstance(d.get("guard"), dict):
             self.guard_live = d["guard"]
         with self.lock:
+            if self.rec_safety is not None and d.get("thrIn") is not None:
+                self.thr_in = max(self.thr_in, abs(float(d["thrIn"])))
             if self.rec_drive is not None and abs(float(d.get("throttle", 0.0))) > 0.0:
                 self.rec_drive.append((float(d.get("throttle", 0.0)), float(d.get("steer", 0.0))))
             if self.rec_safety is not None:
                 # [受け取った時刻, 状態, 理由, 前の物まで mm, LiDAR の近づく速さ, ラズパイが出したスロットル]
                 self.rec_safety.append([time.time(), self.safety, self.safety_reason, d.get("front_mm"), d.get("approach_mps"),
-                                        d.get("throttle")])
+                                        d.get("throttle"), d.get("thrIn")])
 
     def _on_info(self, m: String) -> None:
         try:
@@ -296,7 +301,8 @@ class MarkerCheck(Node):
         p, _ = self.guard_p()
         pthr = self.pi_throttle(thr)
         ev, day = speed_evidence(self.out_dir().parent)    # いちばん新しい日の実機の記録（前の日でもよい）
-        v, src = expected_speed(max(0.0, self.speed_model.thr_to_speed(pthr)), pthr, ev, day)
+        v, src = expected_speed(max(0.0, self.speed_model.thr_to_speed(pthr)), pthr, ev, day,
+                                model_at=lambda t: max(0.0, self.speed_model.thr_to_speed(t)))
         x, need, plan = run_plan(p, kind, pthr, v, float(self.cfg["camera_mount"]["x"]), self.cfg["marker_check"])
         return x, need, plan, src
 
@@ -322,6 +328,11 @@ class MarkerCheck(Node):
             return out
         b = math.degrees(math.atan2(f.y, f.x))
         if kind in ("straight", "brake"):
+            ac = (self.info or {}).get("autocal") or {}
+            if ac.get("applied", True):
+                out.append("ラズパイの走りながらの自動補正が使われている（または分からない）。安全ガードが見るスロットルと速さが"
+                           "走っている途中で変わるので、測れない。ラズパイで bash edge_ai/scripts/start_robot.sh measure で起動し直し、"
+                           "look の「走りながらの自動補正: 止めてある」を確かめる")
             x, need, plan, src = self.plan(kind, float(mc["throttles"][0]) if thr is None else thr)
             p = start_problem(f.x, x, need, plan, src, float(mc["max_distance"]), mc, float(self.cfg["marker_size"]))
             if p:
@@ -382,6 +393,7 @@ class MarkerCheck(Node):
                     time.sleep(0.05)
             with self.lock:
                 self.rec_front, self.rec_drive, self.rec_out, self.rec_recv, self.rec_safety = [], [], [], [], []
+                self.thr_in = 0.0
             t0 = time.time()
             while time.time() - t0 < float(mc["max_s"]):
                 self.send(v, w)
@@ -397,7 +409,8 @@ class MarkerCheck(Node):
                     # 新しい画像ごとに、安全ガードと同じ式で止める所を出し直す（近づく速さはマーカーで測った値）
                     n_seen = len(rec)
                     appr = approach_speed(rec, float(p["approach_window_s"]))
-                    stop_x, _, plan = run_plan(p, kind, max(pthr0, abs(sent)), appr, cam_x, mc)
+                    # 安全ガードが見るスロットルは、ラズパイの換算の値（thrIn）。届いていれば、自分の見積もりと大きいほう
+                    stop_x, _, plan = run_plan(p, kind, max(pthr0, abs(sent), self.thr_in), appr, cam_x, mc)
                     log.append([round(time.time(), 3), round(front.x, 3), round(appr, 3), round(plan.throttle, 3),
                                 round(plan.stop_d, 3), round(plan.slow_d, 3), round(stop_x, 3)])
                     if front.x <= stop_x:
