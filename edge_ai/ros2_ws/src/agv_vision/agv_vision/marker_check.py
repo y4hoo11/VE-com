@@ -10,6 +10,7 @@ run_pc1.sh・Web の手動操縦・drive_window は止める（cmd_vel がぶつ
     docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh look           # 今の様子（走らない）
     docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh straight 0.13  # まっすぐを 1 回
     docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh turn 1.0       # 曲がるを 1 回（左いっぱい）
+    docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh brake 0.10     # ブレーキを 1 回
     docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh report         # 今日の回をまとめる
 
 測った回は 1 回ずつ marker_check.out_dir/<日付>/ に JSON で残る（PC1 では edge_ai/ros2_ws/marker_runs/）。
@@ -18,13 +19,24 @@ run_pc1.sh・Web の手動操縦・drive_window は止める（cmd_vel がぶつ
 用意: マーカー（marker_check.marker_id。ふつうは 0 番、一辺 25cm）を壁に貼る。下辺の高さは 5cm（marker_z = 中心の高さ）。
 
 やり方:
-  1. まっすぐ: 車をマーカーの正面 2.7〜3.5m に、マーカーへまっすぐ向けて置く。決まったスロットルで近づき、
-     カメラからマーカーまで stop_at（1.7m）で止まる。スロットルを変えて何回か測る
-  2. 曲がる: マーカーまで 1.8〜3.0m に置く。左に曲がる回は、車をマーカーより 10° ほど右に向ける
+  1. まっすぐ: 車をマーカーの正面に、マーカーへまっすぐ向けて置く（どこまで離すかは look が出す。ふつう 2.7〜3.5m）。
+     決まったスロットルで近づき、安全ガードが減速を始める少し手前で止まる。スロットルを変えて何回か測る
+  2. ブレーキ: まっすぐと同じに置く。近づいて、止める指令を送ったあとも、車が止まるまで測る
+     → 止める指令から減速が始まるまでの遅れ・減速・止まるまでの距離（安全ガードの approach_latency_s・brake_decel）
+  3. 曲がる: マーカーまで 1.8〜3.0m に置く。左に曲がる回は、車をマーカーより 10° ほど右に向ける
      （マーカーが画面の左の端の近くに映る）。右に曲がる回はその逆。ハンドルを決まった量切って前に走り、
      マーカーが画面から出たら止まる（C270 は左右の画角が約 45° なので、向きが 25〜30° 変わる間を測る）
-  3. 最後に robot.yaml・nav2_params.yaml に書くおすすめの値と、シミュレーターとの比べが出る
+  4. 最後に robot.yaml・nav2_params.yaml に書くおすすめの値と、シミュレーターとの比べ、
+     測るときと運行のずれ（Nav2 の速さ・安全ガードの止まる距離・自動補正・/odom）が出る
   聞きながら測るときは、s + Enter でその回を飛ばす、q + Enter で終わる
+
+安全ガードと同じ決まりで測る（2026-12-18 から）:
+  - 測るときも、cmd_vel はラズパイの安全ガードを通る（運行と同じ）。ガードが途中で減速させると、決まったスロットルの
+    速さではなくなるので、まっすぐ・ブレーキの回は、ガードが減速を始める距離を同じ式（agv_main.safety.guard_distances）で
+    出して、その手前（guard_margin + 速さ × guard_lookahead_s）で止める。距離の基準のちがいは marker_guard.py の先頭
+  - 式に入れる速さは、マーカーで測った近づく速さ（ガードが LiDAR で測るのと同じ見方）。値はラズパイが agv/safety に
+    載せる今の値（Web の設定で変わっていればその値）。届かなければ robot.yaml の safety
+  - それでもガードが減速・停止させたら、その回はそこで止め、データはそのまま残して使う。どの距離・速さだったかを結果に出す
 
 モーターを守るために:
   - speed_model.min_throttle（0.087）より弱いスロットルでは走らせない（ラズパイも下限より弱くしない）
@@ -51,16 +63,22 @@ from rclpy.utilities import remove_ros_args
 from sensor_msgs.msg import CompressedImage, Image
 from std_msgs.msg import String
 
+from agv_main.drive_model import SpeedModel
 from agv_main.ros_utils import LATCHED, SENSOR, declare_tree
 
 from .aruco_core import ArucoLocalizer, MarkerDef
-from .marker_fit import PoseSample, is_stalled
-from .marker_report import STALL, RunResult, analyze, report_dir, report_lines, save_run
+from .marker_fit import PoseSample, brake_still, is_stalled
+from .marker_guard import (GUARD_DEFAULTS, approach_speed, expected_speed, guard_hit_before, guard_params, plan_text, run_plan,
+                           start_problem, UNKNOWN_SPEED)
+from .marker_report import STALL, RunResult, analyze, report_dir, report_lines, save_run, speed_evidence
 
 OUT_DIR = "/workspace/ros2_ws/marker_runs"
 DEFAULTS = {
-    "vehicle": {"wheelbase": 0.257, "max_steer_deg": 25.0, "max_steer_rate": 1.5},
+    "vehicle": {"wheelbase": 0.257, "max_steer_deg": 25.0, "max_steer_rate": 1.5, "length": 0.45},
     "speed_model": {"deadband": 0.06, "gain_mps": 2.4, "min_speed": 0.08, "min_throttle": 0.087},
+    # 安全ガードの止まる・減速を始める距離の計算に使う値（ラズパイから届かないとき。2026-12-18 から）
+    "safety": {k: v for k, v in GUARD_DEFAULTS.items() if k != "half_length"},
+    "autocal": {"scale_min": 0.3, "scale_max": 4.0},     # まとめの「測るときと運行のずれ」に使う
     "camera_mount": {"x": 0.215, "y": -0.02, "z": 0.05, "pitch_deg": 0.0, "yaw_deg": 0.0},
     "aruco_dict": "DICT_4X4_50",
     "marker_size": 0.25,
@@ -75,8 +93,14 @@ DEFAULTS = {
         "steers": [1.0, -1.0, 0.6],     # 曲がる回のハンドル（左が +。1.0 = いっぱい）
         "turn_throttle": 0.10,          # 曲がる回のスロットル
         "max_throttle": 0.20,           # これより強いスロットルでは走らせない（測る場所の広さに合わせる）
-        "stop_at": 1.7,                 # まっすぐの回は、マーカーまでこの距離 [m] で止める（安全ガードの減速 約 1.4m より手前）
-        "min_start": 2.7,               # まっすぐの回は、マーカーまでこれより遠くから走り出す [m]
+        # まっすぐ・ブレーキの回は、安全ガードが減速を始める距離（同じ式。marker_guard.py）の手前で止める（2026-12-18 から。
+        #   それまでは決まった 1.7m で止めていたが、実機が 1 m/s で走るとガードの減速 約 1.8m に入った）
+        "guard_margin": 0.10,           # 減速を始める距離より、さらにこれだけ手前で止める [m]（向きのずれ・距離のぶれの分）
+        "guard_lookahead_s": 0.3,       # 画像が来る間（0.2 秒）と止める指令が届くまでに進む分も見ておく [s]
+        "stop_min": 1.0,                # どんなに遅くても、マーカーまでこれより近くでは止める [m]
+        "min_start": 2.7,               # まっすぐ・ブレーキの回は、マーカーまでこれより遠くから走り出す [m]
+                                        #   （速いときは look が、止める所から逆算して、もっと遠くを求める）
+        "measure_s": 0.8,               # 加速が終わってから止める所まで、これだけの秒数を走れるように置く [s]
         "turn_min_start": 1.8,          # 曲がる回は、マーカーまでこれより遠くから走り出す [m]
         "max_s": 6.0,                   # 1 回の最長の走る時間 [s]
         "accel_s": 0.7,                 # 走り出しのこの秒数は加速中なので、速さの計算に使わない
@@ -86,6 +110,12 @@ DEFAULTS = {
         "stall_move": 0.03,             # 「動いた」とみなす距離 [m]（1 秒の前半と後半の、平均の位置の差）
         "lost_s": 0.6,                  # マーカーがこの秒数見えなければ止める
         "ready_wait_s": 4.0,            # 1 回だけ測るとき、起動してから車両・マーカーが見えるまで待つ秒数
+        # ブレーキの回（2026-12-18 から）
+        "brake_throttles": [0.10],      # 聞きながら測るときのスロットル
+        "brake_record_s": 3.0,          # 止める指令のあと、最長この秒数だけ記録を続ける
+        "brake_still_s": 0.8,           # この秒数動かなければ（stall_move）止まったとみなす（画像が 4 枚以上入る長さ。marker_fit.brake_still）
+        "brake_min_decel": 0.5,         # ブレーキが思ったより効かなくても（この減速 [m/s²]・この遅れ [s]）、壁まで
+        "brake_max_latency_s": 0.5,     # stop_distance が残る所で止める指令を送る
         "out_dir": OUT_DIR,             # 測った回を残すフォルダ（この下に日付のフォルダを作る）
         # 今の nav2_params.yaml の値（おすすめの値を出すのに使う）
         "nav2_desired_linear_vel": 0.40,
@@ -135,6 +165,15 @@ class MarkerCheck(Node):
         # ラズパイの robot_info の "drive"（送った ‰ と ESC のパルス幅。1 秒に 1 回）。走っている間だけ。2026-12-18 から
         self.rec_out: list[dict] | None = None
         self.last_out: list[dict] = []          # 最後に走った回の rec_out
+        # 2026-12-18 から: 画像を受け取った時刻（この PC の時計。ブレーキの回で、止める指令の時刻を画像の時計に直す）と、
+        # 安全ガードの状態の移り変わり [時刻, 状態, 理由, 前の物まで mm, LiDAR の近づく速さ]。走っている間だけ
+        self.rec_recv: list[float] | None = None
+        self.rec_safety: list[list] | None = None
+        self.guard_live: dict | None = None     # ラズパイの安全ガードが今使っている値（agv/safety の "guard"）
+        # 安全ガードが判断に使ったスロットル（ラズパイの換算の出口。min_throttle の前・自動補正の後。agv/safety の "thrIn"）。
+        # 走っている間だけ。止める所の計算に使う（2026-12-18 から）
+        self.thr_in = 0.0
+        self.speed_model = SpeedModel(self.cfg["speed_model"])
         self.safety = ""
         self.safety_reason = ""
         self.info: dict | None = None           # ラズパイの robot_info（ESP32・電池・自動補正）
@@ -171,6 +210,8 @@ class MarkerCheck(Node):
                 self.front = front
                 if self.rec_front is not None:
                     self.rec_front.append(front)
+                    if self.rec_recv is not None:
+                        self.rec_recv.append(self.seen_at)
             return
 
     def _on_safety(self, m: String) -> None:
@@ -180,9 +221,17 @@ class MarkerCheck(Node):
             return
         self.safety = str(d.get("state", ""))
         self.safety_reason = str(d.get("reason", ""))
+        if isinstance(d.get("guard"), dict):
+            self.guard_live = d["guard"]
         with self.lock:
+            if self.rec_safety is not None and d.get("thrIn") is not None:
+                self.thr_in = max(self.thr_in, abs(float(d["thrIn"])))
             if self.rec_drive is not None and abs(float(d.get("throttle", 0.0))) > 0.0:
                 self.rec_drive.append((float(d.get("throttle", 0.0)), float(d.get("steer", 0.0))))
+            if self.rec_safety is not None:
+                # [受け取った時刻, 状態, 理由, 前の物まで mm, LiDAR の近づく速さ, ラズパイが出したスロットル]
+                self.rec_safety.append([time.time(), self.safety, self.safety_reason, d.get("front_mm"), d.get("approach_mps"),
+                                        d.get("throttle"), d.get("thrIn")])
 
     def _on_info(self, m: String) -> None:
         try:
@@ -192,7 +241,7 @@ class MarkerCheck(Node):
         out = self.info.get("drive") if isinstance(self.info, dict) else None
         with self.lock:
             if self.rec_out is not None and isinstance(out, dict):
-                self.rec_out.append(out)
+                self.rec_out.append(dict(out, t=round(time.time(), 3)))   # 受け取った時刻（区間に分けるのに使う）
 
     # ---- 様子 ----
     def visible(self) -> bool:
@@ -236,8 +285,29 @@ class MarkerCheck(Node):
                     "正確に測れない。ラズパイで bash edge_ai/scripts/start_robot.sh measure"]
         return []
 
-    def problems(self, kind: str, steer: float = 0.0) -> list[str]:
-        """走り出せない理由（無ければ空）"""
+    # ---- 安全ガードと同じ式で、止める所を決める（2026-12-18 から）----
+    def guard_p(self) -> tuple[dict, str]:
+        """安全ガードの値と、どこからの値か。ラズパイが今使っている値が届いていればそれ"""
+        p = guard_params(self.cfg["safety"], float(self.cfg["vehicle"]["length"]), self.guard_live)
+        return p, ("ラズパイの安全ガードが今使っている値" if self.guard_live else "robot.yaml の値（ラズパイから届かない）")
+
+    def pi_throttle(self, thr: float) -> float:
+        """スロットル thr の指令の速さを、ラズパイが出すスロットル（min_speed への引き上げ・min_throttle を含む。
+        安全ガードはこの値で speed_gain の分を足す）"""
+        return max(self.speed_model.speed_to_thr(self.speed_for(thr)), float(self.cfg["speed_model"]["min_throttle"]))
+
+    def plan(self, kind: str, thr: float) -> tuple[float, float, object, str]:
+        """走る前の見積もり: (止める所, 走り出しに要る所, 計算の中身, 速さがどこからか)。どちらもカメラからマーカーまで"""
+        p, _ = self.guard_p()
+        pthr = self.pi_throttle(thr)
+        ev, day = speed_evidence(self.out_dir().parent)    # いちばん新しい日の実機の記録（前の日でもよい）
+        v, src = expected_speed(max(0.0, self.speed_model.thr_to_speed(pthr)), pthr, ev, day,
+                                model_at=lambda t: max(0.0, self.speed_model.thr_to_speed(t)))
+        x, need, plan = run_plan(p, kind, pthr, v, float(self.cfg["camera_mount"]["x"]), self.cfg["marker_check"])
+        return x, need, plan, src
+
+    def problems(self, kind: str, steer: float = 0.0, thr: float | None = None) -> list[str]:
+        """走り出せない理由（無ければ空）。まっすぐ・ブレーキは thr（スロットル）から止める所を見積もる"""
         mc = self.cfg["marker_check"]
         out = []
         if self.info is None:
@@ -257,9 +327,16 @@ class MarkerCheck(Node):
             out.append("マーカーが見えない")
             return out
         b = math.degrees(math.atan2(f.y, f.x))
-        if kind == "straight":
-            if f.x < float(mc["min_start"]):
-                out.append(f"マーカーまで {f.x:.2f}m。{float(mc['min_start']):.1f}m 以上離す")
+        if kind in ("straight", "brake"):
+            ac = (self.info or {}).get("autocal") or {}
+            if ac.get("applied", True):
+                out.append("ラズパイの走りながらの自動補正が使われている（または分からない）。安全ガードが見るスロットルと速さが"
+                           "走っている途中で変わるので、測れない。ラズパイで bash edge_ai/scripts/start_robot.sh measure で起動し直し、"
+                           "look の「走りながらの自動補正: 止めてある」を確かめる")
+            x, need, plan, src = self.plan(kind, float(mc["throttles"][0]) if thr is None else thr)
+            p = start_problem(f.x, x, need, plan, src, float(mc["max_distance"]), mc, float(self.cfg["marker_size"]))
+            if p:
+                out.append(p)
             if abs(b) > 15.0:
                 out.append(f"向きのずれ {b:+.0f}°。マーカーにまっすぐ向ける（15° 以内）")
         else:
@@ -291,12 +368,21 @@ class MarkerCheck(Node):
             self.send(0.0, 0.0)
             time.sleep(0.02)
 
-    def run(self, thr: float, steer: float, straight: bool) -> tuple[list[PoseSample], list[tuple[float, float]], str]:
-        """1 回走る。(位置の記録, ラズパイが出した (スロットル, ハンドル), 止めた理由)"""
+    def run(self, thr: float, steer: float, kind: str) -> dict:
+        """1 回走る。samples（位置の記録）・recv（受け取った時刻）・drive（ラズパイが出した (スロットル, ハンドル)）・
+        why（止めた理由）・guard（止める所の計算と安全ガードの状態）・stop_sent（ブレーキの回: 止める指令の時刻）"""
         mc = self.cfg["marker_check"]
+        straight = kind in ("straight", "brake")
         v = self.speed_for(thr)
         w = self.omega_for(v, steer)
+        p, src = self.guard_p()
+        cam_x = float(self.cfg["camera_mount"]["x"])
+        pthr0 = self.pi_throttle(thr)
         why = "時間切れ"
+        log: list[list[float]] = []     # [この PC の時刻, マーカーまで, 近づく速さ, スロットル, 止まる距離, 減速を始める距離, 止める所]
+        stop_x = None
+        stop_sent = None
+        n_seen = 0
         try:
             if not straight:   # 止まったままハンドルだけ切る（CmdVelConverter: 0.5 rad/s でいっぱい）
                 rate = float(self.cfg["vehicle"]["max_steer_rate"])
@@ -306,7 +392,8 @@ class MarkerCheck(Node):
                     self.send(0.0, 0.5 * steer)
                     time.sleep(0.05)
             with self.lock:
-                self.rec_front, self.rec_drive, self.rec_out = [], [], []
+                self.rec_front, self.rec_drive, self.rec_out, self.rec_recv, self.rec_safety = [], [], [], [], []
+                self.thr_in = 0.0
             t0 = time.time()
             while time.time() - t0 < float(mc["max_s"]):
                 self.send(v, w)
@@ -314,45 +401,83 @@ class MarkerCheck(Node):
                 with self.lock:
                     rec = list(self.rec_front)
                     front = self.front
+                    sent = self.rec_drive[-1][0] if self.rec_drive else 0.0
                 if not self.visible():
                     why = "マーカーが見えなくなった"
                     break
-                if straight and front is not None and front.x <= float(mc["stop_at"]):
-                    why = f"マーカーまで {front.x:.2f}m で止めた"
-                    break
+                if straight and front is not None and len(rec) != n_seen:
+                    # 新しい画像ごとに、安全ガードと同じ式で止める所を出し直す（近づく速さはマーカーで測った値）
+                    n_seen = len(rec)
+                    appr = approach_speed(rec, float(p["approach_window_s"]))
+                    # 安全ガードが見るスロットルは、ラズパイの換算の値（thrIn）。届いていれば、自分の見積もりと大きいほう
+                    stop_x, _, plan = run_plan(p, kind, max(pthr0, abs(sent), self.thr_in), appr, cam_x, mc)
+                    log.append([round(time.time(), 3), round(front.x, 3), round(appr, 3), round(plan.throttle, 3),
+                                round(plan.stop_d, 3), round(plan.slow_d, 3), round(stop_x, 3)])
+                    if front.x <= stop_x:
+                        why = f"マーカーまで {front.x:.2f}m で止めた（安全ガードが減速を始める手前。{plan.text()}）"
+                        break
                 if time.time() - t0 > float(mc["accel_s"]) and self.safety not in ("", "CLEAR"):
-                    why = f"安全ガードが {self.safety} になった"
+                    why = f"安全ガードが {self.safety} になった（{self.safety_reason}）"
                     break
                 if is_stalled(rec, float(mc["stall_s"]), float(mc["stall_move"])):
                     why = STALL
                     break
+            if kind == "brake" and why != STALL and self.visible():
+                stop_sent = time.time()
+                why += "。" + self._brake_record(mc)
         finally:
             self.stop()
         with self.lock:
             rec = self.rec_front or []
-            drive = self.rec_drive or []
+            out = {"samples": [[s.t, s.x, s.y] for s in rec], "recv": [round(t, 4) for t in (self.rec_recv or [])],
+                   "drive": [list(d) for d in (self.rec_drive or [])], "why": why}
+            safety_log = [[round(e[0], 3)] + list(e[1:]) for e in (self.rec_safety or [])]
             self.last_out = self.rec_out or []
-            self.rec_front = self.rec_drive = self.rec_out = None
-        return rec, drive, why
+            self.rec_front = self.rec_drive = self.rec_out = self.rec_recv = self.rec_safety = None
+        hit, hit_how = guard_hit_before(safety_log, stop_sent)
+        out["guard"] = {"source": src, "params": p, "margin": float(mc["guard_margin"]),
+                        "lookahead_s": float(mc["guard_lookahead_s"]), "stop_x": stop_x, "plan": log,
+                        "safety_log": safety_log, "hit": hit, "hit_method": hit_how}
+        if stop_sent is not None:
+            out["stop_sent"] = round(stop_sent, 4)
+        return out
+
+    def _brake_record(self, mc) -> str:
+        """止める指令を送り続けながら、車が止まるまで（brake_still_s 秒動かない）記録を続ける。止めた理由を返す"""
+        with self.lock:
+            n0 = len(self.rec_front or [])
+        t1 = time.time()
+        while time.time() - t1 < float(mc["brake_record_s"]):
+            self.send(0.0, 0.0)
+            time.sleep(0.05)
+            with self.lock:
+                post = list((self.rec_front or [])[n0:])
+            if not self.visible():
+                return "止める指令のあと、止まる前にマーカーが見えなくなった"
+            if brake_still(post, float(mc["brake_still_s"]), float(mc["stall_move"])):
+                return f"止める指令のあと、止まるまで記録した（{time.time() - t1:.1f} 秒）"
+        return f"止める指令のあと {float(mc['brake_record_s']):.0f} 秒たっても止まりきらなかった"
 
     def run_cfg(self) -> dict:
         """記録に残す、測ったときの設定（あとから計算し直すのに要るもの）"""
         mc = self.cfg["marker_check"]
+        p, src = self.guard_p()
         return {"speed_model": dict(self.cfg["speed_model"]), "vehicle": dict(self.cfg["vehicle"]),
                 "camera_xy": list(self.loc.camera_xy), "accel_s": float(mc["accel_s"]),
+                "safety": p, "guard_source": src, "autocal": dict(self.cfg["autocal"]),
+                "brake_still_s": float(mc["brake_still_s"]), "stall_move": float(mc["stall_move"]),
                 **{k: float(mc[k]) for k in ("nav2_desired_linear_vel", "nav2_min_approach_linear_velocity",
                                              "nav2_regulated_linear_scaling_min_speed")}}
 
     def measure(self, kind: str, thr: float, steer: float) -> tuple[RunResult, Path]:
-        """1 回走って、記録をファイルに残し、本当の速さ・曲がり方を出す"""
+        """1 回走って、記録をファイルに残し、本当の速さ・曲がり方・ブレーキを出す。安全ガードが途中で減速・停止させても、
+        記録はそのまま残す（なぜそうなったかは、まとめで数字で見せる）"""
         start = self.marker()
-        rec, drive, why = self.run(thr, steer, straight=(kind == "straight"))
+        got = self.run(thr, steer, kind)
         info = self.info or {}
-        run = {"kind": kind, "throttle": thr, "steer": steer, "why": why, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        run = {"kind": kind, "throttle": thr, "steer": steer, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
                "start": None if start is None else [start.x, start.y], "vbat": info.get("vbat"),
-               "autocal": info.get("autocal"), "samples": [[s.t, s.x, s.y] for s in rec],
-               "drive": [list(d) for d in drive], "output": list(self.last_out),
-               "cfg": self.run_cfg()}
+               "autocal": info.get("autocal"), **got, "output": list(self.last_out), "cfg": self.run_cfg()}
         return analyze(run), save_run(self.out_dir(), run)
 
     def out_dir(self) -> Path:
@@ -384,8 +509,8 @@ def main(args=None):
         d = Path(words[1]) if len(words) > 1 else _latest_dir()
         print("\n".join(report_dir(d)) if d else f"{OUT_DIR} に測った回がない")
         return
-    if cmd not in ("", "look", "straight", "turn"):
-        print("使い方: marker_check [look | straight スロットル | turn ハンドル [スロットル] | report [フォルダ]]")
+    if cmd not in ("", "look", "straight", "turn", "brake"):
+        print("使い方: marker_check [look | straight スロットル | turn ハンドル [スロットル] | brake スロットル | report [フォルダ]]")
         sys.exit(1)
     _init(argv)
     node = MarkerCheck()
@@ -413,7 +538,8 @@ def main(args=None):
 
 
 def _once(node: MarkerCheck, cmd: str, nums: list[float]) -> int:
-    """1 回だけ測る（または様子を見る）。終わりの値: 0 測れた / 1 測れなかった / 2 走らなかった / 3 動かなかった"""
+    """1 回だけ測る（または様子を見る）。終わりの値: 0 測れた / 1 測れなかった / 2 走らなかった / 3 動かなかった。
+    brake は、ブレーキの値に使える回が測れたときだけ 0（止まりきらない・当てはめが範囲の端・ガードが先に減速した なら 1）"""
     mc, sm = node.cfg["marker_check"], node.cfg["speed_model"]
     floor_thr, max_thr = float(sm["min_throttle"]), float(mc["max_throttle"])
     node.wait_ready(float(mc["ready_wait_s"]))
@@ -421,18 +547,29 @@ def _once(node: MarkerCheck, cmd: str, nums: list[float]) -> int:
     if cmd == "look":
         print(f"今の robot.yaml: gain_mps {sm['gain_mps']}  deadband {sm['deadband']}  "
               f"max_steer_deg {node.cfg['vehicle']['max_steer_deg']}  いちばん弱いスロットル {floor_thr}")
-        for kind, steer, label in (("straight", 0.0, "まっすぐの回"), ("turn", 1.0, "左に曲がる回"), ("turn", -1.0, "右に曲がる回")):
-            p = node.problems(kind, steer)
+        look_thr = max(floor_thr, float(mc["throttles"][0]))
+        for kind, steer, label in (("straight", 0.0, "まっすぐの回"), ("brake", 0.0, "ブレーキの回"),
+                                   ("turn", 1.0, "左に曲がる回"), ("turn", -1.0, "右に曲がる回")):
+            p = node.problems(kind, steer, look_thr)
             print(f"{label}: " + ("走れる" if not p else "走れない（" + "。".join(p) + "）"))
+        x, need, plan, src = node.plan("straight", look_thr)
+        _, gsrc = node.guard_p()
+        print(f"止める所（まっすぐ・スロットル {look_thr:.3f}。{gsrc}）: " + plan_text(x, need, plan, src))
+        x, need, plan, src = node.plan("brake", look_thr)
+        print(f"止める所（ブレーキ・スロットル {look_thr:.3f}）: " + plan_text(x, need, plan, src))
+        if src == UNKNOWN_SPEED:
+            print("注意: 実機の速さの記録が無いので、速さは robot.yaml の換算で見積もった。実機が速いと、この走り出しの距離では"
+                  "近すぎて、安全ガードが減速を始める前に測りきれない。最初の 1 回は、できるだけ遠く（マーカーが使える "
+                  f"{float(mc['max_distance']):.1f}m の近く）から走らせる")
         for w in node.warnings():
             print("注意: " + w)
         return 0
 
     if not nums:
-        print("スロットル（straight）・ハンドル（turn）を書く")
+        print("スロットル（straight・brake）・ハンドル（turn）を書く")
         return 2
-    if cmd == "straight":
-        kind, thr, steer = "straight", nums[0], 0.0
+    if cmd in ("straight", "brake"):
+        kind, thr, steer = cmd, nums[0], 0.0
     else:
         kind, steer = "turn", max(-1.0, min(1.0, nums[0]))
         thr = nums[1] if len(nums) > 1 else float(mc["turn_throttle"])
@@ -440,7 +577,7 @@ def _once(node: MarkerCheck, cmd: str, nums: list[float]) -> int:
             print("ハンドルが 0。まっすぐは straight で測る")
             return 2
     if thr < floor_thr:
-        if kind == "straight":
+        if kind != "turn":
             print(f"走らなかった: スロットル {thr:.3f} は、いちばん弱いスロットル {floor_thr} より弱い")
             return 2
         print(f"スロットル {thr:.3f} がいちばん弱いスロットルより弱いので {floor_thr} で走る")
@@ -448,7 +585,7 @@ def _once(node: MarkerCheck, cmd: str, nums: list[float]) -> int:
     if thr > max_thr:
         print(f"走らなかった: スロットル {thr:.3f} は marker_check.max_throttle {max_thr} より強い")
         return 2
-    probs = node.problems(kind, steer)
+    probs = node.problems(kind, steer, thr)
     if probs:
         print("走らなかった: " + "。".join(probs))
         return 2
@@ -458,6 +595,8 @@ def _once(node: MarkerCheck, cmd: str, nums: list[float]) -> int:
     print(f"→ {res.message}\n記録: {path}")
     if res.stalled:
         return 3
+    if res.kind == "brake":   # ブレーキの回は、ブレーキの値に使えるかで決める（止める前の速さが出なくても、ブレーキは測れていることがある）
+        return 0 if res.brake_ok else 1
     return 0 if res.ok else 1
 
 
@@ -485,14 +624,15 @@ def _interactive(node: MarkerCheck) -> None:
             ans = _ask(f"[{label}] {hint}マーカーまで {where}。Enter で走る / s で飛ばす / q で終わる: ")
             if ans in ("q", "s"):
                 return ans
-            probs = node.problems(kind, steer)
+            probs = node.problems(kind, steer, thr)
             if probs:
                 print("  → " + "。".join(probs) + "。直してから、もう一度 Enter")
                 continue
             res, path = node.measure(kind, thr, steer)
             print(f"  → {res.message}（記録: {path.name}）")
             results.append(res)
-            if res.ok or res.stalled or (res.turn is not None and not res.turn.direction_ok):
+            done = res.brake_ok if res.kind == "brake" else res.ok   # ブレーキの回は、ブレーキの値に使える回が測れたら次へ
+            if done or res.stalled or (res.turn is not None and not res.turn.direction_ok):
                 return ""
 
     try:
@@ -503,7 +643,12 @@ def _interactive(node: MarkerCheck) -> None:
                 continue
             if one("straight", thr, 0.0, f"スロットル {thr:.3f}", "") == "q":
                 return
-        print("\n=== 2. 曲がる（ハンドルを切って前に走る）===")
+        print("\n=== 2. ブレーキ（まっすぐと同じに置く。止める指令のあと、止まるまで測る）===")
+        for thr in [float(x) for x in mc["brake_throttles"]]:
+            thr = max(thr, floor_thr)
+            if one("brake", thr, 0.0, f"ブレーキ スロットル {thr:.3f}", "") == "q":
+                return
+        print("\n=== 3. 曲がる（ハンドルを切って前に走る）===")
         thr = max(float(mc["turn_throttle"]), floor_thr)
         for steer in [float(x) for x in mc["steers"]]:
             hint = f"車をマーカーより 10° ほど{_side(-steer)}に向けて置く。"

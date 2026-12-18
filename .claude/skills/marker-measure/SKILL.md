@@ -45,15 +45,16 @@ Bash（Git Bash）から `docker exec` するときは、先に `export MSYS_NO_
 ## 測る（Claude。1 回ずつ）
 
 順番（それぞれ 2 回。2 回の差が大きければもう 1 回）:
-`straight 0.10` → `straight 0.13` → `straight 0.16` → `turn 1.0` → `turn -1.0` → `turn 0.6`
+`straight 0.10` → `straight 0.13` → `straight 0.16` → `brake 0.10` → `turn 1.0` → `turn -1.0` → `turn 0.6`
 
 1 回ごとに:
-1. 人間に置き方を伝える。まっすぐ：マーカーの正面 2.7〜3.5m に、まっすぐ向ける。左に曲がる（`turn` が +）：マーカーまで 1.8〜3.0m、車をマーカーより 10° ほど右に向ける。右はその逆
+1. 人間に置き方を伝える。まっすぐ・ブレーキ：マーカーの正面に、まっすぐ向ける。離す距離は `look` の「走り出しはマーカーまで ○m 以上」（安全ガードが減速を始める手前で止めるので、速いほど遠くから。2026-12-18 から）。左に曲がる（`turn` が +）：マーカーまで 1.8〜3.0m、車をマーカーより 10° ほど右に向ける。右はその逆
 2. `look` を流し、「走れない」の理由があれば人間に伝えて直してもらう
 3. 人間が「置いた。周りに何も無い」と言ったら、`run_marker_check.sh straight 0.13` などを流す（40 秒で必ず終わる）
 4. 終わりの値を見る：0 測れた／1 測れなかった（置き直して、もう一度）／2 走らなかった（理由を直す）／3 動かなかった
 
 すぐ止めて人間に相談するとき:
+- `brake` は、ブレーキの値に使える回（止まるまで見届けた・当てはめが範囲の端でない・安全ガードが先に減速していない）のときだけ 0。それ以外は 1 で、理由が結果に出る（置き直して、もう一度）
 - 3（動かなかった）：そのスロットルは二度と使わない。モーターが焼けるおそれがある。`min_throttle`（0.087）を上げるかを相談する
 - 「ハンドルと逆に曲がった」：曲がる回を止める（ESP32 の steer_invert を人間が確かめる）
 - 安全ガードが ESTOP・ESP32 がつながらない・同じ回が 3 回続けて測れない
@@ -62,7 +63,7 @@ Bash（Git Bash）から `docker exec` するときは、先に `export MSYS_NO_
 
 ## まとめと後片付け
 
-1. `run_marker_check.sh report` で、その日の回をまとめた、おすすめの値が出る。記録は `edge_ai/ros2_ws/marker_runs/<日付>/`（Git には入らない）。ROS なしで出し直すとき：`cd edge_ai/ros2_ws/src/agv_vision && python -m agv_vision.marker_report ../../marker_runs/<日付>`
+1. `run_marker_check.sh report` で、その日の回をまとめた、おすすめの値が出る。最後の「測るときと運行のずれ」の「要確認」は、人間に伝える（安全ガードの止まる距離・自動補正の範囲・/odom のずれ）。安全ガードが途中で減速させた回も捨てずに使い、理由が回ごとの行に出る。記録は `edge_ai/ros2_ws/marker_runs/<日付>/`（Git には入らない）。ROS なしで出し直すとき：`cd edge_ai/ros2_ws/src/agv_vision && python -m agv_vision.marker_report ../../marker_runs/<日付>`
 2. 値を書くブランチを main から作り、`robot.yaml` の `speed_model`・`vehicle.max_steer_deg` と `nav2_params.yaml` を直す。`marker_check.py` の `nav2_*`（今の Nav2 の値）もそろえる。push して、ラズパイもそのブランチで `start_robot.sh measure` で起動し直す（ラズパイと PC1 の `robot.yaml` を同じにする）。PC1 は `build` し直す
 3. 合っているかを確かめる：`straight 0.13` と `turn 1.0` を 1 回ずつ走らせ（置き方と「置いた」の合図は測るときと同じ）、1 回ごとの結果で、次の 2 つがどちらも 5% 以内なら合格
    - まっすぐ：「本当の速さ」と「今の換算」の差

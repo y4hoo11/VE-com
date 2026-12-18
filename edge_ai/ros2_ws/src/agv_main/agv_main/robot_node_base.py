@@ -10,7 +10,7 @@
   imu/data         sensor_msgs/Imu       ESP32 の IMU（ヨー角・角速度）
   battery_state    sensor_msgs/BatteryState
   ultrasonic       sensor_msgs/Range     超音波（付いていれば）
-  agv/safety       std_msgs/String(JSON) 安全ガードの状態（変化時 + 1Hz）
+  agv/safety       std_msgs/String(JSON) 安全ガードの状態（状態が変わったとき・減速中にスロットルが変わったとき（0.1 秒に 1 回まで） + 1Hz）
   agv/events       std_msgs/String(JSON) Web に知らせる異常（mqtt_bridge が agv/{id}/emergency へ）
   agv/robot_info   std_msgs/String(JSON) 電池・温度など 1Hz（mqtt_bridge が agv/{id}/telemetry へ）
                    "drive" = 今送っているスロットルの途中の値と ESC のパルス幅（drive_chain.py。2026-12-18 から）
@@ -38,12 +38,12 @@ from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
-from .drive_chain import ChainLog, describe, log_line
+from .drive_chain import ChainLog, describe, guard_input, log_line
 from .driving_limits import parse_driving_limits
 from .esc_pulse import parse_params
 from .robot_core import ROBOT_DEFAULTS, RobotCore, deep_merge
 from .ros_utils import EVENTS, LATCHED, SENSOR, declare_tree, json_msg, parse_json, rpy_to_quat, set_quat
-from .safety import CLEAR, ESTOP
+from .safety import CLEAR, ESTOP, safety_publish_key, safety_should_publish
 
 
 def read_cpu_temp() -> float | None:
@@ -338,9 +338,9 @@ class RobotBridgeBase(Node):
         res = d.result if d else None
         state = ESTOP if g.estop_latched else (res.state if res else CLEAR)
         reason = g.estop_reason if g.estop_latched else (res.reason if res else "")
-        key = (state, reason.split(" ")[0] if reason else "")
+        key = safety_publish_key(state, reason, d.throttle if d else 0.0)
         now = time.time()
-        if not force and key == self._last_safety_key and now - self._last_safety_pub < 1.0:
+        if not safety_should_publish(self._last_safety_key, self._last_safety_pub, key, now, force):
             return
         self._last_safety_key = key
         self._last_safety_pub = now
@@ -349,6 +349,10 @@ class RobotBridgeBase(Node):
             "front_mm": int((res.clearance if res else 5.0) * 1000),
             "steer": round(d.steer, 3) if d else 0.0, "throttle": round(d.throttle, 3) if d else 0.0,
             "approach_mps": round(res.approach, 2) if res else 0.0,   # LiDAR で測った、物に近づく速さ
+            # 止まる・減速を始める距離の計算に使っている今の値（marker_check が同じ式で止める所を決める。2026-12-18 から）
+            "guard": {k: round(v, 3) for k, v in g.params().items()},
+            # 安全ガードが判断に使ったスロットル（換算の出口）。知らせる時（safety_should_publish）は変えない。2026-12-18 から
+            "thrIn": guard_input(self.core.last_chain),
         }))
 
     def battery_percent(self) -> int | None:
