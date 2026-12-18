@@ -10,6 +10,9 @@
 #    docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh build           # 初めてのとき・入口を足したとき
 #
 #  1 回だけ測るときは 40 秒で必ず終わる（止める指令を送ってから終わる）。やり方は agv_vision/marker_check.py の先頭
+#
+#  測る車は VEHICLE で選ぶ（初期値 AGV-01）。その車の設定 agv_main/config/vehicles/<車両 ID>/ を読む（#203）:
+#    docker exec -e VEHICLE=AGV-02 ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh look
 # =====================================================================
 set -e
 source /opt/ros/humble/setup.bash
@@ -20,7 +23,18 @@ if [ "$1" = "build" ] || [ ! -f install/agv_vision/lib/agv_vision/marker_check ]
   [ "$1" = "build" ] && exit 0
 fi
 source install/setup.bash
-PARAMS=(--ros-args --params-file src/agv_main/config/robot.yaml --params-file src/agv_vision/config/vision.yaml)
+VEHICLE="${VEHICLE:-AGV-01}"
+VDIR="src/agv_main/config/vehicles/$VEHICLE"
+if [ ! -f "$VDIR/robot.yaml" ]; then
+  echo "$VEHICLE の設定 edge_ai/ros2_ws/$VDIR/robot.yaml がありません。"
+  echo "vehicles/AGV-01/ をコピーして作ってから測ってください（今の値と比べておすすめの値を出すため）"
+  exit 2
+fi
+CALIB="$VDIR/camera_calib.yaml"
+[ -f "$CALIB" ] || CALIB="src/agv_main/config/camera_calib.yaml"
+echo "[marker_check] 車: $VEHICLE（$VDIR/robot.yaml・レンズ: $CALIB）" >&2
+PARAMS=(--ros-args --params-file src/agv_main/config/robot.yaml --params-file "$VDIR/robot.yaml"
+        --params-file src/agv_vision/config/vision.yaml -p "calib_file:=/workspace/ros2_ws/$CALIB")
 export PYTHONUNBUFFERED=1
 if [ $# -eq 0 ]; then
   exec ros2 run agv_vision marker_check "${PARAMS[@]}"

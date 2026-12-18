@@ -1,17 +1,18 @@
-"""速さの換算（robot.yaml の speed_model の gain_mps・deadband）を実測で決める道具。
+"""速さの換算（その車の vehicles/<車両 ID>/robot.yaml の speed_model の gain_mps・deadband）を実測で決める道具。
 
 ラズパイの agv_robot コンテナの中で動かす（ほかの操縦の道具・Nav2・Web の手動操縦は止めておく）:
 
     docker exec -it agv_robot bash
     source /opt/ros/humble/setup.bash && source /workspace/ros2_ws/install/setup.bash
-    ros2 run agv_main speed_check --ros-args --params-file /workspace/ros2_ws/src/agv_main/config/robot.yaml
+    ros2 run agv_main speed_check --ros-args --params-file /workspace/ros2_ws/src/agv_main/config/robot.yaml \
+        --params-file /workspace/ros2_ws/src/agv_main/config/vehicles/AGV-01/robot.yaml   # AGV-01 はその車の ID
 
 やり方:
   1. 車を、壁の正面から 4m 以上はなして、壁にまっすぐ向けて置く（間に物を置かない）
   2. Enter を押すと、決まった速さの指令（0.10・0.20・0.30 m/s）でまっすぐ走る
   3. 壁まで stop_at（2.0m）になったら止まる。LiDAR で測った「壁までの距離が縮む速さ」が本当の速さ
   4. 車を元の位置に戻して、次の速さへ（Enter）。q + Enter で途中で終わる
-  5. 最後に gain_mps・deadband のおすすめの値が出るので、robot.yaml の speed_model に書く
+  5. 最後に gain_mps・deadband のおすすめの値が出るので、その車の vehicles/<車両 ID>/robot.yaml の speed_model に書く
 
 安全: 走るのは Enter を押した 1 回ごと、最長 max_s 秒。ラズパイの安全ガードはいつでも効く（物が近ければ止まる）。
 Ctrl+C でも必ず止まる。安全ガードが減速・停止したら、その回の測定はそこまで（減速中の速さは使わない）。

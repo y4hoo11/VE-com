@@ -4,7 +4,7 @@
 2. ラズパイのカメラで、いろいろな角度・位置からチェスボードを 15〜25 枚撮る
    （ros2 run agv_vision grab_frames で、カメラ映像を見ながら Enter で保存できる）
 3. ros2 run agv_vision calibrate_camera --images "calib/*.jpg" --cols 9 --rows 6 --square-mm 25 \
-       --out ~/ros2_ws/src/agv_main/config/camera_calib.yaml
+       --out ~/ros2_ws/src/agv_main/config/vehicles/<車両 ID>/camera_calib.yaml
 4. ラズパイの camera_node が camera/camera_info として配信し、marker_localizer はそれを使う
    （colcon build し直して robot.launch.py を再起動すると反映）
 
