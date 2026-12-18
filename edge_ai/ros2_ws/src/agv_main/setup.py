@@ -1,3 +1,4 @@
+import os
 from glob import glob
 
 from setuptools import find_packages, setup
@@ -14,6 +15,9 @@ setup(
         ('share/' + package_name, ['package.xml']),
         ('share/' + package_name + '/launch', glob('launch/*.launch.py')),
         ('share/' + package_name + '/config', glob('config/*.yaml')),
+        # 車ごとの設定（config/vehicles/<車両 ID>/。#203）
+        *[('share/' + package_name + '/' + d, glob(d + '/*.yaml'))
+          for d in sorted(glob('config/vehicles/*')) if os.path.isdir(d)],
     ],
     install_requires=['setuptools'],
     zip_safe=True,

@@ -5,8 +5,10 @@
 #  メーカー公表の対角画角 55° から計算しただけなので、
 #  マーカーまでの距離は 1 割くらいずれることがあります。正確にしたいときは
 #    ros2 run agv_vision grab_frames            （チェスボードを 15〜20 枚撮る）
-#    ros2 run agv_vision calibrate_camera --images "calib/*.jpg" --out <このファイル>
-#  で計測して、このファイルを上書きしてください。
+#    ros2 run agv_vision calibrate_camera --images "calib/*.jpg" --out vehicles/<車両 ID>/camera_calib.yaml
+#  で計測してください。
+#  測った値は車ごとに vehicles/<車両 ID>/camera_calib.yaml に置きます（#203）。
+#  このファイルは、その車のファイルが無いときに使う共通の値です。
 # =====================================================================
 width: 640
 height: 480

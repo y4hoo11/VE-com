@@ -1,6 +1,6 @@
 """実機の本当の速さと曲がり方を、ArUco マーカーで測る道具（2026-12-16 から）。
 
-robot.yaml の speed_model（gain_mps・deadband）と vehicle.max_steer_deg を実機に合わせ、
+その車の設定 agv_main/config/vehicles/<車両 ID>/robot.yaml の speed_model（gain_mps・deadband）と vehicle.max_steer_deg を実機に合わせ、
 シミュレーターと Nav2 の速さ・曲がり方を実機に近づけるために使う。
 
 PC1 の ve_con_ros2 コンテナの中で動かす。ラズパイは start_robot.sh measure で起動しておく（走りながらの自動補正を止める）。
@@ -23,7 +23,8 @@ run_pc1.sh・Web の手動操縦・drive_window は止める（cmd_vel がぶつ
   2. 曲がる: マーカーまで 1.8〜3.0m に置く。左に曲がる回は、車をマーカーより 10° ほど右に向ける
      （マーカーが画面の左の端の近くに映る）。右に曲がる回はその逆。ハンドルを決まった量切って前に走り、
      マーカーが画面から出たら止まる（C270 は左右の画角が約 45° なので、向きが 25〜30° 変わる間を測る）
-  3. 最後に robot.yaml・nav2_params.yaml に書くおすすめの値と、シミュレーターとの比べが出る
+  3. 最後に、その車の robot.yaml・nav2_params.yaml に書くおすすめの値と、シミュレーターとの比べが出る
+  測る車は VEHICLE で選ぶ（docker exec -e VEHICLE=AGV-02 ...。初期値 AGV-01）
   聞きながら測るときは、s + Enter でその回を飛ばす、q + Enter で終わる
 
 モーターを守るために:

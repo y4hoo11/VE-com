@@ -1,11 +1,21 @@
 ---
 name: marker-measure
-description: VE-con の実機（TT-02）の速さと曲がり方を ArUco マーカーで測り、robot.yaml・nav2_params.yaml に書く値を出す（marker_check）。「実機を測って」「速さ・舵角を実機に合わせて」「marker_check を動かして」と言われたときに使う。
+description: VE-con の実機（TT-02）の速さと曲がり方を ArUco マーカーで測り、その車の設定（vehicles/<車両 ID>/robot.yaml）・nav2_params.yaml に書く値を出す（marker_check）。「実機を測って」「速さ・舵角を実機に合わせて」「marker_check を動かして」と言われたときに使う。
 ---
 
 # 実機の速さと曲がり方を測る（marker_check）
 
 道具の中身とやり方は `edge_ai/ros2_ws/src/agv_vision/agv_vision/marker_check.py` の先頭にある。ここには、Claude が PC1（この Windows の PC）から動かす手順だけを書く。
+
+## どの車の設定に書くか
+
+設定は車ごとにある（#203）。測った値は、全部の車で共有する `robot.yaml` ではなく、その車のフォルダに書く。
+
+- `edge_ai/ros2_ws/src/agv_main/config/vehicles/<車両 ID>/robot.yaml`：速さの換算（`speed_model`）、いっぱいの舵角（`vehicle.max_steer_deg`）、カメラの付け位置（`camera_mount`）
+- `edge_ai/ros2_ws/src/agv_main/config/vehicles/<車両 ID>/camera_calib.yaml`：カメラのレンズの値。無ければ共通の `config/camera_calib.yaml` を使っている
+
+始める前に、測る車の車両 ID（`AGV-01` など。ラズパイの `edge_ai/docker/.env` の `AGV_ID`）を人間に聞く。その車のフォルダが無ければ、`vehicles/AGV-01/` をコピーして作る（値は測って書き換える）。
+下の `run_marker_check.sh` は、`docker exec -e VEHICLE=<車両 ID> ve_con_ros2 bash ...` のように車を渡して動かす（渡さなければ `AGV-01`）。
 
 ## 人間と Claude の分け方
 
@@ -40,7 +50,7 @@ Bash（Git Bash）から `docker exec` するときは、先に `export MSYS_NO_
 1. 人間に、巻き尺でカメラのレンズからマーカーまで 2.00m の所に、まっすぐ向けて車を置いてもらう
 2. `look` を流し、「マーカー: ○m」を読む（レンズからの距離）。3.00m でも同じことをする
 3. 2 つとも、ずれが 2% 以内なら次へ進む
-4. 2% を超えたら、`edge_ai/ros2_ws/src/agv_main/config/camera_calib.yaml` の 768（2 か所）を「768 × 本当の距離 ÷ 道具の距離」（2 つの平均）に直し、`build` して、もう一度 1 から確かめる。直した値は、値を書く PR に入れる
+4. 2% を超えたら、その車の `vehicles/<車両 ID>/camera_calib.yaml`（無ければ共通の `config/camera_calib.yaml` をコピーして作る）の 768（2 か所）を「768 × 本当の距離 ÷ 道具の距離」（2 つの平均）に直し、`build` して、もう一度 1 から確かめる。直した値は、値を書く PR に入れる
 
 ## 測る（Claude。1 回ずつ）
 
@@ -63,7 +73,7 @@ Bash（Git Bash）から `docker exec` するときは、先に `export MSYS_NO_
 ## まとめと後片付け
 
 1. `run_marker_check.sh report` で、その日の回をまとめた、おすすめの値が出る。記録は `edge_ai/ros2_ws/marker_runs/<日付>/`（Git には入らない）。ROS なしで出し直すとき：`cd edge_ai/ros2_ws/src/agv_vision && python -m agv_vision.marker_report ../../marker_runs/<日付>`
-2. 値を書くブランチを main から作り、`robot.yaml` の `speed_model`・`vehicle.max_steer_deg` と `nav2_params.yaml` を直す。`marker_check.py` の `nav2_*`（今の Nav2 の値）もそろえる。push して、ラズパイもそのブランチで `start_robot.sh measure` で起動し直す（ラズパイと PC1 の `robot.yaml` を同じにする）。PC1 は `build` し直す
+2. 値を書くブランチを main から作り、その車の `vehicles/<車両 ID>/robot.yaml` の `speed_model`・`vehicle.max_steer_deg` と `nav2_params.yaml` を直す（共通の `robot.yaml` には書かない）。`marker_check.py` の `nav2_*`（今の Nav2 の値）もそろえる。push して、ラズパイもそのブランチで `start_robot.sh measure` で起動し直す（ラズパイと PC1 の設定ファイルを同じにする）。PC1 は `build` し直す
 3. 合っているかを確かめる：`straight 0.13` と `turn 1.0` を 1 回ずつ走らせ（置き方と「置いた」の合図は測るときと同じ）、1 回ごとの結果で、次の 2 つがどちらも 5% 以内なら合格
    - まっすぐ：「本当の速さ」と「今の換算」の差
    - 左いっぱい：「回る速さ」と「今の換算」の差

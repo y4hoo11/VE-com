@@ -94,5 +94,5 @@ VE-con/
 
 - PC1 もラズパイも ROS 2 Humble（チームの `docs/ros2_quickstart.md` の環境）。経路計画などは Nav2 に任せる
 - 車輪エンコーダは無い前提（スロットルから速度を推定）。付けたら `ESP32 config.h` の `ENC_ENABLE` と
-  `agv_main/config/robot.yaml` の `speed_model.ticks_per_meter` を設定すれば自動で使います
+  `agv_main/config/vehicles/<車両 ID>/robot.yaml` の `speed_model.ticks_per_meter` を設定すれば自動で使います
 - PC1 を再起動しても、最後の位置（コンテナの `~/.ros/agv_state/`）から再開します。ただし実行中だったタスクは消えるので Web から出し直してください

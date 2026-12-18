@@ -187,15 +187,18 @@ SKIP_BUILD=1 bash edge_ai/scripts/send_robot_image.sh   # 前に作ったファ�
 
 ## 4. 実機で最初にやる調整
 
+設定は `agv_main/config/` にある。全部の車で同じ値は `robot.yaml`、車ごとに違う値（速さの換算・いっぱいの舵角・カメラの付け位置）は `vehicles/<車両 ID>/robot.yaml`。起動すると、`robot.yaml` の上にその車のファイルを重ねて読む。車両 ID はラズパイの `edge_ai/docker/.env` の `AGV_ID`。
+2 台目を足すときは、`vehicles/AGV-01/` をコピーして `vehicles/<新しい車両 ID>/` を作り、その車を測った値に書き換える。
+
 | 何を | どうやって | どこに書く |
 |---|---|---|
 | LiDAR の向き | 車の真正面 30〜50cm に箱を置き `ros2 run agv_main scan_check --ros-args --params-file /workspace/ros2_ws/src/agv_main/config/robot.yaml`（ラズパイのコンテナで） | `robot.yaml` の `laser.yaw_deg` |
-| 速度（スロットル→m/s） | `ros2 run teleop_twist_keyboard teleop_twist_keyboard` で一定速度で走らせ、進んだ距離 ÷ 時間を測る | `robot.yaml` の `speed_model.gain_mps` |
-| 最大舵角 | ハンドルいっぱいで円を描き、半径 R を測る → 舵角 = atan(0.257 / R) | `robot.yaml` の `vehicle.max_steer_deg` と `nav2_params.yaml` の `minimum_turning_radius` |
+| 速度（スロットル→m/s） | PC1 で marker_check（`.claude/skills/marker-measure/SKILL.md`）。または `ros2 run teleop_twist_keyboard teleop_twist_keyboard` で一定速度で走らせ、進んだ距離 ÷ 時間を測る | `vehicles/<車両 ID>/robot.yaml` の `speed_model.gain_mps` |
+| 最大舵角 | ハンドルいっぱいで円を描き、半径 R を測る → 舵角 = atan(0.257 / R) | `vehicles/<車両 ID>/robot.yaml` の `vehicle.max_steer_deg` と `nav2_params.yaml` の `minimum_turning_radius` |
 | ステア中立・ESC | `ros2 run agv_main esp32_console`（serial_bridge を止めてから） | ESP32 の NVS（`save`） |
 | タイヤが回り始めるスロットル | タイヤを浮かせて `esp32_console` の `thr 93`・`thr -87` など（出るパルス幅を見せてから、スロットルをそのまま送る。`esp32_firmware/README.md` の「スロットルをそのまま出す」） | `robot.yaml` の `speed_model.min_throttle` |
 | マーカー | `ros2 run agv_vision make_markers --size-mm 250` で印刷し、貼った位置を測る。位置は運行管理システムの地図の画面で登録すると、車両に届く | 地図の画面（届くまでは `agv_vision/config/markers/<地図名>.yaml`。今あるのは練習用・シミュレーター用の demo_map の見本だけ） |
-| カメラの歪み | `ros2 run agv_vision grab_frames` で撮って `ros2 run agv_vision calibrate_camera ...` | `agv_main/config/camera_calib.yaml` |
+| カメラの歪み | `ros2 run agv_vision grab_frames` で撮って `ros2 run agv_vision calibrate_camera ...` | `agv_main/config/vehicles/<車両 ID>/camera_calib.yaml`（無ければ共通の `agv_main/config/camera_calib.yaml` を使う） |
 | 地点 | 地図を変えたら `ros2 run agv_navigation check_waypoints`。運行管理システムの地図の画面で直した地点は、車両に届く | `agv_navigation/config/waypoints/<地図名>.yaml`（`demo_map.yaml` は練習用・シミュレーター用の見本） |
 
 `ros2 run` はコンテナの中で（ラズパイ: `docker exec -it agv_robot bash`、PC1: `docker exec -it ve_con_ros2 bash`）、
@@ -222,7 +225,7 @@ teleop で走らせるときは PC1 の Nav2 を止めておく（両方から /
 | `/scan` | sensor_msgs/LaserScan | rplidar_ros → Nav2・AMCL・serial_bridge（安全ガード） |
 | `/odom` + TF `odom→base_link` | nav_msgs/Odometry | serial_bridge → Nav2・AMCL |
 | TF `map→odom` | | AMCL |
-| TF `base_link→laser / camera_link / camera_optical_frame` | static | serial_bridge / sim_robot（値は robot.yaml の laser / camera_mount） |
+| TF `base_link→laser / camera_link / camera_optical_frame` | static | serial_bridge / sim_robot（値は robot.yaml の laser と、車ごとの vehicles/<車両 ID>/robot.yaml の camera_mount） |
 | `/imu/data` `/battery_state` `/ultrasonic` | Imu / BatteryState / Range | serial_bridge |
 | `/emergency_stop` | std_msgs/Bool（ラッチ） | mqtt_bridge → serial_bridge・mission_manager |
 | `/agv/command` | String(JSON) | mqtt_bridge → mission_manager（Web のコマンドそのまま） |
