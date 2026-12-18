@@ -17,15 +17,18 @@ run_pc1.sh・Web の手動操縦・drive_window は止める（cmd_vel がぶつ
 ラズパイが ESP32 へ送った ‰ と ESC のパルス幅（robot_info の drive）も、その回の output に残る（2026-12-18 から）。
 
 用意: マーカー（marker_check.marker_id。ふつうは 0 番、一辺 25cm）を壁に貼る。下辺の高さは 5cm（marker_z = 中心の高さ）。
+      曲がる回のために、同じ大きさ・高さの 1 番と 2 番を、壁に向かって左から 2・0・1 番の並びで、中心どうし 1 m あけて貼る
+      （marker_check.marker_ids・marker_offsets。2026-12-18 から）。まっすぐ・ブレーキの回は 0 番だけを使う
 
 やり方:
   1. まっすぐ: 車をマーカーの正面に、マーカーへまっすぐ向けて置く（どこまで離すかは look が出す。ふつう 2.7〜3.5m）。
      決まったスロットルで近づき、安全ガードが減速を始める少し手前で止まる。スロットルを変えて何回か測る
   2. ブレーキ: まっすぐと同じに置く。近づいて、止める指令を送ったあとも、車が止まるまで測る
      → 止める指令から減速が始まるまでの遅れ・減速・止まるまでの距離（安全ガードの approach_latency_s・brake_decel）
-  3. 曲がる: マーカーまで 1.8〜3.0m に置く。左に曲がる回は、車をマーカーより 10° ほど右に向ける
-     （マーカーが画面の左の端の近くに映る）。右に曲がる回はその逆。ハンドルを決まった量切って前に走り、
-     マーカーが画面から出たら止まる（C270 は左右の画角が約 45° なので、向きが 25〜30° 変わる間を測る）
+  3. 曲がる: 壁まで 1.8〜3.0m に置く。左に曲がる回は、車を右の端のマーカーに向ける。右に曲がる回は左の端のマーカーに向ける。
+     ハンドルを決まった量切って前に走ると、マーカーは画面の、曲がる側と逆の端へ流れ、曲がる側から次のマーカーが入ってくる。
+     どのマーカーも見えなくなったら止まる（C270 は左右の画角が約 45° なので、1 枚だけでは向きが 25〜30° 変わる間しか
+     測れない。3 枚を並べると 60〜70° 変わる間を測れる）。見えたマーカーをまとめて 1 つの円に当てはめる
   4. 最後に robot.yaml・nav2_params.yaml に書くおすすめの値と、シミュレーターとの比べ、
      測るときと運行のずれ（Nav2 の速さ・安全ガードの止まる距離・自動補正・/odom）が出る
   聞きながら測るときは、s + Enter でその回を飛ばす、q + Enter で終わる
@@ -67,7 +70,7 @@ from agv_main.drive_model import SpeedModel
 from agv_main.ros_utils import LATCHED, SENSOR, declare_tree
 
 from .aruco_core import ArucoLocalizer, MarkerDef
-from .marker_fit import PoseSample, brake_still, is_stalled
+from .marker_fit import PoseSample, brake_still, is_stalled, stall_samples
 from .marker_guard import (GUARD_DEFAULTS, approach_speed, expected_speed, guard_hit_before, guard_params, image_lag, plan_text,
                            run_plan, start_problem, UNKNOWN_SPEED)
 from .marker_report import STALL, RunResult, analyze, report_dir, report_lines, save_run, speed_evidence
@@ -86,7 +89,11 @@ DEFAULTS = {
     "calib_file": "",
     "image_transport": "compressed",
     "marker_check": {
-        "marker_id": 0,
+        "marker_id": 0,                 # 基準のマーカー（まっすぐ・ブレーキの回はこれだけを使う）
+        # 曲がる回は、壁に並べて貼った何枚かをまとめて使う（2026-12-18 から）。marker_offsets = 基準のマーカーから
+        # 壁に沿って左へ [m]（壁に向かって見たとき。中心どうし）。今の並びは 壁に向かって左から 2・0・1 番、中心どうし 1 m
+        "marker_ids": [0, 1, 2],
+        "marker_offsets": [0.0, -1.0, 1.0],
         "marker_z": 0.175,              # マーカーの中心の床からの高さ [m]（下辺 0.05 + 一辺の半分 0.125）
         "max_distance": 3.5,            # これより遠いマーカーは使わない [m]
         "throttles": [0.10, 0.13, 0.16],   # まっすぐで測るスロットル（min_throttle より弱いものは飛ばす）
@@ -147,12 +154,19 @@ class MarkerCheck(Node):
         self.cfg = declare_tree(self, DEFAULTS)
         mc = self.cfg["marker_check"]
         self.mid = int(mc["marker_id"])
+        self.offsets = {int(i): float(o) for i, o in zip(mc["marker_ids"], mc["marker_offsets"])}
+        if len(mc["marker_ids"]) != len(mc["marker_offsets"]):
+            raise ValueError("marker_check.marker_ids と marker_offsets の数がちがう")
+        self.offsets.setdefault(self.mid, 0.0)
+        if self.offsets[self.mid] != 0.0:
+            raise ValueError("基準のマーカー（marker_check.marker_id）の marker_offsets は 0 にする")
         vision = {"aruco_dict": self.cfg["aruco_dict"], "marker_size": self.cfg["marker_size"],
                   "max_marker_distance": float(mc["max_distance"]), "min_size_px": self.cfg["min_size_px"]}
         calib = str(self.cfg["calib_file"]) or _share("agv_main", "config", "camera_calib.yaml")
-        # マーカーを原点に置き、表を +x に向ける（車はマーカーの前 = x がプラスの側にいる）
-        marker = MarkerDef(self.mid, "wall", 0.0, 0.0, float(mc["marker_z"]), 0.0)
-        self.loc = ArucoLocalizer(vision, self.cfg["camera_mount"], calib, {self.mid: marker})
+        # 基準のマーカーを原点に置き、表を +x に向ける（車はマーカーの前 = x がプラスの側にいる。壁に向かって左は -y）。
+        # 大きさ・高さはどれも同じ
+        markers = {i: MarkerDef(i, "wall", 0.0, -o, float(mc["marker_z"]), 0.0) for i, o in self.offsets.items()}
+        self.loc = ArucoLocalizer(vision, self.cfg["camera_mount"], calib, markers)
         self.pub = self.create_publisher(Twist, "cmd_vel", 10)
         if str(self.cfg["image_transport"]) == "raw":
             self.create_subscription(Image, "camera/image_raw", self._on_raw, SENSOR)
@@ -164,6 +178,12 @@ class MarkerCheck(Node):
         self.seen_at = 0.0                      # マーカーが最後に見えた時刻（この PC の時計）
         self.front: PoseSample | None = None    # カメラから見たマーカー（車体の向きで、x が前・y が左）
         self.rec_front: list[PoseSample] | None = None   # 走っている間だけ記録する
+        # 並べたマーカー（offsets）ごとの、最後に見えた時刻と位置。曲がる回で使う（2026-12-18 から）
+        self.seen_by_id: dict[int, float] = {}
+        self.front_by_id: dict[int, PoseSample] = {}
+        self.rec_obs: list[PoseSample] | None = None     # 走っている間に写ったマーカー全部（id 付き）
+        self.rec_frames: list[PoseSample] | None = None  # どれかのマーカーが写った画像ごとの時刻（画像の遅れに使う）
+        self.rec_frames_recv: list[float] | None = None
         self.rec_drive: list[tuple[float, float]] | None = None   # ラズパイが実際に出した (スロットル, ハンドル)
         # ラズパイの robot_info の "drive"（送った ‰ と ESC のパルス幅。1 秒に 1 回）。走っている間だけ。2026-12-18 から
         self.rec_out: list[dict] | None = None
@@ -180,7 +200,8 @@ class MarkerCheck(Node):
         self.safety = ""
         self.safety_reason = ""
         self.info: dict | None = None           # ラズパイの robot_info（ESP32・電池・自動補正）
-        self.frames = 0                         # 届いた画像の数
+        self.frames = 0                         # 届いた画像の数（同じ画像は 1 回と数える）
+        self.last_stamp = 0.0                   # 最後に使った画像の、撮った時刻
 
     # ---- 受け取り ----
     def _on_compressed(self, msg: CompressedImage) -> None:
@@ -201,21 +222,37 @@ class MarkerCheck(Node):
         self._process(np.ascontiguousarray(frame if enc == "bgr8" else frame[:, :, ::-1]), msg.header)
 
     def _process(self, frame: np.ndarray, header) -> None:
-        self.frames += 1
         stamp = header.stamp.sec + header.stamp.nanosec * 1e-9
-        t = stamp if stamp > 0 else time.time()
-        for obs in self.loc.detect(frame):
-            if obs.id != self.mid or obs.range_h is None or obs.bearing is None:
-                continue
-            front = PoseSample(t, obs.range_h * math.cos(obs.bearing), obs.range_h * math.sin(obs.bearing))
-            with self.lock:
-                self.seen_at = time.time()
-                self.front = front
-                if self.rec_front is not None:
-                    self.rec_front.append(front)
-                    if self.rec_recv is not None:
-                        self.rec_recv.append(self.seen_at)
+        # 同じ画像が 2 回以上届くことがある（2026-12-18 の記録。撮った時刻がまったく同じ）。同じ画像は 1 回だけ使う
+        if stamp > 0 and stamp == self.last_stamp:
             return
+        self.last_stamp = stamp
+        self.frames += 1
+        t = stamp if stamp > 0 else time.time()
+        seen = []
+        for obs in self.loc.detect(frame):
+            if obs.id not in self.offsets or obs.range_h is None or obs.bearing is None:
+                continue
+            seen.append(PoseSample(t, obs.range_h * math.cos(obs.bearing), obs.range_h * math.sin(obs.bearing), obs.id))
+        if not seen:
+            return
+        now = time.time()
+        with self.lock:
+            for p in seen:
+                self.seen_by_id[p.id] = now
+                self.front_by_id[p.id] = p
+                if self.rec_obs is not None:
+                    self.rec_obs.append(p)
+                if p.id == self.mid:
+                    self.seen_at = now
+                    self.front = PoseSample(p.t, p.x, p.y)
+                    if self.rec_front is not None:
+                        self.rec_front.append(self.front)
+                        if self.rec_recv is not None:
+                            self.rec_recv.append(now)
+            if self.rec_frames is not None:
+                self.rec_frames.append(PoseSample(t, 0.0, 0.0))
+                self.rec_frames_recv.append(now)
 
     def _on_safety(self, m: String) -> None:
         try:
@@ -253,11 +290,37 @@ class MarkerCheck(Node):
     def marker(self) -> PoseSample | None:
         return self.front if self.visible() else None
 
+    def seen_now(self) -> dict[int, PoseSample]:
+        """並べたマーカーのうち、今見えているもの（番号 → カメラから見た位置）"""
+        lost = float(self.cfg["marker_check"]["lost_s"])
+        now = time.time()
+        with self.lock:
+            return {i: self.front_by_id[i] for i, at in self.seen_by_id.items() if now - at < lost}
+
+    def turn_side_problem(self, steer: float) -> str | None:
+        """曲がる回を、今の向きから走り出せない理由（無ければ None）。曲がると、写ったマーカーは画面の、曲がる側と逆の
+        端へ流れて出ていく。曲がる側の端のマーカー（左に曲がるなら、いちばん左の番号）が画面の真ん中より曲がる側に
+        残っているか、まだ画面の外（曲がる側）にあれば、マーカーが順に画面に入ってきて、長く測れる"""
+        seen = self.seen_now()
+        if not seen:
+            return "マーカーが見えない"
+        sign = 1.0 if steer > 0 else -1.0
+        end = max(self.offsets, key=lambda i: sign * self.offsets[i])
+        near = max(seen, key=lambda i: sign * self.offsets[i])      # 見えている中で、いちばん曲がる側のマーカー
+        if near != end:
+            return None                                             # 曲がる側に、まだ画面に入っていないマーカーがある
+        b = math.degrees(math.atan2(seen[end].y, seen[end].x))
+        if b * sign >= 5.0:
+            return None
+        return (f"{_side(steer)}の端の {end} 番が、画面の真ん中より{_side(steer)}に映るように、車を{_side(-steer)}に向ける"
+                f"（今 {end} 番は {b:+.0f}°。左が +。{_side(-steer)}の端の {max(self.offsets, key=lambda i: -sign * self.offsets[i])} 番"
+                "に車を向けると、いちばん長く測れる）")
+
     def wait_ready(self, timeout: float) -> None:
         """起動したばかりは、車両・画像・マーカーがまだ届いていない。届くか timeout 秒たつまで待つ"""
         t0 = time.time()
         while time.time() - t0 < timeout:
-            if self.info is not None and self.safety and self.visible() and self.count_subscribers("cmd_vel") > 0:
+            if self.info is not None and self.safety and self.seen_now() and self.count_subscribers("cmd_vel") > 0:
                 return
             time.sleep(0.1)
 
@@ -267,6 +330,12 @@ class MarkerCheck(Node):
             mark = f"{math.hypot(f.x, f.y):.2f}m・向きのずれ {math.degrees(math.atan2(f.y, f.x)):+.1f}°（左が +）"
         else:
             mark = "見えない" + ("（画像が届いていない）" if self.frames == 0 else "")
+        others = self.seen_now()
+        if len(self.offsets) > 1:
+            mark = f"{self.mid} 番 {mark}" + "".join(
+                f" / {i} 番 " + (f"{math.hypot(others[i].x, others[i].y):.2f}m・{math.degrees(math.atan2(others[i].y, others[i].x)):+.1f}°"
+                                if i in others else "見えない")
+                for i in sorted(self.offsets) if i != self.mid)
         info = self.info or {}
         ac = info.get("autocal") or {}
         if not info:
@@ -325,9 +394,21 @@ class MarkerCheck(Node):
             out.append("車両が速さの指令（cmd_vel）を受けていない。ラズパイ・Zenoh を確かめる")
         if self.count_publishers("cmd_vel") > 1:
             out.append("ほかにも cmd_vel を出しているものがある。run_pc1.sh・Web の手動操縦・drive_window を止める")
+        if kind == "turn":
+            seen = self.seen_now()
+            if not seen:
+                out.append("マーカーが見えない")
+                return out
+            near = min(p.x for p in seen.values())
+            if near < float(mc["turn_min_start"]):
+                out.append(f"マーカーまで {near:.2f}m。{float(mc['turn_min_start']):.1f}m 以上離す")
+            p = self.turn_side_problem(steer)
+            if p:
+                out.append(p)
+            return out
         f = self.marker()
         if f is None:
-            out.append("マーカーが見えない")
+            out.append(f"マーカー（{self.mid} 番）が見えない")
             return out
         b = math.degrees(math.atan2(f.y, f.x))
         if kind in ("straight", "brake"):
@@ -342,12 +423,6 @@ class MarkerCheck(Node):
                 out.append(p)
             if abs(b) > 15.0:
                 out.append(f"向きのずれ {b:+.0f}°。マーカーにまっすぐ向ける（15° 以内）")
-        else:
-            if f.x < float(mc["turn_min_start"]):
-                out.append(f"マーカーまで {f.x:.2f}m。{float(mc['turn_min_start']):.1f}m 以上離す")
-            if b * steer <= 0 or abs(b) < 5.0:
-                out.append(f"マーカーが画面の{_side(steer)}の端の近くに映るように、車をマーカーより 10° ほど"
-                           f"{_side(-steer)}に向ける（今は {b:+.0f}°。左が +）")
         return out
 
     # ---- 走らせる ----
@@ -397,6 +472,7 @@ class MarkerCheck(Node):
                     time.sleep(0.05)
             with self.lock:
                 self.rec_front, self.rec_drive, self.rec_out, self.rec_recv, self.rec_safety = [], [], [], [], []
+                self.rec_obs, self.rec_frames, self.rec_frames_recv = [], [], []
                 self.thr_in = 0.0
                 # 走る前の状態（ふつう NO_COMMAND = 指令待ち）は、走っている間のものではない。Wi-Fi で agv/safety が届かないと
                 # 古い NO_COMMAND が残り、走り出してすぐ止めてしまう（2026-12-18）。走っている間に届いた状態だけを見る
@@ -410,10 +486,17 @@ class MarkerCheck(Node):
                     recv = list(self.rec_recv)
                     front = self.front
                     sent = self.rec_drive[-1][0] if self.rec_drive else 0.0
-                if not self.visible():
+                    obs = list(self.rec_obs)
+                    frames, frames_recv = list(self.rec_frames), list(self.rec_frames_recv)
+                if straight and not self.visible():
                     why = "マーカーが見えなくなった"
                     break
-                lag = image_lag(rec, recv, time.time())
+                if not straight:
+                    if not self.seen_now():
+                        why = "マーカーがどれも見えなくなった"
+                        break
+                    rec = stall_samples(obs)      # 動いたかどうかは、いちばん長く写っているマーカー 1 枚で見る
+                lag = image_lag(rec if straight else frames, recv if straight else frames_recv, time.time())
                 if lag > float(mc["max_lag_s"]):
                     why = f"画像が {lag:.2f} 秒遅れて届いた（上限 {float(mc['max_lag_s']):.2f} 秒。Wi-Fi で画像がたまっている）"
                     break
@@ -448,10 +531,13 @@ class MarkerCheck(Node):
         with self.lock:
             rec = self.rec_front or []
             out = {"samples": [[s.t, s.x, s.y] for s in rec], "recv": [round(t, 4) for t in (self.rec_recv or [])],
-                   "drive": [list(d) for d in (self.rec_drive or [])], "why": why}
+                   "drive": [list(d) for d in (self.rec_drive or [])], "why": why,
+                   "obs": [[s.t, s.x, s.y, s.id] for s in (self.rec_obs or [])],
+                   "offsets": {str(i): o for i, o in self.offsets.items()}}
             safety_log = [[round(e[0], 3)] + list(e[1:]) for e in (self.rec_safety or [])]
             self.last_out = self.rec_out or []
             self.rec_front = self.rec_drive = self.rec_out = self.rec_recv = self.rec_safety = None
+            self.rec_obs = self.rec_frames = self.rec_frames_recv = None
         hit, hit_how = guard_hit_before(safety_log, stop_sent)
         out["guard"] = {"source": src, "params": p, "margin": float(mc["guard_margin"]),
                         "lookahead_s": float(mc["guard_lookahead_s"]), "stop_x": stop_x, "plan": log,
@@ -669,7 +755,8 @@ def _interactive(node: MarkerCheck) -> None:
         print("\n=== 3. 曲がる（ハンドルを切って前に走る）===")
         thr = max(float(mc["turn_throttle"]), floor_thr)
         for steer in [float(x) for x in mc["steers"]]:
-            hint = f"車をマーカーより 10° ほど{_side(-steer)}に向けて置く。"
+            end = max(node.offsets, key=lambda i: -steer * node.offsets[i])
+            hint = f"車を{_side(-steer)}の端の {end} 番に向けて置く。"
             if one("turn", thr, steer, f"ハンドル {_side(steer)} {abs(steer):.0%}", hint) == "q":
                 return
     except EOFError:

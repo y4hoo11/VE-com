@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from agv_vision.marker_fit import PoseSample, is_stalled, recommend, straight_speed, turn_result  # noqa: E402
+from agv_vision.marker_fit import PoseSample, is_stalled, recommend, stall_samples, straight_speed, turn_result  # noqa: E402
 
 L = 0.257
 
@@ -163,3 +163,79 @@ class TestRecommend:
         rec = recommend(4.0, 0.09, None, min_throttle=0.087, wheelbase=L, old_gain=2.4, old_deadband=0.06)
         assert not rec.floor_moves
         assert rec.min_speed >= 0.0
+
+
+WALL = {0: 0.0, 1: -1.0, 2: 1.0}   # 壁に向かって左から 2・0・1 番（実機と同じ）。中心どうし 1 m（左が +）
+
+
+def seen_on_wall(v: float, steer_deg: float, seconds: float, aim_y: float, dist: float = 2.5, wall_deg: float = 0.0,
+                 hz: float = 5.0, accel_s: float = 0.3, fov_deg: float = 22.5, seed: int = 3) -> list[PoseSample]:
+    """壁に並べたマーカー（WALL）に向かう車が、ハンドルを切って走ったときに、カメラから見える位置（画像 1 枚に何枚でも）。
+    車は (dist, 0) から、壁の上の y = aim_y の所に向かって走り出す。壁は wall_deg だけ回っている（左回りが +）。
+    方向 0.1°・距離 1% のぶれ"""
+    rng = np.random.default_rng(seed)
+    wa = math.radians(wall_deg)
+    marks = {i: (off * math.sin(wa), -off * math.cos(wa)) for i, off in WALL.items()}   # 車は -x 向きなので、車の左は -y
+    x, y = dist, 0.0
+    th = math.atan2(aim_y - y, -x)
+    out, dt = [], 1.0 / hz
+    k = math.tan(math.radians(steer_deg)) / L
+    for i in range(int(seconds * hz) + 1):
+        t = i * dt
+        c, s_ = math.cos(th), math.sin(th)
+        for mid, (mx, my) in marks.items():
+            fx = c * (mx - x) + s_ * (my - y) - CAM[0]
+            fy = -s_ * (mx - x) + c * (my - y) - CAM[1]
+            r, b = math.hypot(fx, fy), math.atan2(fy, fx)
+            if abs(b) < math.radians(fov_deg) and fx > 0:
+                r *= 1 + rng.normal(0, 0.01)
+                b += rng.normal(0, math.radians(0.1))
+                out.append(PoseSample(100.0 + t, r * math.cos(b), r * math.sin(b), mid))
+        for j in range(50):
+            tk = t + j * dt / 50
+            vi = v * min(1.0, tk / accel_s) if accel_s > 0 else v
+            th += vi * k * dt / 50
+            x += vi * math.cos(th) * dt / 50
+            y += vi * math.sin(th) * dt / 50
+    return out
+
+
+class TestTurnWithWallMarkers:
+    def test_three_markers_measure_a_longer_turn(self):
+        """左に曲がる回: 右の端の 1 番に向けて走り出すと、0 番・2 番が順に画面に入り、1 枚だけより長く向きの変化を測れる"""
+        rec = seen_on_wall(0.9, 12.0, 3.0, aim_y=1.0)
+        assert {p.id for p in rec} == {0, 1, 2}
+        r = turn_result(rec, L, 0.5, cam=CAM, kappa0=kappa_now(0.5), skip_s=0.5, offsets=WALL)
+        assert r is not None and r.direction_ok
+        assert r.steer_deg == pytest.approx(12.0, abs=1.0)
+        assert r.speed == pytest.approx(0.9, rel=0.08)
+        assert r.marker_ids == (0, 1, 2)
+        only0 = [p for p in rec if p.id == 0]
+        r0 = turn_result(only0, L, 0.5, cam=CAM, kappa0=kappa_now(0.5), skip_s=0.5)
+        assert abs(r.sweep_deg) > 50.0
+        assert r0 is None            # 0 番だけでは、写っている画像が 6 枚に足りず測れない
+
+    def test_wall_not_square_to_the_car(self):
+        """壁が車の最初の向きに対して 8° 回っていても、壁の向きも当てはめるので舵角は合う"""
+        rec = seen_on_wall(0.9, 12.0, 3.0, aim_y=1.0, wall_deg=8.0)
+        r = turn_result(rec, L, 0.5, cam=CAM, kappa0=kappa_now(0.5), skip_s=0.5, offsets=WALL)
+        assert r is not None
+        assert r.steer_deg == pytest.approx(12.0, abs=1.0)
+
+    def test_right_turn(self):
+        rec = seen_on_wall(0.9, -12.0, 3.0, aim_y=-1.0)
+        r = turn_result(rec, L, -0.5, cam=CAM, kappa0=kappa_now(-0.5), skip_s=0.5, offsets=WALL)
+        assert r is not None and r.direction_ok
+        assert r.steer_deg == pytest.approx(12.0, abs=1.0)
+
+
+def test_stall_samples_use_one_marker():
+    """動いたかどうかは、1 枚のマーカーの位置で見る（違うマーカーを混ぜると、止まっていても動いたように見える）"""
+    obs = []
+    for i in range(10):
+        t = 100.0 + 0.2 * i
+        obs += [PoseSample(t, 2.5, 0.0, 0), PoseSample(t, 2.5, 1.0, 1)]
+    picked = stall_samples(obs)
+    assert len(picked) == 10 and {p.y for p in picked} == {0.0}
+    assert is_stalled(picked, 1.0, 0.03)
+    assert stall_samples([]) == []

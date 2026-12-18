@@ -26,6 +26,7 @@ class PoseSample:
     t: float     # 画像を撮った時刻 [s]（カメラの時刻。差だけ使う）
     x: float     # カメラから見たマーカーの位置 [m]（車体の向きで、前が +x・左が +y）
     y: float
+    id: int = 0  # どのマーカーか（曲がる回で、壁に並べて貼った何枚かを使うとき。2026-12-18 から）
 
 
 def straight_speed(samples: list[PoseSample], skip_s: float = 1.0, min_span_s: float = 0.8) -> float | None:
@@ -86,43 +87,66 @@ def _unwrap_laps(s: np.ndarray, kappa: float) -> np.ndarray:
     return out
 
 
+def _wall_xy(mx, my, alpha, off):
+    """壁に並べたマーカーの位置。(mx, my) = 基準のマーカー（off 0）、off = 基準から壁に沿って左へ [m]
+    （壁に向かって見たとき）、alpha = 壁の左向きが、最初の車の左向き（+y）から回っている角 [rad]"""
+    return mx - off * np.sin(alpha), my + off * np.cos(alpha)
+
+
 def fit_arc(samples: list[PoseSample], cam: tuple[float, float], kappa0: float,
-            iters: int = 50) -> tuple[float, np.ndarray, np.ndarray] | None:
-    """(曲率 κ, 画像ごとの進んだ距離 s, 当てはめたあとのずれ) を求める。画像が 6 枚未満なら None"""
-    n = len(samples)
-    if n < 6:
+            iters: int = 50, offsets: dict[int, float] | None = None) -> tuple[float, np.ndarray, np.ndarray] | None:
+    """(曲率 κ, 画像ごとの進んだ距離 s, 当てはめたあとのずれ) を求める。画像が 6 枚未満なら None。
+    offsets（マーカーの番号 → 基準のマーカーから壁に沿って左へ [m]）を渡すと、壁に並べた何枚かのマーカーをまとめて使う。
+    同じ時刻の位置は同じ画像のもの（進んだ距離は 1 つ）。2 つ以上の番号が写っていれば、壁の向きも未知数に入れる。
+    s は画像ごと（時刻の早い順）、ずれは [距離のずれ（位置ごと）, 方向のずれ（位置ごと）]"""
+    if not samples:
         return None
+    times = sorted({p.t for p in samples})
+    nf, n = len(times), len(samples)
+    if nf < 6:
+        return None
+    at = {t: i for i, t in enumerate(times)}
+    fi = np.array([at[p.t] for p in samples])
+    off = np.array([float(offsets.get(p.id, 0.0)) if offsets else 0.0 for p in samples])
+    free_alpha = offsets is not None and len({p.id for p in samples}) >= 2
     f = np.array([[p.x, p.y] for p in samples])
     r_meas, b_meas = np.hypot(f[:, 0], f[:, 1]), np.arctan2(f[:, 1], f[:, 0])
-    kappa, mx, my = float(kappa0), float(cam[0] + f[0, 0]), float(cam[1] + f[0, 1])
+    j0 = int(np.argmin(fi))
+    kappa, mx, my = float(kappa0), float(cam[0] + f[j0, 0]), float(cam[1] + f[j0, 1] - off[j0])
     # 進んだ距離の初めの値: 曲率 kappa0 の円の上で、画像ごとにいちばん合う所を探す
     grid = np.arange(0.0, 4.0, 0.005)
-    rg, bg = _observe(kappa, mx, my, grid, cam)
-    cost = ((rg[None, :] - r_meas[:, None]) / (SIGMA_RANGE * r_meas[:, None])) ** 2 \
-        + (((bg[None, :] - b_meas[:, None] + np.pi) % (2 * np.pi) - np.pi) / SIGMA_BEARING) ** 2
+    kx, ky = _wall_xy(mx, my, 0.0, off)
+    rg, bg = _observe(kappa, kx[:, None], ky[:, None], grid[None, :], cam)
+    cost_obs = ((rg - r_meas[:, None]) / (SIGMA_RANGE * r_meas[:, None])) ** 2 \
+        + (((bg - b_meas[:, None] + np.pi) % (2 * np.pi) - np.pi) / SIGMA_BEARING) ** 2
+    cost = np.zeros((nf, len(grid)))
+    np.add.at(cost, fi, cost_obs)
     s = _unwrap_laps(grid[np.argmin(cost, axis=1)], kappa)
     s -= s[0]
-    # レーベンバーグ・マーカート法（未知数: κ, マーカーの位置 2 つ, 2 枚目からの進んだ距離）
-    p = np.concatenate([[kappa, mx, my], s[1:]])
+    # レーベンバーグ・マーカート法（未知数: κ, 基準のマーカーの位置 2 つ, [壁の向き], 2 枚目からの進んだ距離）
+    k0 = 4 if free_alpha else 3
+    p = np.concatenate([[kappa, mx, my] + ([0.0] if free_alpha else []), s[1:]])
 
     def res(q):
-        return _residual(q[0], q[1], q[2], np.concatenate([[0.0], q[3:]]), cam, r_meas, b_meas)
+        x, y = _wall_xy(q[1], q[2], q[3] if free_alpha else 0.0, off)
+        return _residual(q[0], x, y, np.concatenate([[0.0], q[k0:]])[fi], cam, r_meas, b_meas)
 
     r = res(p)
     lam = 1e-3
     h = 1e-6
+    rows = np.arange(n)[fi >= 1]
+    cols = k0 + fi[fi >= 1] - 1
     for _ in range(iters):
         J = np.zeros((2 * n, len(p)))
-        for k in range(3):
+        for k in range(k0):
             q = p.copy()
             q[k] += h
             J[:, k] = (res(q) - r) / h
         q = p.copy()
-        q[3:] += h
-        d = (res(q) - r) / h                       # 進んだ距離 s_i は、その画像の 2 つのずれにしか効かない
-        idx = np.arange(1, n)
-        J[idx, 3 + idx - 1] = d[idx]
-        J[n + idx, 3 + idx - 1] = d[n + idx]
+        q[k0:] += h
+        d = (res(q) - r) / h                       # 進んだ距離 s_i は、その画像に写った位置のずれにしか効かない
+        J[rows, cols] = d[rows]
+        J[n + rows, cols] = d[n + rows]
         A = J.T @ J
         g = J.T @ r
         improved = False
@@ -140,7 +164,7 @@ def fit_arc(samples: list[PoseSample], cam: tuple[float, float], kappa0: float,
             lam *= 4
         if not improved or np.max(np.abs(step)) < 1e-7:
             break
-    return float(p[0]), _unwrap_laps(np.concatenate([[0.0], p[3:]]), float(p[0])), r
+    return float(p[0]), _unwrap_laps(np.concatenate([[0.0], p[k0:]]), float(p[0])), r
 
 
 @dataclass
@@ -153,24 +177,27 @@ class TurnResult:
     max_steer_deg: float   # ハンドルいっぱい（steer 1.0）のときの舵角 [度]（舵角はハンドルの量に比例するとして）
     bearing_err_deg: float  # 当てはめたあとの方向のずれ（平均）[度]。大きければ測り直す
     direction_ok: bool     # 曲がった向きがハンドルの向きと合っている
+    marker_ids: tuple = ()  # 当てはめに使ったマーカーの番号
 
 
 def turn_result(samples: list[PoseSample], wheelbase: float, steer: float, cam: tuple[float, float] = (0.0, 0.0),
-                kappa0: float | None = None, skip_s: float = 0.5, min_sweep_deg: float = 10.0) -> TurnResult | None:
+                kappa0: float | None = None, skip_s: float = 0.5, min_sweep_deg: float = 10.0,
+                offsets: dict[int, float] | None = None) -> TurnResult | None:
     """ハンドル steer（-1〜1、左が +）で前に走ったときの曲がり方。cam = 車体の中心から見たカメラの位置 (前, 左) [m]。
-    kappa0 = 今の robot.yaml で思っている曲率（当てはめの初めの値）。測れた向きの変化が min_sweep_deg より小さければ None"""
+    kappa0 = 今の robot.yaml で思っている曲率（当てはめの初めの値）。測れた向きの変化が min_sweep_deg より小さければ None。
+    offsets を渡すと、壁に並べた何枚かのマーカー（samples の id）をまとめて使う（fit_arc）"""
     if abs(steer) < 1e-3:
         return None
     if kappa0 is None:
         kappa0 = math.copysign(math.tan(math.radians(25.0)) / wheelbase, steer)
-    fit = fit_arc(samples, cam, kappa0)
+    fit = fit_arc(samples, cam, kappa0, offsets=offsets)
     if fit is None:
         return None
     kappa, s, r = fit
     sweep = kappa * float(s[-1] - s[0])
     if abs(math.degrees(sweep)) < min_sweep_deg or abs(kappa) < 1e-6:
         return None
-    t = np.array([p.t for p in samples])
+    t = np.array(sorted({p.t for p in samples}))   # 画像ごとの時刻（s と同じ並び）
     steady = t >= t[0] + skip_s
     if steady.sum() < 3:                     # マーカーが映っている時間が短い → 後ろ半分（加速が終わっている側）で出す
         steady = np.arange(len(t)) >= len(t) // 2
@@ -183,7 +210,8 @@ def turn_result(samples: list[PoseSample], wheelbase: float, steer: float, cam: 
     delta = math.degrees(math.atan(wheelbase * abs(kappa)))
     return TurnResult(radius=1.0 / abs(kappa), sweep_deg=math.degrees(sweep), yaw_rate=kappa * v, speed=v,
                       steer_deg=delta, max_steer_deg=delta / abs(steer), bearing_err_deg=b_err,
-                      direction_ok=(kappa > 0) == (steer > 0) and v > 0)
+                      direction_ok=(kappa > 0) == (steer > 0) and v > 0,
+                      marker_ids=tuple(sorted({p.id for p in samples})))
 
 
 def is_stalled(samples: list[PoseSample], stall_s: float = 1.0, min_move: float = 0.03) -> bool:
@@ -199,6 +227,18 @@ def is_stalled(samples: list[PoseSample], stall_s: float = 1.0, min_move: float 
     p = np.array([[s.x, s.y] for s in recent])
     half = len(p) // 2
     return float(np.hypot(*(p[half:].mean(axis=0) - p[:half].mean(axis=0)))) < min_move
+
+
+def stall_samples(obs: list[PoseSample]) -> list[PoseSample]:
+    """何枚かのマーカーの記録から、動いたかどうか（is_stalled）を見るための 1 枚分の並び。
+    いちばん新しい画像に写っているマーカーのうち、記録がいちばん多いもの（違うマーカーの位置を混ぜると、止まっていても
+    動いたように見える）"""
+    if not obs:
+        return []
+    latest = {p.id for p in obs if p.t == obs[-1].t}
+    counts = {i: sum(1 for p in obs if p.id == i) for i in latest}
+    best = max(sorted(counts), key=lambda i: counts[i])
+    return [PoseSample(p.t, p.x, p.y) for p in obs if p.id == best]
 
 
 def _up(x: float, step: float = 0.01) -> float:
