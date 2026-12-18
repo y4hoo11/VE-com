@@ -424,6 +424,27 @@ class TestDriveModel(unittest.TestCase):
             self.assertAlmostEqual(self.sm.thr_to_speed(self.sm.speed_to_thr(v)), v, places=6)
         self.assertAlmostEqual(self.sm.thr_to_speed(self.sm.speed_to_thr(0.05)), 0.12, places=6)  # 遅すぎは引き上げ
 
+    def test_floor_speed_with_negative_deadband(self):
+        """2026-12-18 の実機: 動き出したとたんに 0.9 m/s（deadband をマイナスにして表す）。スロットル 0 は止まる"""
+        sm = SpeedModel({"deadband": -0.114, "gain_mps": 7.3, "min_speed": 0.91})
+        self.assertEqual(sm.thr_to_speed(0.0), 0.0)
+        self.assertAlmostEqual(sm.thr_to_speed(0.010), 0.905, places=3)
+        self.assertAlmostEqual(sm.thr_to_speed(-0.087), -1.467, places=3)
+        self.assertEqual(sm.speed_to_thr(0.0), 0.0)
+        for v in (0.12, 0.4, -0.3):     # いちばん遅い速さより遅い指令は、0.91 m/s のスロットルに上げる（向きはそのまま）
+            self.assertAlmostEqual(sm.speed_to_thr(v), math.copysign(-0.114 + 0.91 / 7.3, v), places=6)
+        self.assertAlmostEqual(sm.thr_to_speed(sm.speed_to_thr(1.2)), 1.2, places=6)
+
+    def test_robot_yaml_floor_passes_the_guard(self):
+        """robot.yaml の min_speed で換算したスロットルが、安全ガードの「0.01 未満は止まれ」と min_throttle に掛からない"""
+        import yaml
+        root = yaml.safe_load((ROOT / "config" / "robot.yaml").read_text(encoding="utf-8"))["/**"]["ros__parameters"]
+        smc = root["speed_model"]
+        sm = SpeedModel(smc)
+        thr = sm.speed_to_thr(0.05)
+        self.assertGreaterEqual(thr, 0.01)
+        self.assertGreaterEqual(thr, float(smc["min_throttle"]))
+
     def test_twist_to_steer(self):
         steer, thr = self.conv.convert(0.4, 0.0)
         self.assertAlmostEqual(steer, 0.0)
@@ -543,6 +564,23 @@ class TestSim(unittest.TestCase):
         x, y, th = w.pose()
         self.assertGreater(x, -3.8)
         self.assertAlmostEqual(y, -4.0, places=1)
+
+    def test_accel_lag_and_floor_speed(self):
+        """加速の遅れ accel_tau（実機 1.5 秒）と、動き出しの速さ（deadband がマイナス）。スロットル 0 では動かない"""
+        w = SimWorld(str(MAP), start=(-4.0, -4.0, 0.0), seed=3, true_gain=7.3, deadband=-0.114, accel_tau=1.5,
+                     stop_tau=0.25)
+        for _ in range(50):
+            w.step(0.02)
+        self.assertEqual(w.v, 0.0)
+        w.set_command(0.0, 0.010)
+        for _ in range(75):              # 1.5 秒で、目指す 0.905 m/s の約 63%
+            w.step(0.02)
+        self.assertAlmostEqual(w.v, 0.905 * (1 - math.exp(-1.0)), delta=0.02)
+        v0 = w.v
+        w.set_command(0.0, 0.0)          # 止まるときは stop_tau（ESP32 のブレーキ）で、加速より早く落ちる
+        for _ in range(13):              # 0.26 秒
+            w.step(0.02)
+        self.assertAlmostEqual(w.v, v0 * math.exp(-1.0), delta=0.03)
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "疑似端末(pty)を使うので Linux のみ")

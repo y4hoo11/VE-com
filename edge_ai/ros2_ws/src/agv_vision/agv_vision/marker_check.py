@@ -68,8 +68,8 @@ from agv_main.ros_utils import LATCHED, SENSOR, declare_tree
 
 from .aruco_core import ArucoLocalizer, MarkerDef
 from .marker_fit import PoseSample, brake_still, is_stalled
-from .marker_guard import (GUARD_DEFAULTS, approach_speed, expected_speed, guard_hit_before, guard_params, plan_text, run_plan,
-                           start_problem, UNKNOWN_SPEED)
+from .marker_guard import (GUARD_DEFAULTS, approach_speed, expected_speed, guard_hit_before, guard_params, image_lag, plan_text,
+                           run_plan, start_problem, UNKNOWN_SPEED)
 from .marker_report import STALL, RunResult, analyze, report_dir, report_lines, save_run, speed_evidence
 
 OUT_DIR = "/workspace/ros2_ws/marker_runs"
@@ -109,6 +109,9 @@ DEFAULTS = {
         "stall_s": 1.0,                 # スロットルを出してこの秒数動かなければ止める
         "stall_move": 0.03,             # 「動いた」とみなす距離 [m]（1 秒の前半と後半の、平均の位置の差）
         "lost_s": 0.6,                  # マーカーがこの秒数見えなければ止める
+        # 画像が遅れて届くと、写った位置は過去の位置（2026-12-18、Wi-Fi で 2 秒遅れ、壁の 10cm 手前まで走った）。
+        # まっすぐ・ブレーキの回は、近づく速さ × 遅れの分だけ進んだ所を今の位置とみなして止める所と比べる
+        "max_lag_s": 0.5,               # 画像の遅れがこの秒数を超えたら止める（見積もりのずれが大きくなるため）
         "ready_wait_s": 4.0,            # 1 回だけ測るとき、起動してから車両・マーカーが見えるまで待つ秒数
         # ブレーキの回（2026-12-18 から）
         "brake_throttles": [0.10],      # 聞きながら測るときのスロットル
@@ -379,10 +382,11 @@ class MarkerCheck(Node):
         cam_x = float(self.cfg["camera_mount"]["x"])
         pthr0 = self.pi_throttle(thr)
         why = "時間切れ"
-        log: list[list[float]] = []     # [この PC の時刻, マーカーまで, 近づく速さ, スロットル, 止まる距離, 減速を始める距離, 止める所]
+        log: list[list[float]] = []     # [この PC の時刻, マーカーまで, 近づく速さ, スロットル, 止まる距離, 減速を始める距離, 止める所, 画像の遅れ（2026-12-18 から）]
         stop_x = None
         stop_sent = None
         n_seen = 0
+        appr, lag = 0.0, 0.0
         try:
             if not straight:   # 止まったままハンドルだけ切る（CmdVelConverter: 0.5 rad/s でいっぱい）
                 rate = float(self.cfg["vehicle"]["max_steer_rate"])
@@ -394,17 +398,31 @@ class MarkerCheck(Node):
             with self.lock:
                 self.rec_front, self.rec_drive, self.rec_out, self.rec_recv, self.rec_safety = [], [], [], [], []
                 self.thr_in = 0.0
+                # 走る前の状態（ふつう NO_COMMAND = 指令待ち）は、走っている間のものではない。Wi-Fi で agv/safety が届かないと
+                # 古い NO_COMMAND が残り、走り出してすぐ止めてしまう（2026-12-18）。走っている間に届いた状態だけを見る
+                self.safety, self.safety_reason = "", ""
             t0 = time.time()
             while time.time() - t0 < float(mc["max_s"]):
                 self.send(v, w)
                 time.sleep(0.05)
                 with self.lock:
                     rec = list(self.rec_front)
+                    recv = list(self.rec_recv)
                     front = self.front
                     sent = self.rec_drive[-1][0] if self.rec_drive else 0.0
                 if not self.visible():
                     why = "マーカーが見えなくなった"
                     break
+                lag = image_lag(rec, recv, time.time())
+                if lag > float(mc["max_lag_s"]):
+                    why = f"画像が {lag:.2f} 秒遅れて届いた（上限 {float(mc['max_lag_s']):.2f} 秒。Wi-Fi で画像がたまっている）"
+                    break
+                if straight and stop_x is not None and front is not None:
+                    x_now = front.x - appr * lag       # 遅れの間に進んだ分を引いた、今の位置の見積もり
+                    if x_now <= stop_x:
+                        why = (f"マーカーまで {x_now:.2f}m（画像では {front.x:.2f}m・{lag:.2f} 秒遅れ）で止めた"
+                               f"（安全ガードが減速を始める手前。{plan.text()}）")
+                        break
                 if straight and front is not None and len(rec) != n_seen:
                     # 新しい画像ごとに、安全ガードと同じ式で止める所を出し直す（近づく速さはマーカーで測った値）
                     n_seen = len(rec)
@@ -412,7 +430,7 @@ class MarkerCheck(Node):
                     # 安全ガードが見るスロットルは、ラズパイの換算の値（thrIn）。届いていれば、自分の見積もりと大きいほう
                     stop_x, _, plan = run_plan(p, kind, max(pthr0, abs(sent), self.thr_in), appr, cam_x, mc)
                     log.append([round(time.time(), 3), round(front.x, 3), round(appr, 3), round(plan.throttle, 3),
-                                round(plan.stop_d, 3), round(plan.slow_d, 3), round(stop_x, 3)])
+                                round(plan.stop_d, 3), round(plan.slow_d, 3), round(stop_x, 3), round(lag, 3)])
                     if front.x <= stop_x:
                         why = f"マーカーまで {front.x:.2f}m で止めた（安全ガードが減速を始める手前。{plan.text()}）"
                         break

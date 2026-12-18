@@ -10,6 +10,10 @@ TT-02 は車（アッカーマン）なので、その場で回ることはで�
 
     v = gain · (|throttle| − deadband)    （|throttle| > deadband のとき）
 
+deadband はマイナスにもできる（2026-12-18 から）。実機の TT-02 は、ESC が動き出したとたんに約 0.9 m/s 出て、
+そこからスロットルにほぼ比例して速くなる（marker_check の実測: +10‰ で 0.90 m/s、+87‰ で 1.50 m/s）。
+deadband をマイナスにすると、この「動き出しの速さ gain × (−deadband)」を表せる。スロットル 0 はいつも止まる。
+
 オドメトリ（/odom と TF odom→base_link）は、ESP32 が「実際に出したスロットル」と IMU のヨー角から作る。
 """
 from __future__ import annotations
@@ -38,7 +42,7 @@ class SpeedModel:
 
     def thr_to_speed(self, thr: float) -> float:
         a = abs(thr)
-        if a <= self.deadband:
+        if a < 1e-6 or a <= self.deadband:      # deadband がマイナスでも、スロットル 0 は止まる
             return 0.0
         return math.copysign(self.gain * (a - self.deadband), thr)
 
@@ -128,11 +132,14 @@ class WheelOdometry:
     - 向き: IMU のヨー角の差分（IMU が壊れているときは舵角から計算）
     """
 
-    def __init__(self, vehicle_cfg, speed_model: SpeedModel, tau_s: float = 0.25, ticks_per_meter: float = 0.0):
+    def __init__(self, vehicle_cfg, speed_model: SpeedModel, tau_s: float = 0.25, ticks_per_meter: float = 0.0,
+                 stop_tau_s: float | None = None):
         self.L = float(vehicle_cfg.get("wheelbase", 0.257))
         self.max_steer = math.radians(float(vehicle_cfg.get("max_steer_deg", 25.0)))
         self.speed = speed_model
         self.tau = max(0.0, float(tau_s))
+        # 遅くなるとき（止まる・減速）の遅れ。ESP32 は前進中に止まれが来るとブレーキをかけるので、加速より短い（2026-12-18 から）
+        self.stop_tau = self.tau if stop_tau_s is None else max(0.0, float(stop_tau_s))
         self.ticks_per_m = float(ticks_per_meter or 0.0)
         self.state = OdomState()
         self._last: dict | None = None
@@ -177,7 +184,8 @@ class WheelOdometry:
             self.steady_since = now
         self.last_steer, self.last_thr = steer, thr
         target = self.speed.thr_to_speed(thr)
-        k = 1.0 if self.tau <= 0 else min(1.0, dt / self.tau)
+        tau = self.stop_tau if abs(target) < abs(self._v_model) else self.tau
+        k = 1.0 if tau <= 0 else min(1.0, dt / tau)
         self._v_model += (target - self._v_model) * k
         if abs(self._v_model) < 1e-3:
             self._v_model = 0.0

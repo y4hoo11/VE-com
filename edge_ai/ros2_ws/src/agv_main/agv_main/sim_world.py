@@ -91,7 +91,7 @@ class SimWorld:
 
     def __init__(self, map_yaml: str, start=(-4.0, -4.0, 0.0), obstacles=None,
                  wheelbase=0.257, max_steer_deg=25.0, length=0.42, width=0.19,
-                 true_gain=2.2, deadband=0.07, gyro_drift_dps=0.05, seed=1):
+                 true_gain=2.2, deadband=0.07, gyro_drift_dps=0.05, seed=1, accel_tau=0.25, stop_tau=None):
         self.map = SimMap(map_yaml)
         self.x, self.y, self.th = float(start[0]), float(start[1]), math.radians(float(start[2]))
         self.v = 0.0
@@ -100,6 +100,10 @@ class SimWorld:
         self.max_steer = math.radians(max_steer_deg)
         self.length, self.width = length, width
         self.true_gain, self.deadband = true_gain, deadband
+        # 速さが指令の速さに近づく遅れ [s]（1 次遅れ）。実機は 1.0〜1.9 秒（2026-12-17・18 の marker_check）
+        self.accel_tau = float(accel_tau)
+        # 遅くなるときの遅れ [s]（ESP32 のブレーキ。drive_model の stop_tau_s と同じ）。None なら accel_tau
+        self.stop_tau = self.accel_tau if stop_tau is None else float(stop_tau)
         self.obstacles = list(obstacles or [])     # [(x, y, 半径)]
         self.gyro_bias = math.radians(gyro_drift_dps)
         self.yaw_meas = 0.0
@@ -148,8 +152,10 @@ class SimWorld:
     def step(self, dt: float) -> None:
         with self.lock:
             a = abs(self.cmd_thr)
-            vt = 0.0 if a <= self.deadband else math.copysign(self.true_gain * (a - self.deadband), self.cmd_thr)
-            self.v += (vt - self.v) * min(1.0, dt / 0.25)
+            # deadband がマイナスなら、動き出したとたんに gain × (−deadband) 出る（drive_model と同じ。スロットル 0 は止まる）
+            vt = 0.0 if a < 1e-6 or a <= self.deadband else math.copysign(self.true_gain * (a - self.deadband), self.cmd_thr)
+            tau = self.stop_tau if abs(vt) < abs(self.v) else self.accel_tau
+            self.v += (vt - self.v) * min(1.0, dt / tau) if tau > 0 else (vt - self.v)
             self.delta += (self.cmd_steer * self.max_steer - self.delta) * min(1.0, dt / 0.12)
             v = self.v * (1.0 + self.rng.normal(0, 0.03))
             nth = self.th + v * math.tan(self.delta) / self.L * dt
