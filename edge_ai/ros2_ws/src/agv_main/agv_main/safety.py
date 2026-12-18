@@ -358,7 +358,22 @@ class SafetyGuard:
 
 
 def safety_publish_key(state: str, reason: str, throttle: float) -> tuple:
-    """agv/safety を知らせ直すかを決める値。これが前と変わったらすぐ知らせる（変わらなければ 1 秒に 1 回）。
-    状態・理由の最初の語に加えて、出すスロットル（0.001 の単位）も入れる。減速中はスロットルが LiDAR のたびに変わるので、
-    marker_check が各時点で実際に出したスロットルを知れるようにする（2026-12-18 から）"""
-    return (state, reason.split(" ")[0] if reason else "", round(float(throttle), 3))
+    """agv/safety を知らせ直すかを決める値（safety_should_publish で前と比べる）。状態・理由の最初の語に加えて、
+    安全ガードがスロットルを変えている間（SLOW・CREEP）だけ、出すスロットル（0.001 の単位）も入れる。
+    減速中はスロットルが LiDAR のたびに変わるので、marker_check が各時点で実際に出したスロットルを知れるようにする。
+    ふだんの走行（CLEAR）では、Nav2 の指令でスロットルが細かく変わっても知らせ直さない（2026-12-18 から）"""
+    thr = round(float(throttle), 3) if state in (SLOW, CREEP) else None
+    return (state, reason.split(" ")[0] if reason else "", thr)
+
+
+THROTTLE_ONLY_MIN_S = 0.1   # スロットルだけが変わったときは、この秒数より短い間隔では知らせない
+
+
+def safety_should_publish(prev_key: tuple | None, prev_t: float, key: tuple, now: float, force: bool = False) -> bool:
+    """agv/safety を今知らせるか。状態・理由が変わったらすぐ。減速中にスロットルだけが変わったら 0.1 秒に 1 回まで。
+    何も変わらなければ 1 秒に 1 回"""
+    if force or prev_key is None or key[:2] != prev_key[:2]:
+        return True
+    if key != prev_key:
+        return now - prev_t >= THROTTLE_ONLY_MIN_S - 1e-6   # 時刻の引き算の丸めで 0.0999… になっても知らせる
+    return now - prev_t >= 1.0

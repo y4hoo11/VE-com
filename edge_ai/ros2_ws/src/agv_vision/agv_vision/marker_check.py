@@ -582,8 +582,8 @@ def _once(node: MarkerCheck, cmd: str, nums: list[float]) -> int:
     print(f"→ {res.message}\n記録: {path}")
     if res.stalled:
         return 3
-    if res.kind == "brake" and not res.brake_ok:     # ブレーキの値に使えない回（測れなかった・ガードが先に減速した など）
-        return 1
+    if res.kind == "brake":   # ブレーキの回は、ブレーキの値に使えるかで決める（止める前の速さが出なくても、ブレーキは測れていることがある）
+        return 0 if res.brake_ok else 1
     return 0 if res.ok else 1
 
 
@@ -618,7 +618,7 @@ def _interactive(node: MarkerCheck) -> None:
             res, path = node.measure(kind, thr, steer)
             print(f"  → {res.message}（記録: {path.name}）")
             results.append(res)
-            done = res.ok and (res.kind != "brake" or res.brake_ok)   # ブレーキの回は、ブレーキの値に使える回が測れたら次へ
+            done = res.brake_ok if res.kind == "brake" else res.ok   # ブレーキの回は、ブレーキの値に使える回が測れたら次へ
             if done or res.stalled or (res.turn is not None and not res.turn.direction_ok):
                 return ""
 
