@@ -514,12 +514,21 @@ export const demoCommand = {
   },
   setPose(id: string, p: Pt, theta: number) {
     const v = need(id);
-    const ng = whyNotMove(v);
-    if (ng || !v) return ng;
-    if (v.mode === 'GOTO') return '移動中は現在地を設定できません';
+    if (!v) return '車両が見つかりません';
+    if (v.status === 'OFFLINE') return '通信断の車両は操作できません';
+    if (v.status === 'ERROR') return '異常停止中の車両は操作できません。先に緊急状態を解除してください';
+    // タスク・移動の途中は、一時停止中だけ受け付ける（REMOTE-080・081）。手動操縦中でも受け付ける
+    if (v.taskId && !v.paused) return 'タスクを実行中です。先に一時停止してください';
+    if (v.mode === 'GOTO' && !v.paused) return '移動中は現在地を設定できません。先に一時停止してください';
     v.x = p.x;
     v.y = p.y;
     v.theta = theta;
+    // 車両と同じに、新しい位置から行き先までの経路を引き直す
+    if (v.route.length > 1) {
+      const to = v.route[v.route.length - 1];
+      v.route = planRoute(v, to) ?? [{ x: v.x, y: v.y }, { x: to.x, y: to.y }];
+      v.routeTotal = Math.max(v.routeTotal, pathLen(v.route), 0.01);
+    }
     addLog(v.id, 'INFO', `現在地を設定しました（x ${p.x.toFixed(2)} / y ${p.y.toFixed(2)}）`);
     sendUpdate(v);
     return null;

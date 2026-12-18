@@ -23,7 +23,7 @@ describe('REMOTE-003: 通信断の車両には、一時停止も送れない', (
 });
 
 describe('「現在地を設定する」のボタンは、自己位置を見失っていなくても押せる', () => {
-  const idle = { online: true, status: 'IDLE', err: null, taskId: null, mode: 'IDLE' } as const;
+  const idle = { online: true, status: 'IDLE', err: null, taskId: null, mode: 'IDLE', paused: false } as const;
   const err = (latched: boolean) => ({ code: 'LOCALIZATION_LOST', reason: '', latched, lost: true, source: 'agv', at: 0 });
 
   test('待機中なら押せる', () => {
@@ -39,9 +39,15 @@ describe('「現在地を設定する」のボタンは、自己位置を見失�
     expect(poseBlock({ ...idle, status: 'ERROR', err: null })).toBe(EMERGENCY_BLOCK);
   });
 
-  test('通信断・タスクの途中・タスクでない移動の途中なら押せない', () => {
+  test('通信断・走っているタスクの途中・走っているタスクでない移動の途中なら押せない', () => {
     expect(poseBlock({ ...idle, online: false, status: 'OFFLINE' })).toBe(OFFLINE_BLOCK);
     expect(poseBlock({ ...idle, status: 'RUNNING', taskId: 't1', mode: 'TASK' })).toBe(POSE_TASK_BLOCK);
     expect(poseBlock({ ...idle, status: 'RUNNING', mode: 'GOTO' })).toBe(POSE_MOVING_BLOCK);
+  });
+
+  test('REMOTE-080 タスクの途中でも、一時停止中・自然に戻る異常だけで異常停止中なら押せる', () => {
+    expect(poseBlock({ ...idle, status: 'RUNNING', taskId: 't1', mode: 'TASK', paused: true })).toBeNull();
+    expect(poseBlock({ ...idle, status: 'ERROR', taskId: 't1', mode: 'TASK', err: err(false) })).toBeNull();
+    expect(poseBlock({ ...idle, status: 'RUNNING', mode: 'GOTO', paused: true })).toBeNull();
   });
 });

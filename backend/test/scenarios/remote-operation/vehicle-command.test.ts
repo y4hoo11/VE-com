@@ -1,5 +1,5 @@
-// 単発の命令（一時停止・再開・積み降ろし完了・地点へ移動・ホームへ戻る・現在地の設定）の今の動きを外から固定するテスト。
-// シナリオ（spec/remote-operation/）はまだ無いので、ID は付けず「（今の動き）」の名前にする。
+// 単発の命令（一時停止・再開・積み降ろし完了・地点へ移動・ホームへ戻る・現在地の設定）を外から確かめるテスト。
+// シナリオ（spec/remote-operation/vehicle-commands.feature）の ID があるものは ID を、まだ無いものは「（今の動き）」を名前に付ける。
 // 外の窓口（画面の Socket.IO・MQTT・DB）だけを通す（docs/architecture.md の 16.1）
 //
 // 書いていないもの：
@@ -66,8 +66,7 @@ test.each([
 test.each([
   ['GOTO', { target: 'Dock-B' }],
   ['RETURN_HOME', {}],
-  ['SET_POSE', { x: 0, y: 0, theta: 0 }],
-] as const)('（今の動き）移動の命令（%s）は、タスクを実行中・手動操縦中の車両には送れない。一時停止などは送れる', async (type, extra) => {
+] as const)('REMOTE-004 地点へ移動・ホームへ戻る（%s）は、タスクを実行中・手動操縦中の車両には送れない。一時停止などは送れる', async (type, extra) => {
   const busy = `C-busy-${type}`;
   await givenVehicle({ id: busy, status: VehicleStatus.RUNNING });
   await givenTask({ id: `T-${busy}`, status: TaskStatus.IN_PROGRESS, assignedVehicleId: busy });
@@ -81,6 +80,52 @@ test.each([
   expect(await screen.emit('vehicle_command', { vehicleId: driving, type, ...extra })).toEqual({ ok: false, error: '手動操縦中です。操縦をやめてから操作してください' });
   expect(await screen.emit('vehicle_command', { vehicleId: busy, type: 'PAUSE' })).toEqual({ ok: true });
   expect(await screen.emit('vehicle_command', { vehicleId: driving, type: 'CONFIRM' })).toEqual({ ok: true });
+});
+
+const POSE = { x: 1, y: 2, theta: 0 };
+
+test.each([
+  ['タスクを実行中で、一時停止中', 'paused'],
+  ['タスクを実行中で、自己位置を見失っただけで異常停止中', 'lost'],
+  ['手動操縦中', 'driving'],
+] as const)('REMOTE-080 %s の車両には、現在地の設定を送り、車両の記録に残す', async (_label, how) => {
+  const id = `C-pose-${how}`;
+  await givenVehicle({ id, status: how === 'driving' ? VehicleStatus.IDLE : VehicleStatus.RUNNING });
+  if (how !== 'driving') await givenTask({ id: `T-${id}`, status: TaskStatus.IN_PROGRESS, assignedVehicleId: id });
+  const operator = await world.api.loginAs('OPERATOR');
+  const screen = await world.openScreen(operator);
+  if (how === 'driving') expect(await screen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: true });
+  if (how === 'lost') {
+    await world.vehicles.emergency(id, { code: 'LOCALIZATION_LOST', reason: 'LOCALIZATION_LOST' });
+    await eventually(async () => expect((await testDb().vehicle.findUnique({ where: { id } }))?.status).toBe(VehicleStatus.ERROR));
+  }
+  if (how === 'paused') {
+    await world.vehicles.telemetry(id, { status: 'RUNNING', battery: 80, x: 0, y: 0, paused: true });
+    // 一時停止中だと覚えるまでは断られる（断っている間は何も送らない）
+    await eventually(async () => expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'SET_POSE', ...POSE })).toEqual({ ok: true }));
+  } else {
+    expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'SET_POSE', ...POSE })).toEqual({ ok: true });
+  }
+  expect(await world.vehicles.waitForCommand(id, (c) => c.action === 'SET_POSE')).toEqual({ action: 'SET_POSE', ...POSE });
+  await eventually(async () => {
+    const logs = await testDb().vehicleLog.findMany({ where: { vehicleId: id, message: { startsWith: '現在地を設定' } } });
+    expect(logs.map((l) => ({ level: l.logLevel, message: l.message }))).toEqual([
+      { level: LogLevel.INFO, message: `現在地を設定（x 1.00 / y 2.00 / 向き 0°）を指示しました（操作: ${operator.user!.username}）` },
+    ]);
+  });
+});
+
+test('REMOTE-081 タスクを実行中で走っている車両への現在地の設定は、断り、何も送らない', async () => {
+  const id = 'C-pose-running';
+  await givenVehicle({ id, status: VehicleStatus.RUNNING });
+  await givenTask({ id: `T-${id}`, status: TaskStatus.IN_PROGRESS, assignedVehicleId: id });
+  const tanaka = await world.api.loginAs('OPERATOR', 'tanaka');
+  const screen = await world.openScreen(tanaka);
+  const before = await testDb().vehicleLog.count({ where: { vehicleId: id } });
+  expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'SET_POSE', ...POSE })).toEqual({ ok: false, error: 'タスクを実行中です。先に一時停止してください' });
+  await world.flushCommands(tanaka);
+  expect(world.vehicles.commandsFor(id)).toEqual([]);
+  expect(await testDb().vehicleLog.count({ where: { vehicleId: id } })).toBe(before);
 });
 
 test.each([

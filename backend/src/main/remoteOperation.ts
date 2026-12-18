@@ -13,7 +13,7 @@ import { RemoteVehicleLogWriter } from '../remote-operation/outbound/remoteVehic
 import { makeRemoteSocketHandlers } from '../remote-operation/inbound/socketHandlers';
 import { ManualDriveWatcher } from '../remote-operation/inbound/manualDriveWatcher';
 import { makeEventBus } from './eventBus';
-import { vehicleLogWriter } from './shared';
+import { pausedVehicles, vehicleLogWriter } from './shared';
 import { safety } from './safety';
 import type { RemoteMap } from '../remote-operation/application/ports';
 
@@ -48,7 +48,7 @@ function createRemoteOperation() {
     socketHandlers: (activeMap: RemoteMap) =>
       makeRemoteSocketHandlers({
         manualDrive,
-        sendCommand: makeSendVehicleCommand({ vehicles, emergency, map: activeMap, isManualDriving: manualDrive.isDriving, commands, vehicleLog }),
+        sendCommand: makeSendVehicleCommand({ vehicles, emergency, map: activeMap, isManualDriving: manualDrive.isDriving, isPaused: (id) => pausedVehicles.get(id) === true, commands, vehicleLog }),
       }),
     watcher: new ManualDriveWatcher(manualDrive),
   };

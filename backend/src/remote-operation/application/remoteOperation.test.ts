@@ -173,7 +173,7 @@ describe('単発の命令（sendVehicleCommand）', () => {
   // 運行管理システムとブローカーの接続だけを切る手段は、シナリオのテストに無いので、ここで確かめる
   test('REMOTE-007 車両との通信網につながっていなくても、記録に残して送り、届いていないと返す', async () => {
     const w = world({ connected: false });
-    const send = makeSendVehicleCommand({ ...w.deps, isManualDriving: () => false });
+    const send = makeSendVehicleCommand({ ...w.deps, isManualDriving: () => false, isPaused: () => false });
     const result = await send({ role: 'OPERATOR', actorName: 'tanaka', data: { vehicleId: 'AGV-01', type: 'PAUSE' } });
     expect(result).toEqual({ ok: false, notDelivered: true });
     expect(presentCommandResult(result)).toEqual({ ok: false, error: '車両との通信網につながっていないため、命令がまだ車両に届いていません' });
@@ -187,7 +187,7 @@ describe('単発の命令（sendVehicleCommand）', () => {
     const order: string[] = [];
     w.deps.vehicleLog.record = async (_id: string, e: RemoteLogEvent) => void order.push(`記録:${e.kind}`);
     w.deps.commands.send = (_id: string, c: unknown) => void order.push(`送る:${JSON.stringify(c)}`);
-    const send = makeSendVehicleCommand({ ...w.deps, isManualDriving: () => false });
+    const send = makeSendVehicleCommand({ ...w.deps, isManualDriving: () => false, isPaused: () => false });
     expect(await send({ role: 'OPERATOR', actorName: 'tanaka', data: { vehicleId: 'AGV-01', type: 'RETURN_HOME' } })).toEqual({ ok: true });
     expect(order).toEqual(['記録:COMMAND_SENT', '送る:{"type":"RETURN_HOME"}']);
 
@@ -196,14 +196,14 @@ describe('単発の命令（sendVehicleCommand）', () => {
     failing.deps.vehicleLog.record = async () => {
       throw new Error('保存先が応答しない');
     };
-    const sendFailing = makeSendVehicleCommand({ ...failing.deps, isManualDriving: () => false });
+    const sendFailing = makeSendVehicleCommand({ ...failing.deps, isManualDriving: () => false, isPaused: () => false });
     await expect(sendFailing({ role: 'OPERATOR', actorName: 'tanaka', data: { vehicleId: 'AGV-01', type: 'RETURN_HOME' } })).rejects.toThrow('保存先が応答しない');
     expect(failing.commands).toEqual([]);
   });
 
   test('断ったら何も送らない', async () => {
     const w = world();
-    const send = makeSendVehicleCommand({ ...w.deps, isManualDriving: () => true });
+    const send = makeSendVehicleCommand({ ...w.deps, isManualDriving: () => true, isPaused: () => false });
     expect(await send({ role: 'OPERATOR', actorName: 'x', data: { vehicleId: 'A', type: 'RETURN_HOME' } })).toEqual({ ok: false, refusal: 'MANUAL_DRIVING' });
     expect(await send({ role: 'VIEWER', actorName: 'x', data: { vehicleId: 'A', type: 'PAUSE' } })).toEqual({ ok: false, refusal: 'VIEWER_CANNOT_OPERATE' });
     expect(w.commands).toEqual([]);
@@ -212,7 +212,7 @@ describe('単発の命令（sendVehicleCommand）', () => {
 
   test('自動で戻る異常なら、現在地の設定だけ送れる', async () => {
     const w = world({ status: 'ERROR', recoverable: true });
-    const send = makeSendVehicleCommand({ ...w.deps, isManualDriving: () => false });
+    const send = makeSendVehicleCommand({ ...w.deps, isManualDriving: () => false, isPaused: () => false });
     expect(await send({ role: 'OPERATOR', actorName: 'x', data: { vehicleId: 'A', type: 'SET_POSE', x: 1, y: 2, theta: 0 } })).toEqual({ ok: true });
     expect(await send({ role: 'OPERATOR', actorName: 'x', data: { vehicleId: 'A', type: 'RESUME' } })).toEqual({ ok: false, refusal: 'VEHICLE_IN_EMERGENCY' });
   });
