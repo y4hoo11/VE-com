@@ -7,11 +7,13 @@
 //       npm run user:create -w backend -- megi ADMIN
 // パスワードは実行後に入力を求められます（コマンド履歴に残さないため）
 // ロール: ADMIN / OPERATOR / VIEWER（省略時は OPERATOR）
+// ユーザー名とパスワードは、運行管理システムで追加するときと同じ決まりで断る（src/auth/inbound/userCommand.ts。AUTH-024）
 
 /// <reference types="node" />
-import { PrismaClient, Role } from '@prisma/client';
+import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import readline from 'readline';
+import { readUserCommandArgs, userCommandEmail, userCommandPasswordError } from '../src/auth/inbound/userCommand';
 
 const prisma = new PrismaClient();
 
@@ -26,22 +28,17 @@ const ask = (question: string): Promise<string> => {
 };
 
 async function main() {
-  const [username, roleArg] = process.argv.slice(2);
-
-  if (!username) {
-    console.error('使い方: npm run user:create -w backend -- <ユーザー名> [ADMIN|OPERATOR|VIEWER]');
+  const args = readUserCommandArgs(process.argv.slice(2));
+  if (args.kind === 'error') {
+    console.error(args.message);
     process.exit(1);
   }
+  const { username, role, roleGiven } = args;
 
-  const role = (roleArg?.toUpperCase() || Role.OPERATOR) as Role;
-  if (!Object.values(Role).includes(role)) {
-    console.error(`不正なロールです: ${roleArg}（ADMIN / OPERATOR / VIEWER のいずれか）`);
-    process.exit(1);
-  }
-
-  const password = await ask(`${username} のパスワード（8文字以上）: `);
-  if (password.length < 8) {
-    console.error('パスワードは8文字以上にしてください');
+  const password = await ask(`${username} のパスワード（8〜72文字）: `);
+  const passwordError = userCommandPasswordError(password);
+  if (passwordError) {
+    console.error(passwordError);
     process.exit(1);
   }
 
@@ -51,14 +48,14 @@ async function main() {
   if (existing) {
     await prisma.user.update({
       where: { id: existing.id },
-      data: { passwordHash, ...(roleArg ? { role } : {}) },
+      data: { passwordHash, ...(roleGiven ? { role } : {}) },
     });
-    console.log(`✅ ${username} のパスワードを更新しました（ロール: ${roleArg ? role : existing.role}）`);
+    console.log(`✅ ${username} のパスワードを更新しました（ロール: ${roleGiven ? role : existing.role}）`);
   } else {
     await prisma.user.create({
       data: {
         username,
-        email: `${username}@ve-con.local`, // メールは現状ログインに使わないため仮の値
+        email: userCommandEmail(username), // メールは現状ログインに使わないため仮の値
         passwordHash,
         role,
       },

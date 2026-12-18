@@ -7,7 +7,7 @@
 //   - DISPATCH-020（3秒ごとの見回り）… 時間が過ぎることが条件。見回りのタイマーを偽物にした単体テスト src/dispatch/inbound/autoDispatchScheduler.test.ts で確かめる（16.1 の「時計」）
 import { expect, test } from 'vitest';
 import { LogLevel, TaskStatus, VehicleStatus } from '@prisma/client';
-import { eventually, givenSetting, givenTask, givenVehicle, setupScenario, testDb, type ApiClient } from '../../support';
+import { eventually, givenSetting, givenTask, givenVehicle, setupScenario, testDb, TEST_PASSWORD, type ApiClient } from '../../support';
 import { NOTE_REDECIDING, startAssignHeldAtVehicle, startAutoRunHeldAtVehicle, type AutoRunBody } from './races';
 
 const world = setupScenario();
@@ -508,4 +508,263 @@ test('DISPATCH-028 割り当て待ちに戻してから 5000 ミリ秒を過ぎ�
   // 車両Aに緊急停止の命令が送られる
   await world.vehicles.waitForCommand('A028', (c) => c.action === 'EMERGENCY_STOP');
   expect((await testDb().task.findUniqueOrThrow({ where: { id: 'X028' } })).status).toBe(TaskStatus.PENDING);
+});
+
+// ---- 空いている車両の条件（DISPATCH-016・018）----
+
+/** 車両Aを <状態> にする（車両Aのほかに車両は置かない） */
+type BlockedRow = { state: string; key: string; given: (vehicleId: string, operator: ApiClient) => Promise<unknown> };
+
+/** 画面から緊急停止を押した直後にする（車両から異常停止中が返ってくる前。車両の状態はまだ待機中） */
+async function givenLatchedEstop(vehicleId: string, operator: ApiClient) {
+  await givenVehicle({ id: vehicleId });
+  const screen = await world.openScreen(operator);
+  expect(await screen.emit('manual_emergency_stop', { vehicleId })).toEqual({ ok: true });
+  await world.vehicles.waitForCommand(vehicleId, (c) => c.action === 'EMERGENCY_STOP');
+  expect((await testDb().vehicle.findUniqueOrThrow({ where: { id: vehicleId } })).status).toBe(VehicleStatus.IDLE);
+}
+
+/** 画面で「操縦を始める」を押した */
+async function givenManualDriving(vehicleId: string, operator: ApiClient) {
+  await givenVehicle({ id: vehicleId });
+  const screen = await world.openScreen(operator);
+  expect(await screen.emit('manual_drive_start', { vehicleId })).toEqual({ ok: true });
+  return screen;
+}
+
+const blockedRows: BlockedRow[] = [
+  { state: '通信断', key: 'offline', given: (id) => givenVehicle({ id, status: VehicleStatus.OFFLINE }) },
+  { state: '異常停止中', key: 'error', given: (id) => givenVehicle({ id, status: VehicleStatus.ERROR }) },
+  { state: '解除待ちの緊急停止がある（車両がまだ異常停止中でなくても）', key: 'estop', given: givenLatchedEstop },
+  ...[TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS].map((status) => ({
+    state: `割り当て済みか実行中のタスクを持っている（${status === TaskStatus.ASSIGNED ? '割り当て済み' : '実行中'}）`,
+    key: `busy-${status}`,
+    // 車両の状態は待機中にしておく（「タスクを持っている」ことだけで選ばれないのを確かめるため）
+    given: async (id: string) => {
+      await givenVehicle({ id });
+      await givenTask({ id: `Z016-${status}`, status, assignedVehicleId: id, startLocation: DOCK_A, targetLocation: DOCK_B });
+    },
+  })),
+  { state: '手動操縦中', key: 'manual', given: givenManualDriving },
+  { state: `電池 19%（割り当てない電池残量 ${BATT_MIN_PCT}% 未満）`, key: 'battery', given: (id) => givenVehicle({ id, batteryLevel: 19 }) },
+  {
+    state: '最後の定期報告から 3001 ミリ秒たっている',
+    key: 'heartbeat',
+    given: (id) => givenVehicle({ id, lastHeartbeat: new Date(Date.now() - 3001) }),
+  },
+  { state: '作業中', key: 'running', given: (id) => givenVehicle({ id, status: VehicleStatus.RUNNING }) },
+  {
+    state: '地点へ移動などの途中',
+    key: 'moving',
+    // 車両の定期報告で、地点へ移動の途中（行き先あり）と知らせてくる。車両の状態は待機中のまま（作業中の行と見分けるため）。
+    // 届いたことは、電池の値が変わったことで確かめる
+    given: async (id) => {
+      await givenVehicle({ id, batteryLevel: 80, currentX: DOCK_A_XY.x, currentY: DOCK_A_XY.y });
+      await world.vehicles.telemetry(id, { status: 'IDLE', battery: 81, x: DOCK_A_XY.x, y: DOCK_A_XY.y, theta: 0, mapId: MAP_ID, taskId: null, goal: DOCK_B, queued: 0 });
+      await eventually(async () => expect((await testDb().vehicle.findUniqueOrThrow({ where: { id } })).batteryLevel).toBe(81));
+    },
+  },
+  {
+    state: `充電場所で待機していて、電池 29%（バッテリー警告 ${BATT_WARN_PCT}% 未満）`,
+    key: 'charging',
+    given: (id) => givenVehicle({ id, status: VehicleStatus.CHARGING, batteryLevel: 29 }),
+  },
+  { state: '別の地図 warehouse_a にいる', key: 'other-map', given: (id) => givenVehicle({ id, currentMapId: 'warehouse_a' }) },
+];
+
+test.each(blockedRows)('DISPATCH-016 車両が $state なら、自動では割り当てない', async ({ key, given }) => {
+  const operator = await background();
+  const vehicleId = `A016-${key}`;
+  // Given 車両Aは <状態> である。ほかに車両はいない
+  await given(vehicleId, operator);
+  expect((await testDb().vehicle.findMany()).map((v) => v.id)).toEqual([vehicleId]);
+
+  // When 出発地 Dock-A のタスクができる
+  const taskId = await createTask(operator, {});
+
+  // Then タスクは割り当て待ちのままで、待ちの理由は「空いている車両がありません」になる
+  await expectWaiting(operator, taskId, NOTE_NO_VEHICLE);
+  expect((await testDb().task.findUniqueOrThrow({ where: { id: taskId } })).assignedVehicleId).toBeNull();
+  await world.flushCommands(operator);
+  expect(world.vehicles.commandsFor(vehicleId).filter((c) => c.type === 'TASK_ASSIGN')).toEqual([]);
+});
+
+test('DISPATCH-018 地図を知らせてこない車両は、今の地図にいるものとみなす', async () => {
+  const operator = await background();
+  // Given 車両A（待機中、電池80%、地図が不明）だけがいる
+  await givenVehicle({ id: 'A018', status: VehicleStatus.IDLE, batteryLevel: 80, currentMapId: null });
+  // When 出発地 Dock-A のタスクができる
+  const taskId = await createTask(operator, {});
+  // Then タスクは車両Aに割り当てられる
+  await expectAssigned(taskId, 'A018');
+});
+
+// ---- 見回りを待たずに割り当てるきっかけ（DISPATCH-021）----
+// テストの中では、定期の見回りは1時間ごと（test/support/setupEnv.ts）なので、テストの間には走らない（「前回の見回りから、まだ3秒たっていない」）。
+// 各行は、まず「今すぐ割り当て」でタスクXが割り当て待ちのままになることを確かめ（タスクの作成の行を除く）、
+// そのあと、<きっかけ> が起きるまで車両Aを使えないようにしておく。だから割り当てが起きれば、それは <きっかけ> が起こしたものと分かる
+
+type TriggerIds = { vehicleId: string; taskX: string; taskY: string };
+type TriggerRow = {
+  trigger: string;
+  key: string;
+  /** <きっかけ>が起きると、タスクXを車両Aに割り当てられるようになる状態にする（タスクXの用意を含む） */
+  given: (ids: TriggerIds, operator: ApiClient) => Promise<void>;
+  /** <きっかけ>を起こす。タスクXを作るきっかけなら、そのタスクの ID を返す */
+  when: (ids: TriggerIds, operator: ApiClient) => Promise<string | void>;
+};
+
+/** 「今すぐ割り当て」を押して、タスクXが割り当て待ちのままになることを確かめる（note は待ちの理由。理由が出ないなら undefined） */
+async function expectStillWaiting(operator: ApiClient, taskX: string, note: string | undefined) {
+  const run = await operator.post<AutoRunBody>('/dispatch/auto/run');
+  expect(run.status).toBe(200);
+  expect(run.body.assigned).toBe(0);
+  expect(run.body.waiting[taskX]).toBe(note);
+  expect((await testDb().task.findUniqueOrThrow({ where: { id: taskX } })).status).toBe(TaskStatus.PENDING);
+}
+
+/** 割り当て待ちのタスクX（自動割り当ての対象）を置く */
+const givenTaskX = (taskX: string, extra: Partial<Parameters<typeof givenTask>[0]> = {}) =>
+  givenTask({ id: taskX, title: 'タスクX', startLocation: DOCK_A, targetLocation: DOCK_B, ...extra });
+
+/** 車両Aが、タスクY（実行中）の担当中である */
+async function givenBusyWithY({ vehicleId, taskX, taskY }: TriggerIds, vehicleStatus: VehicleStatus) {
+  await givenVehicle({ id: vehicleId, status: vehicleStatus });
+  await givenTask({ id: taskY, title: 'タスクY', status: TaskStatus.IN_PROGRESS, assignedVehicleId: vehicleId, startLocation: DOCK_A, targetLocation: DOCK_B });
+  await givenTaskX(taskX);
+}
+
+const triggerRows: TriggerRow[] = [
+  {
+    trigger: 'タスクができる',
+    key: 'create',
+    // 空いている車両Aがいて、割り当て待ちのタスクはまだ無い。このきっかけでは、作ったタスクがタスクX
+    given: async ({ vehicleId }, operator) => {
+      await givenVehicle({ id: vehicleId });
+      const run = await operator.post<AutoRunBody>('/dispatch/auto/run');
+      expect(run.body).toMatchObject({ assigned: 0, waiting: {} });
+    },
+    when: (_ids, operator) => createTask(operator, {}),
+  },
+  {
+    trigger: 'タスクの内容を変える（自動割り当ての対象にする）',
+    key: 'edit',
+    given: async ({ vehicleId, taskX }, operator) => {
+      await givenVehicle({ id: vehicleId });
+      await givenTaskX(taskX, { autoAssign: false });
+      await expectStillWaiting(operator, taskX, undefined);
+    },
+    when: async ({ taskX }, operator) => {
+      expect((await operator.patch(`/tasks/${taskX}`, { autoAssign: true })).status).toBe(200);
+    },
+  },
+  {
+    trigger: 'タスクの状態を変える（車両Aの担当のタスクYを手で完了にする）',
+    key: 'status',
+    given: async (ids, operator) => {
+      await givenBusyWithY(ids, VehicleStatus.RUNNING);
+      await expectStillWaiting(operator, ids.taskX, NOTE_NO_VEHICLE);
+    },
+    when: async ({ taskY }, operator) => {
+      expect((await operator.patch(`/tasks/${taskY}`, { status: TaskStatus.COMPLETED })).status).toBe(200);
+    },
+  },
+  {
+    trigger: 'タスクを中止して車両が空く',
+    key: 'abort',
+    given: async (ids, operator) => {
+      await givenBusyWithY(ids, VehicleStatus.RUNNING);
+      await expectStillWaiting(operator, ids.taskX, NOTE_NO_VEHICLE);
+    },
+    when: async ({ taskY }, operator) => {
+      expect((await operator.delete(`/tasks/${taskY}`)).status).toBe(200);
+    },
+  },
+  // 車両の状態の写しは待機中にしておく（終わりの知らせのあとに届く定期報告は、次の行の「車両の状態が変わる」のきっかけになるため）
+  ...(['COMPLETED', 'FAILED', 'CANCELLED'] as const).map(
+    (status): TriggerRow => ({
+      trigger: `車両からタスクの${{ COMPLETED: '完了', FAILED: '失敗', CANCELLED: '中止' }[status]}が届く`,
+      key: `vehicle-${status}`,
+      given: async (ids, operator) => {
+        await givenBusyWithY(ids, VehicleStatus.IDLE);
+        await expectStillWaiting(operator, ids.taskX, NOTE_NO_VEHICLE);
+      },
+      when: async ({ vehicleId, taskY }) => {
+        await world.vehicles.taskProgress(vehicleId, { taskId: taskY, status, phase: 'TO_TARGET', progress: 100, message: '' });
+      },
+    }),
+  ),
+  {
+    trigger: '車両の状態が変わる（充電中から待機中になる）',
+    key: 'vehicle-status',
+    // 充電中で電池 25%（バッテリー警告 30% 未満）なので使えない。待機中になれば、割り当てない電池残量 20% 以上なので使える
+    given: async ({ vehicleId, taskX }, operator) => {
+      await givenVehicle({ id: vehicleId, status: VehicleStatus.CHARGING, batteryLevel: 25, currentX: DOCK_A_XY.x, currentY: DOCK_A_XY.y });
+      await givenTaskX(taskX);
+      await expectStillWaiting(operator, taskX, NOTE_NO_VEHICLE);
+    },
+    when: async ({ vehicleId }) => {
+      await world.vehicles.telemetry(vehicleId, { status: 'IDLE', battery: 25, x: DOCK_A_XY.x, y: DOCK_A_XY.y, theta: 0, mapId: MAP_ID });
+    },
+  },
+  (() => {
+    // 操縦を終えるのは、操縦を始めた画面（ほかの画面から終わりを送っても、操縦は終わらない）
+    let driver: Awaited<ReturnType<typeof givenManualDriving>> | undefined;
+    return {
+      trigger: '手動操縦が終わる',
+      key: 'manual-end',
+      given: async ({ vehicleId, taskX }: TriggerIds, operator: ApiClient) => {
+        driver = await givenManualDriving(vehicleId, operator);
+        await givenTaskX(taskX);
+        await expectStillWaiting(operator, taskX, NOTE_NO_VEHICLE);
+      },
+      when: async ({ vehicleId }: TriggerIds) => {
+        expect(await driver!.emit('manual_drive_end', { vehicleId })).toEqual({ ok: true });
+      },
+    };
+  })(),
+  {
+    trigger: '設定が変わる（割り当てない電池残量を下げる）',
+    key: 'settings',
+    // 電池 15% は、割り当てない電池残量 20% 未満なので使えない。管理者が 10% に下げれば使える
+    given: async ({ vehicleId, taskX }, operator) => {
+      await givenVehicle({ id: vehicleId, batteryLevel: 15 });
+      await givenTaskX(taskX);
+      await expectStillWaiting(operator, taskX, NOTE_NO_VEHICLE);
+    },
+    when: async () => {
+      const admin = await world.api.loginAs('ADMIN');
+      expect((await admin.post('/settings/direct', { key: 'battMin', value: '10', signature: TEST_PASSWORD })).status).toBe(201);
+    },
+  },
+  {
+    trigger: 'オペレーターが「今すぐ割り当て」を押す',
+    key: 'run-now',
+    // 異常停止中の車両Aが、待機中に戻る。DB を直接書き換えるので、ほかのきっかけは起きない
+    given: async ({ vehicleId, taskX }, operator) => {
+      await givenVehicle({ id: vehicleId, status: VehicleStatus.ERROR });
+      await givenTaskX(taskX);
+      await expectStillWaiting(operator, taskX, NOTE_NO_VEHICLE);
+      await testDb().vehicle.update({ where: { id: vehicleId }, data: { status: VehicleStatus.IDLE } });
+      expect((await testDb().task.findUniqueOrThrow({ where: { id: taskX } })).status).toBe(TaskStatus.PENDING);
+    },
+    when: async (_ids, operator) => {
+      const run = await operator.post<AutoRunBody>('/dispatch/auto/run');
+      expect(run.body.assigned).toBe(1);
+    },
+  },
+];
+
+test.each(triggerRows)('DISPATCH-021 $trigger が起きたら、見回りを待たずに割り当てる', async ({ key, given, when }) => {
+  const operator = await background();
+  const ids = { vehicleId: `A021-${key}`, taskX: `X021-${key}`, taskY: `Y021-${key}` };
+  // 前回の見回りから、まだ3秒たっていない（定期の見回りは、テストの中では1時間ごと）
+  expect((await operator.get<{ intervalMs: number }>('/dispatch/auto')).body.intervalMs).toBeGreaterThanOrEqual(ONE_HOUR_MS);
+
+  // Given 割り当て待ちのタスクXがあり、<きっかけ>が起きると、タスクXを車両Aに割り当てられるようになる
+  await given(ids, operator);
+  // When <きっかけ>
+  const taskX = (await when(ids, operator)) ?? ids.taskX;
+  // Then 次の見回りを待たずに、タスクXは車両Aに割り当てられる
+  await expectAssigned(taskX, ids.vehicleId);
 });

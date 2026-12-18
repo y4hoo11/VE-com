@@ -35,7 +35,7 @@ async function operatorScreen(): Promise<{ operator: ApiClient; screen: Screen }
   return { operator, screen: await world.openScreen(operator) };
 }
 
-test('（今の動き）Web からの緊急停止は、車両に EMERGENCY_STOP を送り、手動操縦中ならその操縦を終わらせる', async () => {
+test('REMOTE-043 Web からの緊急停止は、車両に EMERGENCY_STOP を送り、手動操縦中ならその操縦を終わらせる', async () => {
   const id = 'S-estop-drive';
   await givenVehicle({ id });
   const driver = await world.api.loginAs('OPERATOR', '操縦する人');
