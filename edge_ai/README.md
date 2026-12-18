@@ -154,6 +154,12 @@ SKIP_BUILD=1 bash edge_ai/scripts/send_robot_image.sh   # 前に作ったファ�
 - ラズパイでは `NO_BUILD=1 bash edge_ai/scripts/start_robot.sh` で起動する（作り直さない）。
   あとで引数なしの `start_robot.sh` を実行すると、ラズパイで作り直そうとするので注意
 - 古いイメージはラズパイで `docker image prune` を実行すると消える
+- PC1 で `registry-1.docker.io` への接続が時間切れになるのに、ブラウザでは Docker Hub を開けるとき:
+  `%LOCALAPPDATA%\Docker\log\host\httpproxy.log` に `evaluating PAC file` と出ていないか見る。
+  出ていれば、Docker Desktop が、届かないプロキシ設定ファイル（2026-12-18 は `http://10.16.0.2/proxy.pac`）を
+  接続のたびに読みに行き、約21秒待つ間に接続が切れている。Settings → Resources → Proxies で Manual を選び、
+  欄は空のまま Apply する（再起動しなくても数分で効く）。Docker Desktop の再起動では直らない。
+  プロキシが本当に要るネットワークに移ったら、設定を戻す
 
 ### コアファイル（2026-12-18 から）
 
