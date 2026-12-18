@@ -13,6 +13,7 @@ run_pc1.sh・Web の手動操縦・drive_window は止める（cmd_vel がぶつ
     docker exec ve_con_ros2 bash /workspace/ros2_ws/run_marker_check.sh report         # 今日の回をまとめる
 
 測った回は 1 回ずつ marker_check.out_dir/<日付>/ に JSON で残る（PC1 では edge_ai/ros2_ws/marker_runs/）。
+ラズパイが ESP32 へ送った ‰ と ESC のパルス幅（robot_info の drive）も、その回の output に残る（2026-12-18 から）。
 
 用意: マーカー（marker_check.marker_id。ふつうは 0 番、一辺 25cm）を壁に貼る。下辺の高さは 5cm（marker_z = 中心の高さ）。
 
@@ -131,6 +132,9 @@ class MarkerCheck(Node):
         self.front: PoseSample | None = None    # カメラから見たマーカー（車体の向きで、x が前・y が左）
         self.rec_front: list[PoseSample] | None = None   # 走っている間だけ記録する
         self.rec_drive: list[tuple[float, float]] | None = None   # ラズパイが実際に出した (スロットル, ハンドル)
+        # ラズパイの robot_info の "drive"（送った ‰ と ESC のパルス幅。1 秒に 1 回）。走っている間だけ。2026-12-18 から
+        self.rec_out: list[dict] | None = None
+        self.last_out: list[dict] = []          # 最後に走った回の rec_out
         self.safety = ""
         self.safety_reason = ""
         self.info: dict | None = None           # ラズパイの robot_info（ESP32・電池・自動補正）
@@ -184,7 +188,11 @@ class MarkerCheck(Node):
         try:
             self.info = json.loads(m.data)
         except ValueError:
-            pass
+            return
+        out = self.info.get("drive") if isinstance(self.info, dict) else None
+        with self.lock:
+            if self.rec_out is not None and isinstance(out, dict):
+                self.rec_out.append(out)
 
     # ---- 様子 ----
     def visible(self) -> bool:
@@ -298,7 +306,7 @@ class MarkerCheck(Node):
                     self.send(0.0, 0.5 * steer)
                     time.sleep(0.05)
             with self.lock:
-                self.rec_front, self.rec_drive = [], []
+                self.rec_front, self.rec_drive, self.rec_out = [], [], []
             t0 = time.time()
             while time.time() - t0 < float(mc["max_s"]):
                 self.send(v, w)
@@ -323,7 +331,8 @@ class MarkerCheck(Node):
         with self.lock:
             rec = self.rec_front or []
             drive = self.rec_drive or []
-            self.rec_front = self.rec_drive = None
+            self.last_out = self.rec_out or []
+            self.rec_front = self.rec_drive = self.rec_out = None
         return rec, drive, why
 
     def run_cfg(self) -> dict:
@@ -342,7 +351,8 @@ class MarkerCheck(Node):
         run = {"kind": kind, "throttle": thr, "steer": steer, "why": why, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
                "start": None if start is None else [start.x, start.y], "vbat": info.get("vbat"),
                "autocal": info.get("autocal"), "samples": [[s.t, s.x, s.y] for s in rec],
-               "drive": [list(d) for d in drive], "cfg": self.run_cfg()}
+               "drive": [list(d) for d in drive], "output": list(self.last_out),
+               "cfg": self.run_cfg()}
         return analyze(run), save_run(self.out_dir(), run)
 
     def out_dir(self) -> Path:
