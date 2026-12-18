@@ -131,6 +131,45 @@ bash edge_ai/scripts/start_robot.sh logs     # ログ
 bash edge_ai/scripts/start_robot.sh stop
 ```
 
+`start_robot.sh` は、起動のたびにラズパイでイメージを作り直す（`--build`）。そのとき Docker Hub から ROS の土台を取る。
+
+### ラズパイでイメージを作れないとき: PC1 で作って送る（2026-12-18 から）
+
+ラズパイから Docker Hub の名前が引けないと、`start_robot.sh` が
+`lookup registry-1.docker.io ... server misbehaving` で止まる（2026-12-17 にあった。issue #215）。
+git pull はできても、イメージは古いまま動いてしまう。そのときは PC1 で作って送る（PC1 の Git Bash で）:
+
+```bash
+cd /c/ve-con/VE-con                                     # PC1 のリポジトリ
+bash edge_ai/scripts/send_robot_image.sh                # 作る → 送る → ラズパイで起動し直す
+bash edge_ai/scripts/send_robot_image.sh pi@192.168.1.50   # 名前で見つからないとき
+MODE=measure bash edge_ai/scripts/send_robot_image.sh   # 起動し直すとき measure で
+SKIP_BUILD=1 bash edge_ai/scripts/send_robot_image.sh   # 前に作ったファイルを、材料が変わっていてもそのまま送る
+```
+
+- 先に PC1 とラズパイの commit をそろえる（ラズパイで `git pull`）。ROS のプログラム（`ros2_ws`）はイメージに入っておらず、
+  ラズパイの git の中身で動くため。イメージの材料（`edge_ai/docker`）がちがうときは、スクリプトが止まって知らせる
+- 初めては数十分かかることがある（PC1 で arm64 をまねて作るため）。2回目からは変わったところだけ作り直す
+- ファイルは 50MB ずつに分けて送る。Wi-Fi が切れても、もう一度実行すれば続きから送る（材料の `edge_ai/docker` が前と同じなら作り直さないので、届いた分は送り直さない。作り直すときは `FORCE_BUILD=1`）
+- ラズパイでは `NO_BUILD=1 bash edge_ai/scripts/start_robot.sh` で起動する（作り直さない）。
+  あとで引数なしの `start_robot.sh` を実行すると、ラズパイで作り直そうとするので注意
+- 古いイメージはラズパイで `docker image prune` を実行すると消える
+
+### コアファイル（2026-12-18 から）
+
+プログラムが落ちると、落ちたときのメモリの中身がファイル（コアファイル）に残る。
+2026-12-17 は rplidar_node が 2〜3 秒ごとに落ち、ラズパイの `edge_ai/ros2_ws` の直下に `core.<番号>` が
+2063 個・5.7 GB たまった（issue #215）。
+
+- 今は `docker-compose.robot.yml` の `ulimits: core: 0` で作らないようにしてある
+- 前にできた分は残る。`start_robot.sh` が見つけると、個数・大きさと消すコマンドを表示する（自動では消さない）
+- 消すとき（ラズパイで。コンテナが作ったので sudo が要る）:
+  ```bash
+  cd ~/VE-con
+  sudo find edge_ai/ros2_ws -maxdepth 1 -type f -regex '.*/ros2_ws/core\(\.[0-9]+\)?' -print   # 先に確かめる
+  sudo find edge_ai/ros2_ws -maxdepth 1 -type f -regex '.*/ros2_ws/core\(\.[0-9]+\)?' -delete
+  ```
+
 ### 時計を合わせる（重要）
 
 ラズパイと PC1 の時計が 0.3 秒以上ずれると、Nav2 が「TF が古い / 未来」と言って動かない。
