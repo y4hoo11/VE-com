@@ -295,7 +295,7 @@ function AssignModal({ taskId, fromCreate }: { taskId: string; fromCreate?: bool
         </div>
       </div>
       <div className="space-y-2">
-        {list.map(({ v, ng, dist }) => (
+        {list.map(({ v, ng, moving, dist }) => (
           <label
             key={v.id}
             className={cx(
@@ -316,6 +316,7 @@ function AssignModal({ taskId, fromCreate }: { taskId: string; fromCreate?: bool
                 <Battery v={v} />
                 {v.online && dist != null && <span>出発地まで約 {dist.toFixed(1)} m</span>}
                 {v.status === 'CHARGING' && <span>充電を中断して出発します</span>}
+                {moving && <span>{moving}</span>}
               </div>
               {ng && <div className="mt-1 text-xs font-semibold text-red-600">割り当てできません：{ng}</div>}
             </div>

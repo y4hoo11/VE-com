@@ -1130,6 +1130,19 @@ export async function cancelTask(tid: string) {
   }
 }
 
+// 再発行の前に確かめる。文は取り消し（DISPATCH-188）にそろえる（DISPATCH-158）
+export function askReissue(tid: string) {
+  const t = task(tid);
+  if (!t) return;
+  openModal({
+    kind: 'confirm',
+    title: 'タスクの再発行',
+    body: `${t.no}「${t.title}」を再発行します。`,
+    ok: '再発行する',
+    onOk: () => reissueTask(tid),
+  });
+}
+
 // 再発行：失敗・取り消し済みのタスクと同じ中身の新しいタスクを、割り当て待ちで作る（DISPATCH-120）
 export async function reissueTask(tid: string) {
   const t = task(tid);
@@ -1142,7 +1155,7 @@ export async function reissueTask(tid: string) {
   }
 }
 
-// 割り当て候補（モーダルで使う）。選べない車両には理由を付ける（DISPATCH-189）。
+// 割り当て候補（モーダルで使う）。選べない車両には理由を付ける（DISPATCH-189）。地点へ移動中の車両には行き先を付ける（DISPATCH-159）。
 // おすすめは自動割り当て（DISPATCH-001）とそろえ、出発地からの直線距離が一番近い車両、同じなら電池の多い方（DISPATCH-160）
 export function candidates(tid: string) {
   const t = task(tid);
@@ -1152,14 +1165,16 @@ export function candidates(tid: string) {
     if (!v.online) ng = '通信断';
     else if (v.status === 'ERROR') ng = '異常停止中';
     else if (v.taskId) ng = 'ほかのタスクを担当中';
-    else if (v.mode === 'GOTO') ng = '移動中';
     else if ((v.battery ?? 0) < S.ops.battMin) ng = `電池が少ない（${S.ops.battMin}% 未満）`;
+    // タスクを持たずに地点へ移動している車両も、手動なら割り当てられる（DISPATCH-053）。移動中だと示して選ばせる（DISPATCH-159）
+    const moving = !v.taskId && v.mode === 'GOTO' ? (v.goal ? `移動中（${v.goal} へ）` : '移動中') : null;
     const dist = s ? Math.hypot(v.x - s.x, v.y - s.y) : null;
-    return { v, ng, dist };
+    return { v, ng, moving, dist };
   });
   const rec =
     list
-      .filter((c) => !c.ng)
+      // 移動中の車両は選べるが、自動割り当てと同じく勧めない（自動割り当ては作業中の車両を選ばない）
+      .filter((c) => !c.ng && !c.moving)
       .sort((a, b) => (a.dist ?? 0) - (b.dist ?? 0) || (b.v.battery ?? 0) - (a.v.battery ?? 0))[0]?.v.id ?? null;
   return { list, rec };
 }
