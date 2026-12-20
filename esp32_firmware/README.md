@@ -58,10 +58,29 @@ PCA9685 のどのチャンネルにサーボ・ESC を挿したかは `ch_steer`
 
 最初に必ず確認するもの: `steer_center_us`（まっすぐ）、`steer_invert`（左右）、`thr_invert`（前後）、`max_thr`（出力上限。最初は低く）、`imu_yaw_sign`（車を左に回したときにヨー角が増えるか）。
 
+### スロットルをそのまま出す（`thr`。2026-12-18 から）
+
+タイヤが回り始めるいちばん弱いスロットルを、前進・後退べつべつに探すときに使います。タイヤを床から浮かせてから:
+
+```
+> thr 93          スロットル 93‰ を 2 秒（+ が車の前進）
+> thr -87 3       スロットル -87‰（車の後退）を 3 秒（最長 5 秒）
+```
+
+ラズパイの速さの換算（`speed_model`・`min_throttle`）を通さずに、`$D` を 20 回/秒で送ります（ESP32 は `wd_ms` 300ms 指令が来ないと止まるため）。
+送る前に ESP32 のパラメータを読み、出るパルス幅・車の前進か後退か・それを決めるパラメータ・`max_thr` で切られるかを表示します。
+`y` か Enter で始まり、走っている間は ESP32 が実際に出しているスロットル（テレメトリ）を表示します。Enter か Ctrl+C ですぐ止まります。
+
+気をつけること: 実機は `thr_invert` = 1 なので、**車の前進は `esc_rev_us`**（1500 より小さいパルス）、**車の後退は `esc_fwd_us`**（1500 より大きいパルス）で決まります。
+パルス幅は `neutral ± (esc_deadband_us + |thr| × (幅 − esc_deadband_us) / 1000)`（`src/drive.cpp` の `Drive::thrToUs`。整数で切り捨て）。
+例（`esc_deadband_us` 40・`esc_fwd_us` 350・`esc_rev_us` 500・`max_thr` 200）: 前進 93‰ → 1418µs、後退 87‰ → 1566µs。
+後退は `esc_mode` 0 だと、ブレーキ（`brake_ms`）→ ニュートラル（`rev_arm_ms`）のあとに始まります。
+ラズパイ側の同じ計算は `edge_ai/ros2_ws/src/agv_main/agv_main/esc_pulse.py`。テストの表（`test_host/test_main.cpp` の `testPulseTable` と `agv_main/test/test_esc_pulse.py`）は同じにしてあります。
+
 ## テスト（PC 上でロジックだけ）
 
 ```bash
 bash test_host/run.sh      # g++ が必要（Windows なら WSL など）
 ```
 
-チェックサム付き通信・パラメータ・ESC の2度押し後退・加速制限をテストします。
+チェックサム付き通信・パラメータ・ESC の2度押し後退・加速制限・スロットル → パルス幅の表をテストします。

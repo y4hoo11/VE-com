@@ -31,8 +31,8 @@ export function readWaypoints(data: unknown): Waypoint[] {
   });
 }
 
-/** 地点名か別名で探す（前後の空白を取り、大文字・小文字は区別しない）。見つからなければ null */
-export function findWaypoint(list: readonly Waypoint[], name: string | null | undefined): Waypoint | null {
+/** 地点名か別名で探す（前後の空白を取り、大文字・小文字は区別しない）。見つからなければ null。画面の地点（名前と別名だけ要る）にも使う（MAP-090） */
+export function findWaypoint<W extends Pick<Waypoint, 'name' | 'aliases'>>(list: readonly W[], name: string | null | undefined): W | null {
   if (name == null) return null;
   const key = name.trim().toLowerCase();
   if (!key) return null;

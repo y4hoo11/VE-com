@@ -10,6 +10,7 @@ Wi-Fi が切れても PC1 が固まっても、ここで止まる。
 - 止まった状態が長く続いたら Web に「BLOCKED」と知らせる（障害物がどけば自動で再開）
 - 止まる距離には、LiDAR で測った「物までの距離が縮む速さ」（実際に近づく速さ）から計算した分も足す
   （余裕 + 速さ × 遅れ + 速さ² / (2 × ブレーキの減速)。速さの換算 gain_mps が外れていても効くように。2026-12-11 から）
+  止まる・減速を始める距離の式は guard_distances の 1 か所だけ。marker_check も同じ式で止める所を決める（2026-12-18 から）
 - 人が手で操縦しているとき（manual）だけ: 障害物で止まったあと、同じ向きにアクセルを creep_after_s 秒
   押し続けたら、ゆっくり（creep_speed）だけ進ませる（狭い所から抜け出すため。2026-12-09 から）。
   それでも物まで creep_min_distance を切ったら止める。Nav2 の自動運転では使わない
@@ -77,6 +78,27 @@ def corner_zone_hit(points: np.ndarray, steer: float, reverse: bool, front_offse
     return float(max(0.0, d[m].min())), int(turn)
 
 
+def guard_distances(p: dict, throttle: float, steer: float, approach: float) -> tuple[float, float, float]:
+    """安全ガードの「止まる距離」「減速を始める距離」[m]（車の前端（後退なら後端）から、進む先の物まで）。
+    p: SafetyGuard.params() と同じ形（stop_distance・slow_distance・speed_gain・curve_scale・approach_latency_s・brake_decel）。
+    approach: LiDAR で測った、物に近づく速さ [m/s]（0 なら足さない）。戻り値: (stop_d, slow_d, k_curve)
+    SafetyGuard.evaluate はこれで判断する。marker_check も同じ式で止める所を決める（測るときと運行で同じ決まりにする。2026-12-18 から）"""
+    stop0, slow0 = float(p["stop_distance"]), float(p["slow_distance"])
+    gain = float(p["speed_gain"])
+    # ハンドルを切るほど距離を短くする（小さく回るとき、横の壁まで「進む先」に入って止まりすぎるため）
+    k_curve = 1.0 - (1.0 - float(p["curve_scale"])) * abs(steer)
+    stop_d = (stop0 + gain * abs(throttle)) * k_curve
+    slow_d = (slow0 + gain * abs(throttle)) * k_curve
+    # 実際に近づく速さから、止まるのに要る距離（遅れの間に進む分 + ブレーキで止まるまでの分）を足す
+    if approach > 0.0:
+        need = stop0 * k_curve + approach * float(p["approach_latency_s"]) \
+            + approach * approach / (2.0 * max(0.1, float(p["brake_decel"])))
+        if need > stop_d:
+            slow_d = max(slow_d, need + (slow0 - stop0) * k_curve)
+            stop_d = need
+    return stop_d, slow_d, k_curve
+
+
 @dataclass
 class SafetyResult:
     steer: float
@@ -98,6 +120,8 @@ class SafetyGuard:
         self.stop_d = float(cfg.get("stop_distance", 0.22))
         self.speed_gain = float(cfg.get("speed_gain", 0.35))
         self.slow_d = float(cfg.get("slow_distance", 0.55))
+        # 減速を始める距離と止まる距離の差（設定の「障害物の距離」が届いても、この差は保つ。set_obstacle_distance）
+        self._slow_gap = max(0.0, self.slow_d - self.stop_d)
         self.escalate_s = float(cfg.get("block_escalate_s", 15))
         self.require_lidar = bool(cfg.get("require_lidar", True))
         self.lidar_timeout = float(cfg.get("lidar_timeout_s", 0.6))
@@ -137,6 +161,25 @@ class SafetyGuard:
         self._lidar_reported = False
         self._comm_reported = False
         self._last_moving_cmd = 0.0
+
+    def set_obstacle_distance(self, distance: float) -> None:
+        """運行管理システムの設定「障害物検知で減速・停止を始める距離」（SETTINGS-108）を効かせる。
+        止まる距離（stop_distance）をこの値にし、減速を始める距離（slow_distance）は、robot.yaml の2つの差を保って動かす
+        （robot.yaml が 0.45・1.2 なら、0.60 のとき 0.60・1.35）。速さに応じて足す分（speed_gain・近づく速さ）は今まで通り"""
+        self.stop_d = float(distance)
+        self.slow_d = self.stop_d + self._slow_gap
+
+    def params(self) -> dict:
+        """止まる・減速を始める距離の計算に使う、今の値（Web の設定で stop_distance が変わっていれば、変わったあとの値）。
+        agv/safety に載せて、marker_check が同じ計算をするのに使う（2026-12-18 から）"""
+        return {"stop_distance": self.stop_d, "slow_distance": self.slow_d, "speed_gain": self.speed_gain,
+                "curve_scale": self.curve_scale, "approach_latency_s": self.approach_latency,
+                "brake_decel": self.brake_decel, "approach_window_s": self.approach_window,
+                "half_length": self.half_length}
+
+    def distances(self, throttle: float, steer: float, approach: float) -> tuple[float, float, float]:
+        """今の値で、止まる距離・減速を始める距離を出す（evaluate もこれを使う）。戻り値: (stop_d, slow_d, k_curve)"""
+        return guard_distances(self.params(), throttle, steer, approach)
 
     def latch_estop(self, code: str, reason: str) -> None:
         self.estop_latched = True
@@ -262,17 +305,8 @@ class SafetyGuard:
         reverse = throttle < 0
         curv = math.tan(steer * self.max_steer) / self.wheelbase
         clearance = path_clearance(points, curv, self.half_width, self.half_length, reverse=reverse)
-        # ハンドルを切るほど距離を短くする（小さく回るとき、横の壁まで「進む先」に入って止まりすぎるため）
-        k_curve = 1.0 - (1.0 - self.curve_scale) * abs(steer)
-        stop_d = (self.stop_d + self.speed_gain * abs(throttle)) * k_curve
-        slow_d = (self.slow_d + self.speed_gain * abs(throttle)) * k_curve
-        # 実際に近づく速さから、止まるのに要る距離（遅れの間に進む分 + ブレーキで止まるまでの分）を足す
         appr = self.approach_speed(scan_time, clearance, -1 if reverse else 1)
-        if appr > 0.0:
-            need = self.stop_d * k_curve + appr * self.approach_latency + appr * appr / (2.0 * max(0.1, self.brake_decel))
-            if need > stop_d:
-                slow_d = max(slow_d, need + (self.slow_d - self.stop_d) * k_curve)
-                stop_d = need
+        stop_d, slow_d, k_curve = self.distances(throttle, steer, appr)
         side = "後方" if reverse else "前方"
         corner = corner_zone_hit(points, steer, reverse, self.half_length, self.body_half_width, self.corner_ahead,
                                  self.corner_side, self.corner_min_steer, self.corner_full_steer)
@@ -321,3 +355,25 @@ class SafetyGuard:
                 self._blocked_reported = False
         self.state = res.state
         return res
+
+
+def safety_publish_key(state: str, reason: str, throttle: float) -> tuple:
+    """agv/safety を知らせ直すかを決める値（safety_should_publish で前と比べる）。状態・理由の最初の語に加えて、
+    安全ガードがスロットルを変えている間（SLOW・CREEP）だけ、出すスロットル（0.001 の単位）も入れる。
+    減速中はスロットルが LiDAR のたびに変わるので、marker_check が各時点で実際に出したスロットルを知れるようにする。
+    ふだんの走行（CLEAR）では、Nav2 の指令でスロットルが細かく変わっても知らせ直さない（2026-12-18 から）"""
+    thr = round(float(throttle), 3) if state in (SLOW, CREEP) else None
+    return (state, reason.split(" ")[0] if reason else "", thr)
+
+
+THROTTLE_ONLY_MIN_S = 0.1   # スロットルだけが変わったときは、この秒数より短い間隔では知らせない
+
+
+def safety_should_publish(prev_key: tuple | None, prev_t: float, key: tuple, now: float, force: bool = False) -> bool:
+    """agv/safety を今知らせるか。状態・理由が変わったらすぐ。減速中にスロットルだけが変わったら 0.1 秒に 1 回まで。
+    何も変わらなければ 1 秒に 1 回"""
+    if force or prev_key is None or key[:2] != prev_key[:2]:
+        return True
+    if key != prev_key:
+        return now - prev_t >= THROTTLE_ONLY_MIN_S - 1e-6   # 時刻の引き算の丸めで 0.0999… になっても知らせる
+    return now - prev_t >= 1.0

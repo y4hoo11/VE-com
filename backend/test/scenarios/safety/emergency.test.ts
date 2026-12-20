@@ -35,7 +35,7 @@ async function operatorScreen(): Promise<{ operator: ApiClient; screen: Screen }
   return { operator, screen: await world.openScreen(operator) };
 }
 
-test('（今の動き）Web からの緊急停止は、車両に EMERGENCY_STOP を送り、手動操縦中ならその操縦を終わらせる', async () => {
+test('REMOTE-043 Web からの緊急停止は、車両に EMERGENCY_STOP を送り、手動操縦中ならその操縦を終わらせる', async () => {
   const id = 'S-estop-drive';
   await givenVehicle({ id });
   const driver = await world.api.loginAs('OPERATOR', '操縦する人');
@@ -219,7 +219,7 @@ test('（今の動き）覚えていない車両：原因の無い異常の記�
   expect(await setPose(screen, id)).toEqual(REFUSED_COMMAND);
 });
 
-test('（今の動き）覚えていない車両：10分より古い記録は使わない（分からなければ断る）', async () => {
+test('REMOTE-054 覚えていない車両で、直近10分の記録に異常が無く原因が分からないなら、現在地の設定も手動操縦も断る（10分より古い記録は使わない）', async () => {
   const id = 'S-restore-old';
   await givenVehicle({ id, status: VehicleStatus.ERROR });
   await givenErrorLog(id, LOOKBACK_MS / 60000 + 1, { code: 'LOCALIZATION_LOST' });

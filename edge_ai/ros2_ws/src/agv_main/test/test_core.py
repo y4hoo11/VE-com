@@ -99,6 +99,25 @@ class TestSafety(unittest.TestCase):
         self.assertEqual(self.ev(0.0, 0.3, np.array([[-0.3, 0.0]])).state, CLEAR)    # 後ろは関係ない
         self.assertEqual(self.ev(0.0, -0.3, np.array([[-0.4, 0.0]])).state, HOLD)    # 後退なら止まる
 
+    def test_obstacle_distance_from_settings(self):
+        """SETTINGS-108 設定の「障害物の距離」が 0.45 から 0.60 m に変わったら、障害物まで 0.60 m で止まる。
+        減速を始める距離は、robot.yaml の2つの差（0.45 と 1.2 なら 0.75 m）を保って 1.35 m にする"""
+        c = guard_cfg()
+        c.update({"stop_distance": 0.45, "slow_distance": 1.2, "speed_gain": 0.0, "approach_window_s": 0.0})
+        self.g = SafetyGuard(c)
+        front = 0.21                                         # 車の中心から前端まで
+        at = lambda d: np.array([[front + d, 0.0]])          # noqa: E731  前端から d [m] 先の物
+        self.assertEqual(self.ev(0.0, 0.3, at(0.55)).state, SLOW)      # 0.45 m のときは、0.55 m 先なら減速だけ
+        self.assertEqual(self.ev(0.0, 0.3, at(1.30)).state, CLEAR)
+
+        self.g.set_obstacle_distance(0.60)
+
+        self.assertEqual((self.g.stop_d, round(self.g.slow_d, 2)), (0.60, 1.35))
+        r = self.ev(0.0, 0.3, at(0.55))
+        self.assertEqual((r.state, r.throttle), (HOLD, 0.0))          # 0.60 m より近いので止まる
+        self.assertEqual(self.ev(0.0, 0.3, at(1.30)).state, SLOW)      # 1.35 m より近いので減速を始める
+        self.assertEqual(self.ev(0.0, 0.3, at(1.40)).state, CLEAR)
+
     def test_steering_corridor(self):
         side = np.array([[0.5, 0.35]])
         self.assertEqual(self.ev(0.0, 0.3, side).state, CLEAR)
@@ -269,7 +288,8 @@ class TestSafety(unittest.TestCase):
         self.assertAlmostEqual(abs(rev), ROBOT_DEFAULTS["safety"]["creep_throttle"], places=3)
 
     def test_creep_throttle_setting(self):
-        """creep_throttle を書けばその強さ、0 なら creep_speed から計算した強さで、ゆっくり進む"""
+        """creep_throttle を書けばその強さ、0 なら creep_speed から計算した強さで、ゆっくり進む
+        （ESP32 へ送るときは、いちばん弱いスロットル min_throttle より弱くしない。test_min_throttle.py）"""
         c = copy.deepcopy(ROBOT_DEFAULTS)
         c["safety"]["creep_throttle"] = 0.065
         self.assertAlmostEqual(RobotCore(c).guard.creep_thr, 0.065)

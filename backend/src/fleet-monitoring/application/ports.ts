@@ -41,7 +41,8 @@ export interface TelemetryChange {
   currentTheta?: number;
   /** 今のまま、届いた値を確かめずに使う（空なら変えない） */
   currentMapId?: unknown;
-  lastHeartbeat: Date;
+  /** 状態の入った定期報告のときだけ渡す（FLEET-083） */
+  lastHeartbeat?: Date;
 }
 
 /** 未登録の車両から定期報告が届いたときに作る項目（今のまま、届いた値を確かめずに使うものがある） */
@@ -137,6 +138,13 @@ export interface VehicleLogReader {
 export interface PendingMoveStore {
   set(vehicleId: string, pending: boolean): void;
   /** まだ分からない（PC1 の定期報告を受け取っていない）ときは null */
+  get(vehicleId: string): boolean | null;
+}
+
+/** 車両が一時停止中だと知らせてきているか（車両ごと。最後に届いた定期報告。今はメモリ。docs/architecture.md の 11.1 の表） */
+export interface PausedStore {
+  set(vehicleId: string, paused: boolean): void;
+  /** まだ分からない（一時停止かどうかを含む定期報告を受け取っていない）ときは null */
   get(vehicleId: string): boolean | null;
 }
 

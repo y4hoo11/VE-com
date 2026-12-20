@@ -13,10 +13,11 @@ if [ "${AGV_SKIP_BUILD:-0}" != "1" ]; then
 fi
 source install/setup.bash
 
-echo "[robot] 起動: AGV_ID=${AGV_ID:-AGV-01} LIDAR_DRIVER=${LIDAR_DRIVER:-rplidar_ros} CAMERA=${CAMERA:-true}"
+echo "[robot] 起動: AGV_ID=${AGV_ID:-AGV-01} LIDAR_DRIVER=${LIDAR_DRIVER:-rplidar_ros} CAMERA=${CAMERA:-true} MEASURE=${MEASURE:-false}"
 exec ros2 launch agv_main robot.launch.py \
   agv_id:="${AGV_ID:-AGV-01}" \
   lidar_driver:="${LIDAR_DRIVER:-rplidar_ros}" \
   lidar_port:="${LIDAR_PORT:-/dev/ttyUSB0}" \
   rplidar_executable:="${RPLIDAR_EXECUTABLE:-rplidar_node}" \
-  camera:="${CAMERA:-true}"
+  camera:="${CAMERA:-true}" \
+  measure:="${MEASURE:-false}"

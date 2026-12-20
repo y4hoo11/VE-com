@@ -9,7 +9,7 @@ const CAMS = [
   { key: 'camera2', label: 'USB カメラ' },
 ] as const;
 
-export function Camera({ v }: { v: Vehicle }) {
+export function Camera({ v, hideUrl }: { v: Vehicle; hideUrl?: boolean }) {
   const [pick, setPick] = useState<'camera' | 'camera2'>('camera');
   const [failed, setFailed] = useState(''); // 読み込めなかった URL（URL が変われば、もう一度試す）
   const cams = CAMS.filter((c) => v[c.key]);
@@ -53,7 +53,7 @@ export function Camera({ v }: { v: Vehicle }) {
           ))}
         </div>
       )}
-      {url && <div className="absolute bottom-2 left-3 max-w-[calc(100%-1.5rem)] truncate font-mono text-xs text-white/60">{url}</div>}
+            {url && !hideUrl && <div className="absolute bottom-2 left-3 max-w-[calc(100%-1.5rem)] truncate font-mono text-xs text-white/60">{url}</div>}
     </div>
   );
 }

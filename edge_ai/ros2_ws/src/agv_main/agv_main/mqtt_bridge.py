@@ -9,6 +9,7 @@ MQTT のトピックと JSON の形は前と同じ（docs/agv_protocol.md の 2-
     agv/config/map（retain）────────►  agv/map_config (String JSON, ラッチ) → mission_manager（使う地図。全車両共通）
     agv/config/waypoints/<地図名>（retain）► agv/waypoints_config (String JSON, ラッチ。全地図の最新をまとめる) → mission_manager（地点の一覧。MAP-053〜055）
     agv/config/markers/<地図名>（retain）──► agv/markers_config (String JSON, ラッチ。全地図の最新をまとめる) → marker_localizer（マーカーの位置。MAP-075・076）
+    agv/config/driving（retain）────►  agv/driving_config (String JSON, ラッチ) → speed_limit（最高速度）・serial_bridge / sim_robot（障害物の距離）。SETTINGS-064・108
     agv/{id}/telemetry ◄────────────── agv/state (mission_manager, 2Hz) + agv/robot_info (ラズパイ, 1Hz)
     agv/{id}/task      ◄────────────── agv/task_status (mission_manager)
     agv/{id}/emergency ◄────────────── agv/events (ラズパイ) + agv/mission_events (mission_manager)
@@ -31,11 +32,13 @@ from nav_msgs.msg import Path
 from rclpy.node import Node
 from std_msgs.msg import Bool, String
 
+from .driving_limits import parse_driving_limits
 from .ros_utils import EVENTS, LATCHED, declare_tree, json_msg, parse_json
 
 MAP_TOPIC = "agv/config/map"   # docs/agv_protocol.md 2-8
 WAYPOINTS_PREFIX = "agv/config/waypoints/"   # 地図ごとの地点の一覧（運行管理システムの mqttWaypointPublisher）
 MARKERS_PREFIX = "agv/config/markers/"       # 地図ごとのマーカーの位置の一覧（運行管理システムの mqttMarkerPublisher）
+DRIVING_TOPIC = "agv/config/driving"          # 最高速度・障害物の距離（運行管理システムの mqttDrivingLimitsPublisher。docs/agv_protocol.md 2-11）
 
 DEFAULTS = {
     "agv_id": "AGV-01",
@@ -74,6 +77,8 @@ class MqttBridge(Node):
         # 地図ごとの一覧は、すべての地図の最新を1つにまとめて出す（{"lists": [...]}。ros_utils.per_map_lists）
         self.pub_waypoints = self.create_publisher(String, "agv/waypoints_config", LATCHED)
         self.pub_markers = self.create_publisher(String, "agv/markers_config", LATCHED)
+        # 最高速度・障害物の距離もラッチで出す（ラズパイの serial_bridge があとから起動しても受け取れるように）
+        self.pub_driving = self.create_publisher(String, "agv/driving_config", LATCHED)
         self._latest_lists: dict[str, dict[str, dict]] = {"waypoints": {}, "markers": {}}
         self.create_subscription(String, "agv/state", lambda m: self._forward("telemetry", m), 10)
         self.create_subscription(String, "agv/robot_info", lambda m: self._forward("telemetry", m), 10)
@@ -115,6 +120,7 @@ class MqttBridge(Node):
         client.subscribe(MAP_TOPIC, 1)
         client.subscribe(WAYPOINTS_PREFIX + "+", 1)
         client.subscribe(MARKERS_PREFIX + "+", 1)
+        client.subscribe(DRIVING_TOPIC, 1)
         self.connected.set()
         self.mqtt_pub("online", {"online": True}, qos=1, retain=True)
         self.get_logger().info("MQTT 接続成功")
@@ -138,6 +144,14 @@ class MqttBridge(Node):
             if payload.get("mapId"):
                 self.get_logger().info(f"使う地図: {payload['mapId']}")
                 self.pub_map.publish(json_msg({"mapId": str(payload["mapId"])}))
+            return
+        if topic == DRIVING_TOPIC:   # 最高速度・障害物の距離（全車両共通・retain）
+            limits = parse_driving_limits(payload)
+            if limits is None:
+                self.get_logger().warn(f"最高速度・障害物の距離の形が違うので使いません: {payload}")
+                return
+            self.get_logger().info(f"最高速度 {limits.max_speed} m/s・障害物の距離 {limits.obstacle_distance} m を受け取りました")
+            self.pub_driving.publish(json_msg({"max_speed": limits.max_speed, "obstacle_distance": limits.obstacle_distance}))
             return
         for prefix, pub, what, key in ((WAYPOINTS_PREFIX, self.pub_waypoints, "地点", "waypoints"),
                                        (MARKERS_PREFIX, self.pub_markers, "マーカーの位置", "markers")):

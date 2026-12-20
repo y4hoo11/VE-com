@@ -3,7 +3,7 @@
 // 受け取る（HTTP の値を読んで形を確かめる）→ ユースケースを呼ぶ → イベントを送る → 出し方の関数で応答を作る。判断は持たない
 // （取り消しは cancelTaskHandler.ts、自動割り当ては autoDispatchHandlers.ts）
 import type { Request, Response } from 'express';
-import { DEFAULT_PRIORITY, TaskStatus } from '@ve-con/domain';
+import { DEFAULT_PRIORITY, TaskStatus, isTaskTitleTooLong } from '@ve-con/domain';
 import type { AssignTaskManually } from '../application/assignTaskManually';
 import type { CreateTask } from '../application/createTask';
 import type { DispatchEventPublisher } from '../application/events';
@@ -14,6 +14,7 @@ import type { UpdateTask } from '../application/updateTask';
 import { getStringParam } from '../../shared/httpParams';
 import { TASK_NOT_FOUND, presentAssignTaskManually, presentCreateTask, presentReissueTask, presentTaskList, presentUpdateTask, type HttpResponse } from './presenters';
 import { log } from '../log';
+import { TITLE_TOO_LONG_TEXT } from '../wording';
 import { httpFailure } from '../../shared/outbound/logEntries';
 
 export interface TaskHandlersDeps {
@@ -32,8 +33,10 @@ const parsePriority = (value: unknown): number => (typeof value === 'number' ? v
 
 const isTaskStatus = (s: string): s is TaskStatus => (Object.values(TaskStatus) as string[]).includes(s);
 
-const SCHEDULED_AT_INVALID = '予定日時 (scheduledAt) の形式が不正です';
-const AUTO_ASSIGN_INVALID = 'autoAssign は true か false です';
+// 断る文に技術の言葉（項目の名前）を入れない（DISPATCH-132）
+const TITLE_BLANK = 'タイトルを入力してください';
+const SCHEDULED_AT_INVALID = '予定日時を日時の形で入力してください';
+const AUTO_ASSIGN_INVALID = '自動割り当ての対象かどうかの値が正しくありません';
 const TASK_ID_REQUIRED = 'タスクIDは必須です';
 
 const send = (res: Response, { status, body }: HttpResponse) => res.status(status).json(body);
@@ -71,7 +74,8 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
       try {
         const { title, name, startLocation, targetLocation, priority, scheduledAt, autoAssign } = req.body ?? {};
         const taskTitle = getStringParam(title) || getStringParam(name);
-        if (!taskTitle) return res.status(400).json({ error: 'タスクタイトル (title) は必須です' });
+        // 空白だけのとき（DISPATCH-173。domain の decideNewTask が断る）と同じ文（DISPATCH-132）
+        if (!taskTitle) return res.status(400).json({ error: TITLE_BLANK });
         const parsedScheduledAt = scheduledAt ? new Date(String(scheduledAt)) : null;
         // 形式がおかしい予定日時を黙って「無し」にすると、自動割り当てですぐ走り出してしまうので断る
         if (parsedScheduledAt && Number.isNaN(parsedScheduledAt.getTime())) return res.status(400).json({ error: SCHEDULED_AT_INVALID });
@@ -86,6 +90,7 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
           autoAssign,
           // 作った人はログインしている人だけ（作った人を指定する項目は無い。DISPATCH-137）
           userId: req.user?.id,
+          actorName: req.user?.username,
         });
         if (result.kind === 'done') deps.events.publish(result.events);
         send(res, presentCreateTask(result));
@@ -124,6 +129,8 @@ export function makeTaskHandlers(deps: TaskHandlersDeps) {
         if (title !== undefined) {
           const t = getStringParam(title)?.trim();
           if (!t) return res.status(400).json({ error: 'タイトルを空にはできません' });
+          // 作るときと同じ上限（DISPATCH-133）
+          if (isTaskTitleTooLong(t)) return res.status(400).json({ error: TITLE_TOO_LONG_TEXT });
           content.title = t;
         }
         if (priority !== undefined) content.priority = parsePriority(priority);
