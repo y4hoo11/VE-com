@@ -160,6 +160,7 @@ MQTT と Socket.IO は、受信が入口、送信が出口と、両方に出て�
   | ログインの番号（後からのログインで前を無効にする） | `auth/outbound/inMemoryLoginSessions.ts` | 消える。次のリクエストのトークンを今のログインとして覚え直す |
   | 手動操縦の占有 | `remote-operation/outbound/inMemoryDriveSessions.ts` | 消える |
   | やりかけの移動（地点へ移動など） | `fleet-monitoring/outbound/inMemoryStores.ts` の `InMemoryPendingMoves`（`main/shared.ts` で1つ作り、安全と運行管理も読む） | 消える |
+  | 一時停止中か | `fleet-monitoring/outbound/inMemoryStores.ts` の `InMemoryPaused`（`main/shared.ts` で1つ作り、遠隔操作も読む） | 消える（次の定期報告で戻る） |
   | 進捗の前回の値（同じ内容を何度も書かないため） | `dispatch/application/taskProgress.ts` | 消える。次の進捗をもう一度書く |
   | 自動割り当ての待ちの理由 | `dispatch/inbound/autoDispatchScheduler.ts` | 消える。次の見回りで作り直す |
   | 受け取りが確かめられず割り当て待ちに戻したタスクと、戻した時刻（DISPATCH-028・029） | `dispatch/application/assignAck.ts` | 消える。そのあとその車両から届く進捗は、担当でない車両の進捗として無視し、開発者向けの記録に警告を残す（DISPATCH-076）。戻すかどうか（DISPATCH-027）は DB の履歴の時刻で決めるので、消えない |

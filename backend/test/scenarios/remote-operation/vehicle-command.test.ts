@@ -86,12 +86,10 @@ const DRIVING = '手動操縦中です。操縦をやめてから操作してく
 test.each([
   ['タスクXを実行中', 'run-goto', { task: TaskStatus.IN_PROGRESS }, { type: 'GOTO', target: 'Dock-B' }, HAS_TASK],
   ['タスクXを実行中', 'run-home', { task: TaskStatus.IN_PROGRESS }, { type: 'RETURN_HOME' }, HAS_TASK],
-  ['タスクXを実行中', 'run-pose', { task: TaskStatus.IN_PROGRESS }, { type: 'SET_POSE', x: 1.0, y: 2.0, theta: 0 }, HAS_TASK],
   ['タスクXが割り当て済み', 'assigned-home', { task: TaskStatus.ASSIGNED }, { type: 'RETURN_HOME' }, HAS_TASK],
-  ['手動操縦中', 'drive-pose', { driving: true }, { type: 'SET_POSE', x: 1.0, y: 2.0, theta: 0 }, DRIVING],
   ['手動操縦中', 'drive-goto', { driving: true }, { type: 'GOTO', target: 'Dock-B' }, DRIVING],
   ['手動操縦中で、タスクXも実行中', 'drive-run-home', { driving: true, task: TaskStatus.IN_PROGRESS }, { type: 'RETURN_HOME' }, DRIVING],
-] as const)('REMOTE-004 %s の車両への移動の命令（%s）は断り、何も送らず、記録も増やさない', async (_label, name, busy, data, error) => {
+] as const)('REMOTE-004 %s の車両への地点へ移動・ホームへ戻る（%s）は断り、何も送らず、記録も増やさない', async (_label, name, busy, data, error) => {
   const id = `C-busy-${name}`;
   const operator = await world.api.loginAs('OPERATOR');
   const screen = await world.openScreen(operator);
@@ -128,6 +126,52 @@ test.each([
   expect((await testDb().task.findUniqueOrThrow({ where: { id: `X-${id}` } })).status).toBe(busy.task);
   // 画面を閉じて手動操縦が終わると、割り当て待ちのタスクXが自動で割り当てられうるので、次のテストに持ち越さないよう消しておく
   await testDb().task.delete({ where: { id: `X-${id}` } });
+});
+
+const POSE = { x: 1, y: 2, theta: 0 };
+
+test.each([
+  ['タスクを実行中で、一時停止中', 'paused'],
+  ['タスクを実行中で、自己位置を見失っただけで異常停止中', 'lost'],
+  ['手動操縦中', 'driving'],
+] as const)('REMOTE-080 %s の車両には、現在地の設定を送り、車両の記録に残す', async (_label, how) => {
+  const id = `C-pose-${how}`;
+  await givenVehicle({ id, status: how === 'driving' ? VehicleStatus.IDLE : VehicleStatus.RUNNING });
+  if (how !== 'driving') await givenTask({ id: `T-${id}`, status: TaskStatus.IN_PROGRESS, assignedVehicleId: id });
+  const operator = await world.api.loginAs('OPERATOR');
+  const screen = await world.openScreen(operator);
+  if (how === 'driving') expect(await screen.emit('manual_drive_start', { vehicleId: id })).toEqual({ ok: true });
+  if (how === 'lost') {
+    await world.vehicles.emergency(id, { code: 'LOCALIZATION_LOST', reason: 'LOCALIZATION_LOST' });
+    await eventually(async () => expect((await testDb().vehicle.findUnique({ where: { id } }))?.status).toBe(VehicleStatus.ERROR));
+  }
+  if (how === 'paused') {
+    await world.vehicles.telemetry(id, { status: 'RUNNING', battery: 80, x: 0, y: 0, paused: true });
+    // 一時停止中だと覚えるまでは断られる（断っている間は何も送らない）
+    await eventually(async () => expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'SET_POSE', ...POSE })).toEqual({ ok: true }));
+  } else {
+    expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'SET_POSE', ...POSE })).toEqual({ ok: true });
+  }
+  expect(await world.vehicles.waitForCommand(id, (c) => c.action === 'SET_POSE')).toEqual({ action: 'SET_POSE', ...POSE });
+  await eventually(async () => {
+    const logs = await testDb().vehicleLog.findMany({ where: { vehicleId: id, message: { startsWith: '現在地を設定' } } });
+    expect(logs.map((l) => ({ level: l.logLevel, message: l.message }))).toEqual([
+      { level: LogLevel.INFO, message: `現在地を設定（x 1.00 / y 2.00 / 向き 0°）を指示しました（操作: ${operator.user!.username}）` },
+    ]);
+  });
+});
+
+test('REMOTE-081 タスクを実行中で走っている車両への現在地の設定は、断り、何も送らない', async () => {
+  const id = 'C-pose-running';
+  await givenVehicle({ id, status: VehicleStatus.RUNNING });
+  await givenTask({ id: `T-${id}`, status: TaskStatus.IN_PROGRESS, assignedVehicleId: id });
+  const tanaka = await world.api.loginAs('OPERATOR', 'tanaka');
+  const screen = await world.openScreen(tanaka);
+  const before = await testDb().vehicleLog.count({ where: { vehicleId: id } });
+  expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'SET_POSE', ...POSE })).toEqual({ ok: false, error: 'タスクを実行中です。先に一時停止してください' });
+  await world.flushCommands(tanaka);
+  expect(world.vehicles.commandsFor(id)).toEqual([]);
+  expect(await testDb().vehicleLog.count({ where: { vehicleId: id } })).toBe(before);
 });
 
 test.each([

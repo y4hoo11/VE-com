@@ -30,9 +30,9 @@ describe('命令を読む', () => {
 });
 
 describe('送ってよいか', () => {
-  const facts = (over: Partial<{ status: string | null; recoverable: boolean; latched: boolean; driving: boolean; tasks: number }> = {}) => {
-    const f = { status: 'IDLE' as string | null, recoverable: false, latched: false, driving: false, tasks: 0, ...over };
-    return { status: f.status, recoverable: async () => f.recoverable, latched: () => f.latched, isManualDriving: () => f.driving, activeTasks: async () => f.tasks };
+  const facts = (over: Partial<{ status: string | null; recoverable: boolean; latched: boolean; driving: boolean; paused: boolean; tasks: number }> = {}) => {
+    const f = { status: 'IDLE' as string | null, recoverable: false, latched: false, driving: false, paused: false, tasks: 0, ...over };
+    return { status: f.status, recoverable: async () => f.recoverable, latched: () => f.latched, isManualDriving: () => f.driving, paused: () => f.paused, activeTasks: async () => f.tasks };
   };
   const pause: VehicleCommand = { type: 'PAUSE' };
   const setPose: VehicleCommand = { type: 'SET_POSE', x: 0, y: 0, theta: 0 };
@@ -64,10 +64,21 @@ describe('送ってよいか', () => {
     expect(await decideVehicleCommand(setPose, facts({ status: 'ERROR', recoverable: true }))).toBeNull();
   });
 
-  test('移動の命令は、手動操縦中・タスクを実行中には送らない。ほかの命令は送れる', async () => {
+  test('REMOTE-004 地点へ移動・ホームへ戻るは、手動操縦中・タスクを実行中には送らない。ほかの命令は送れる', async () => {
     expect(await decideVehicleCommand({ type: 'RETURN_HOME' }, facts({ driving: true }))).toBe('MANUAL_DRIVING');
     expect(await decideVehicleCommand({ type: 'GOTO', target: 'X' }, facts({ tasks: 1 }))).toBe('VEHICLE_HAS_TASK');
+    expect(await decideVehicleCommand({ type: 'GOTO', target: 'X' }, facts({ tasks: 1, paused: true }))).toBe('VEHICLE_HAS_TASK');
     expect(await decideVehicleCommand(pause, facts({ driving: true, tasks: 1 }))).toBeNull();
     expect(await decideVehicleCommand(setPose, facts())).toBeNull();
+  });
+
+  test('REMOTE-080 現在地の設定は、手動操縦中でも、タスクの途中で一時停止中・自動で戻る異常で止まっているときも送る', async () => {
+    expect(await decideVehicleCommand(setPose, facts({ driving: true }))).toBeNull();
+    expect(await decideVehicleCommand(setPose, facts({ status: 'RUNNING', tasks: 1, paused: true }))).toBeNull();
+    expect(await decideVehicleCommand(setPose, facts({ status: 'ERROR', recoverable: true, tasks: 1 }))).toBeNull();
+  });
+
+  test('REMOTE-081 タスクの途中で走っている車両には、現在地の設定を送らない', async () => {
+    expect(await decideVehicleCommand(setPose, facts({ status: 'RUNNING', tasks: 1 }))).toBe('TASK_NOT_PAUSED');
   });
 });

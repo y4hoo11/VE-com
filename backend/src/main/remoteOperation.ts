@@ -13,7 +13,7 @@ import { RemoteVehicleLogWriter } from '../remote-operation/outbound/remoteVehic
 import { makeRemoteSocketHandlers } from '../remote-operation/inbound/socketHandlers';
 import { ManualDriveWatcher } from '../remote-operation/inbound/manualDriveWatcher';
 import { makeEventBus } from './eventBus';
-import { vehicleLogWriter } from './shared';
+import { pausedVehicles, vehicleLogWriter } from './shared';
 import { safety } from './safety';
 import type { RemoteMap } from '../remote-operation/application/ports';
 import { pauseWatch, pauseWatcher } from './remoteOperationPause';
@@ -49,7 +49,7 @@ function createRemoteOperation() {
     socketHandlers: (activeMap: RemoteMap) =>
       makeRemoteSocketHandlers({
         manualDrive,
-        sendCommand: makeSendVehicleCommand({ vehicles, emergency, map: activeMap, isManualDriving: manualDrive.isDriving, commands, vehicleLog, events }),
+        sendCommand: makeSendVehicleCommand({ vehicles, emergency, map: activeMap, isManualDriving: manualDrive.isDriving, isPaused: (id) => pausedVehicles.get(id) === true, commands, vehicleLog, events }),
       }),
     watcher: new ManualDriveWatcher(manualDrive),
     /** 一時停止が続いていないかの見回り（REMOTE-072。main/server.ts が始め、止める） */

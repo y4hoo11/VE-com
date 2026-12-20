@@ -36,6 +36,7 @@ export const COMMAND_REFUSALS: Record<CommandRefusal, string> = {
   VEHICLE_IN_EMERGENCY: '異常中の車両には送れません。先に緊急状態を解除してください',
   MANUAL_DRIVING: '手動操縦中です。操縦をやめてから操作してください',
   VEHICLE_HAS_TASK: 'タスクを実行中です。先にタスクを中止してください',
+  TASK_NOT_PAUSED: 'タスクを実行中です。先に一時停止してください',
 };
 
 export const DRIVE_NOT_DELIVERED = '車両との通信網につながっていないため、操縦の命令が車両に届いていません';

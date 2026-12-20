@@ -144,7 +144,10 @@ else
     rm -f "$TAR.tmp"
     die "イメージを作れませんでした（上のエラーを見る）" \
         "registry-1.docker.io で止まったときは、Docker から外につながっていない。ブラウザで https://hub.docker.com が開くか確かめる" \
-        "  ブラウザでは開けるのに失敗するときは、Docker Desktop を再起動してからもう一度（2026-12-18 に PC1 であった）" \
+        "  ブラウザでは開けるのに失敗するときは、Docker Desktop の記録に「evaluating PAC file」が出ていないか見る:" \
+        "    tail -20 \"\$LOCALAPPDATA/Docker/log/host/httpproxy.log\"" \
+        "  出ていれば、Docker Desktop の Settings → Resources → Proxies で Manual を選び、欄は空のまま Apply する" \
+        "  （届かないプロキシ設定ファイルを毎回読みに行き、待つ間に時間切れになる。2026-12-18 に PC1 であった。再起動では直らない）" \
         "apt-get で止まったときは、少し待ってから実行し直す（ほとんどはネットワークの一時的な失敗）"
   fi
   mv -f "$TAR.tmp" "$TAR"

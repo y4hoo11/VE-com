@@ -44,6 +44,7 @@ function world(initial: VehicleStatus | null = 'IDLE') {
   const events: FleetEvent[] = [];
   const logs: FleetLogEvent[] = [];
   const pending = new Map<string, boolean>();
+  const paused = new Map<string, boolean>();
   const testOnline = new Set<string>();
   const vehicles = {
     findStatus: async () => (trace.push('read'), current?.status ?? null),
@@ -58,6 +59,7 @@ function world(initial: VehicleStatus | null = 'IDLE') {
     uow,
     vehicles,
     pendingMoves: { set: (id: string, p: boolean) => void pending.set(id, p), get: (id: string) => pending.get(id) ?? null },
+    paused: { set: (id: string, p: boolean) => void paused.set(id, p), get: (id: string) => paused.get(id) ?? null },
     testOnline: { set: (id: string, on: boolean) => void (on ? testOnline.add(id) : testOnline.delete(id)), list: () => [...testOnline] },
     emergency: { forgetRecovered: () => void trace.push('forget'), hasLatched: (id: string) => latched.has(id), stoppedReported: () => void trace.push('stopped') },
     vehicleLog: {
@@ -70,7 +72,7 @@ function world(initial: VehicleStatus | null = 'IDLE') {
     events: { publish: (list: readonly FleetEvent[]) => list.forEach((e) => (trace.push(`event:${e.type}`), events.push(e))) },
     clock: { now: () => NOW },
   };
-  return { trace, deps, events, logs, pending, testOnline, upserts, vehicles, latched, get current() { return current; } };
+  return { trace, deps, events, logs, pending, paused, testOnline, upserts, vehicles, latched, get current() { return current; } };
 }
 
 describe('定期報告（receiveTelemetry）', () => {
@@ -95,6 +97,19 @@ describe('定期報告（receiveTelemetry）', () => {
     makeReceiveTelemetry(w.deps).arrived('A', { status: 'IDLE', taskId: null, goal: null, queued: 0 });
     expect(w.trace).toEqual(['forget']);
     expect(w.pending.get('A')).toBe(false);
+  });
+
+  test('一時停止中かを覚える。項目が無い報告では、前に覚えたものを変えない', () => {
+    const w = world('RUNNING');
+    const t = makeReceiveTelemetry(w.deps);
+    t.arrived('A', { status: 'RUNNING' });
+    expect(w.paused.get('A')).toBeUndefined();
+    t.arrived('A', { status: 'RUNNING', paused: true });
+    expect(w.paused.get('A')).toBe(true);
+    t.arrived('A', { status: 'RUNNING' });
+    expect(w.paused.get('A')).toBe(true);
+    t.arrived('A', { status: 'RUNNING', paused: false });
+    expect(w.paused.get('A')).toBe(false);
   });
 
   test('異常停止中が届いても原因は忘れない（緊急停止が届いたと安全に伝える。FLEET-037）。状態が変わらなければ知らせない', async () => {
