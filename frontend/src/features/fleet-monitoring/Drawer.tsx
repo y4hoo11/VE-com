@@ -4,7 +4,7 @@ import { ERR, PHASE, rosModeText, wpByName, type Vehicle } from '../../shared/st
 import { commandBlock, poseBlock } from './commandBlock';
 import {
   askCancel,
-  reissueTask,
+  askReissue,
   askClear,
   askHome,
   closeDrawer,
@@ -304,8 +304,8 @@ function TaskBody({ id }: { id: string }) {
           </Btn>
         )}
         {(t.status === 'FAILED' || t.status === 'CANCELLED') && (
-          <Btn size="sm" op onClick={() => void reissueTask(t.id)}>
-            再発行
+          <Btn size="sm" op onClick={() => askReissue(t.id)}>
+            再発行…
           </Btn>
         )}
       </div>

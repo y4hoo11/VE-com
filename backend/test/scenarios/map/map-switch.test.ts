@@ -4,7 +4,6 @@
 //
 // 書いていないもの：
 //   - MAP-089（失敗を管理者全員に知らせる）… まだ作っていない（@ready）
-//   - MAP-036（理由の無い知らせを日本語で残す）… まだ作り直していない（@ready）。今の動きは下の「（今の動き）」で固定する
 import { expect, test } from 'vitest';
 import { LogLevel } from '@prisma/client';
 import { eventually, givenVehicle, setupScenario, testDb } from '../../support';
@@ -83,9 +82,18 @@ test('MAP-014 未登録の車両から地図の切り替えの知らせが届い
   expect(await testDb().vehicle.findUnique({ where: { id: 'AGV-09' } })).toBeNull();
 });
 
-test('（今の動き）理由の付いていない知らせは、地図の名前と知らせの種類（英語のコード）を車両の記録に残す', async () => {
-  // MAP-036 で、知らせの種類を日本語で書くように作り直す。それまでの今の動きを固定する
+test.each([
+  ['保留', 'PENDING', 'お知らせ', LogLevel.INFO],
+  ['切り替え済み', 'CHANGED', 'お知らせ', LogLevel.INFO],
+  ['固定', 'LOCKED', '警告', LogLevel.WARN],
+  ['失敗', 'FAILED', '異常', LogLevel.ERROR],
+] as const)('MAP-036 理由の付いていない地図の切り替えの「%s」（%s）が届いたら、%s として「地図: warehouse_a への切り替え（%s）」を車両の記録に残す', async (label, state, _weight, level) => {
+  // Given AGV-01 は待機中である
   await background();
-  await world.vehicles.publish(AGV_01, 'map', { state: 'CHANGED', mapId: WAREHOUSE });
-  await eventually(async () => expect(await logsOf(AGV_01)).toEqual([{ level: LogLevel.INFO, message: '地図: 地図 warehouse_a: CHANGED' }]));
+
+  // When AGV-01 から、地図 warehouse_a への切り替えの「<知らせ>」が、理由なしで届く
+  await world.vehicles.publish(AGV_01, 'map', { state, mapId: WAREHOUSE });
+
+  // Then AGV-01 の記録に、<重さ> として「地図: warehouse_a への切り替え（<知らせ>）」が残る
+  await eventually(async () => expect(await logsOf(AGV_01)).toEqual([{ level, message: `地図: warehouse_a への切り替え（${label}）` }]));
 });

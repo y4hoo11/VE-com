@@ -5,6 +5,9 @@ import type { FleetLogEvent } from './application/ports';
 import type { VehicleRefusal } from './application/manageVehicles';
 import { VEHICLE_NAME_MAX } from '@ve-con/domain';
 
+/** 地図の切り替えの知らせの種類（docs/agv_protocol.md 2-8 の state）の呼び名。用語集・spec/map/active-map.feature の言葉 */
+const MAP_SWITCH_STATE_LABELS: Record<string, string> = { PENDING: '保留', CHANGED: '切り替え済み', LOCKED: '固定', FAILED: '失敗' };
+
 export function fleetLogEntry(event: FleetLogEvent): { level: 'INFO' | 'WARN' | 'ERROR'; message: string; details?: Record<string, unknown> } {
   switch (event.kind) {
     case 'BACK_ONLINE':
@@ -16,7 +19,8 @@ export function fleetLogEntry(event: FleetLogEvent): { level: 'INFO' | 'WARN' | 
     case 'KEPT_IN_EMERGENCY':
       return { level: 'WARN', message: `車両 ${event.vehicleName} は異常以外を知らせていますが、解除するまで異常停止中のままにします` };
     case 'MAP_SWITCH':
-      return { level: event.level, message: `地図: ${event.reason ?? `地図 ${event.mapId ?? ''}: ${event.state}`}`, details: event.details };
+      // 理由が無ければ、地図の名前と知らせの種類を日本語で書く（MAP-036）
+      return { level: event.level, message: `地図: ${event.reason ?? `${event.mapId ?? ''} への切り替え（${MAP_SWITCH_STATE_LABELS[event.state] ?? event.state}）`}`, details: event.details };
     case 'TEST_ONLINE':
       return { level: 'INFO', message: `【テスト】手動で${event.online ? 'オンライン' : 'オフライン'}にしました（操作: ${event.actorName}）` };
   }
