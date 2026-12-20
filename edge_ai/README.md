@@ -131,6 +131,51 @@ bash edge_ai/scripts/start_robot.sh logs     # ログ
 bash edge_ai/scripts/start_robot.sh stop
 ```
 
+`start_robot.sh` は、起動のたびにラズパイでイメージを作り直す（`--build`）。そのとき Docker Hub から ROS の土台を取る。
+
+### ラズパイでイメージを作れないとき: PC1 で作って送る（2026-12-18 から）
+
+ラズパイから Docker Hub の名前が引けないと、`start_robot.sh` が
+`lookup registry-1.docker.io ... server misbehaving` で止まる（2026-12-17 にあった。issue #215）。
+git pull はできても、イメージは古いまま動いてしまう。そのときは PC1 で作って送る（PC1 の Git Bash で）:
+
+```bash
+cd /c/ve-con/VE-con                                     # PC1 のリポジトリ
+bash edge_ai/scripts/send_robot_image.sh                # 作る → 送る → ラズパイで起動し直す
+bash edge_ai/scripts/send_robot_image.sh pi@192.168.1.50   # 名前で見つからないとき
+MODE=measure bash edge_ai/scripts/send_robot_image.sh   # 起動し直すとき measure で
+SKIP_BUILD=1 bash edge_ai/scripts/send_robot_image.sh   # 前に作ったファイルを、材料が変わっていてもそのまま送る
+```
+
+- 先に PC1 とラズパイの commit をそろえる（ラズパイで `git pull`）。ROS のプログラム（`ros2_ws`）はイメージに入っておらず、
+  ラズパイの git の中身で動くため。イメージの材料（`edge_ai/docker`）がちがうときは、スクリプトが止まって知らせる
+- 初めては数十分かかることがある（PC1 で arm64 をまねて作るため）。2回目からは変わったところだけ作り直す
+- ファイルは 50MB ずつに分けて送る。Wi-Fi が切れても、もう一度実行すれば続きから送る（材料の `edge_ai/docker` が前と同じなら作り直さないので、届いた分は送り直さない。作り直すときは `FORCE_BUILD=1`）
+- ラズパイでは `NO_BUILD=1 bash edge_ai/scripts/start_robot.sh` で起動する（作り直さない）。
+  あとで引数なしの `start_robot.sh` を実行すると、ラズパイで作り直そうとするので注意
+- 古いイメージはラズパイで `docker image prune` を実行すると消える
+- PC1 で `registry-1.docker.io` への接続が時間切れになるのに、ブラウザでは Docker Hub を開けるとき:
+  `%LOCALAPPDATA%\Docker\log\host\httpproxy.log` に `evaluating PAC file` と出ていないか見る。
+  出ていれば、Docker Desktop が、届かないプロキシ設定ファイル（2026-12-18 は `http://10.16.0.2/proxy.pac`）を
+  接続のたびに読みに行き、約21秒待つ間に接続が切れている。Settings → Resources → Proxies で Manual を選び、
+  欄は空のまま Apply する（再起動しなくても数分で効く）。Docker Desktop の再起動では直らない。
+  プロキシが本当に要るネットワークに移ったら、設定を戻す
+
+### コアファイル（2026-12-18 から）
+
+プログラムが落ちると、落ちたときのメモリの中身がファイル（コアファイル）に残る。
+2026-12-17 は rplidar_node が 2〜3 秒ごとに落ち、ラズパイの `edge_ai/ros2_ws` の直下に `core.<番号>` が
+2063 個・5.7 GB たまった（issue #215）。
+
+- 今は `docker-compose.robot.yml` の `ulimits: core: 0` で作らないようにしてある
+- 前にできた分は残る。`start_robot.sh` が見つけると、個数・大きさと消すコマンドを表示する（自動では消さない）
+- 消すとき（ラズパイで。コンテナが作ったので sudo が要る）:
+  ```bash
+  cd ~/VE-con
+  sudo find edge_ai/ros2_ws -maxdepth 1 -type f -regex '.*/ros2_ws/core\(\.[0-9]+\)?' -print   # 先に確かめる
+  sudo find edge_ai/ros2_ws -maxdepth 1 -type f -regex '.*/ros2_ws/core\(\.[0-9]+\)?' -delete
+  ```
+
 ### 時計を合わせる（重要）
 
 ラズパイと PC1 の時計が 0.3 秒以上ずれると、Nav2 が「TF が古い / 未来」と言って動かない。
@@ -154,13 +199,21 @@ bash edge_ai/scripts/start_robot.sh stop
 | 速度（スロットル→m/s） | `ros2 run teleop_twist_keyboard teleop_twist_keyboard` で一定速度で走らせ、進んだ距離 ÷ 時間を測る | `robot.yaml` の `speed_model.gain_mps` |
 | 最大舵角 | ハンドルいっぱいで円を描き、半径 R を測る → 舵角 = atan(0.257 / R) | `robot.yaml` の `vehicle.max_steer_deg` と `nav2_params.yaml` の `minimum_turning_radius` |
 | ステア中立・ESC | `ros2 run agv_main esp32_console`（serial_bridge を止めてから） | ESP32 の NVS（`save`） |
-| マーカー | `ros2 run agv_vision make_markers --size-mm 250` で印刷し、貼った位置を測る | `agv_vision/config/markers.yaml` |
+| タイヤが回り始めるスロットル | タイヤを浮かせて `esp32_console` の `thr 93`・`thr -87` など（出るパルス幅を見せてから、スロットルをそのまま送る。`esp32_firmware/README.md` の「スロットルをそのまま出す」） | `robot.yaml` の `speed_model.min_throttle` |
+| マーカー | `ros2 run agv_vision make_markers --size-mm 250` で印刷し、貼った位置を測る。位置は運行管理システムの地図の画面で登録すると、車両に届く | 地図の画面（届くまでは `agv_vision/config/markers/<地図名>.yaml`。今あるのは練習用・シミュレーター用の demo_map の見本だけ） |
 | カメラの歪み | `ros2 run agv_vision grab_frames` で撮って `ros2 run agv_vision calibrate_camera ...` | `agv_main/config/camera_calib.yaml` |
-| 地点 | 地図を変えたら `ros2 run agv_navigation check_waypoints` | `agv_navigation/config/waypoints.yaml` |
+| 地点 | 地図を変えたら `ros2 run agv_navigation check_waypoints`。運行管理システムの地図の画面で直した地点は、車両に届く | `agv_navigation/config/waypoints/<地図名>.yaml`（`demo_map.yaml` は練習用・シミュレーター用の見本） |
 
 `ros2 run` はコンテナの中で（ラズパイ: `docker exec -it agv_robot bash`、PC1: `docker exec -it ve_con_ros2 bash`）、
 先に `source /workspace/ros2_ws/install/setup.bash` してから。
 teleop で走らせるときは PC1 の Nav2 を止めておく（両方から /cmd_vel が来るとぶつかる）。安全ガードは teleop でも効く。
+
+走っている間、ラズパイの serial_bridge のログに、指令の速さ → スロットル → ESP32 へ送る ‰ → パルス幅 µs が出る（値が変わったときに 1 秒に 1 回まで。2026-12-18 から）。
+同じ値は `agv/robot_info` の `drive` にも入り、marker_check の記録（`output`）にも残る:
+
+```
+走る: 指令 0.050 m/s → 引き上げ 0.080 m/s → 換算 0.093 → 安全ガード後 0.093 → 下限後 0.093 → ESP32 へ +93‰ → 約 1418 µs（車の前進・esc_rev_us（thr_invert 1 のため、車の前進はこちら））
+```
 
 キーボードで動かすなら、どちらか（どちらも押している間だけ走る）:
 - **ウィンドウ（おすすめ）**: PC1 の `ve_con_ros2` コンテナで `ros2 run agv_main drive_window`。W + A の同時押しができる。Zenoh でラズパイにつながっていること（PC1 の Dockerfile に `python3-tk` が要る）

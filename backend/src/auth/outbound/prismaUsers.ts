@@ -1,5 +1,6 @@
 // auth/outbound/prismaUsers.ts
 // 利用者の読み書き（Users の実装。Prisma の users）。ユーザー名・メールアドレスの重複（DB の unique 制約）は duplicate で返す
+// 管理者を残す確かめ（AUTH-029）は、管理者の行を SELECT … FOR UPDATE でロックしたトランザクションの中で行う
 import { Prisma, Role, type PrismaClient } from '@prisma/client';
 import type { DuplicateField, PublicUser, UserChange, UserWriteResult, Users } from '../application/ports';
 
@@ -25,8 +26,10 @@ async function write(run: () => Promise<PublicUser>): Promise<UserWriteResult> {
   }
 }
 
+type Client = PrismaClient | Prisma.TransactionClient;
+
 export class PrismaUsers implements Users {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(private readonly prisma: Client) {}
 
   findCredentialsByUsername(username: string) {
     return this.prisma.user.findUnique({ where: { username }, select: CREDENTIAL_FIELDS });
@@ -70,5 +73,16 @@ export class PrismaUsers implements Users {
 
   async delete(id: string) {
     await this.prisma.user.delete({ where: { id } });
+  }
+
+  withAdminsLocked<T>(work: (users: Users) => Promise<T>): Promise<T> {
+    const run = async (tx: Prisma.TransactionClient) => {
+      // 管理者の行を、id の順にロックする（2つの操作が、互いの持つ行を待ち合って止まらないように）。
+      // 先の操作が管理者を削除・降格して確定するまで待つので、そのあとに読む管理者の数は、先の操作のあとの数になる
+      await tx.$queryRaw`SELECT id FROM users WHERE role = 'ADMIN' ORDER BY id FOR UPDATE`;
+      return work(new PrismaUsers(tx));
+    };
+    // 既定（接続を待つ 2 秒・全体 5 秒）より長くする。削除が重なってロックを待つ間に期限が来ると、断る文ではなく 500 になるため
+    return '$transaction' in this.prisma ? this.prisma.$transaction(run, { maxWait: 5000, timeout: 15000 }) : run(this.prisma);
   }
 }

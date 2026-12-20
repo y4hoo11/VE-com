@@ -1,7 +1,7 @@
 // どの画面にも出るもの：ヘッダー・異常のお知らせ帯・ポップオーバー・トースト
 import { useEffect, type MouseEvent } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { ERR, wpByName } from '../shared/store/data';
+import { countOpenTasksAt, ERR, wpByName } from '../shared/store/data';
 import {
   askClear,
   closePop,
@@ -205,7 +205,7 @@ function ConnPop() {
         {s.vehicles.map((v) => (
           <div key={v.id} className="flex items-center gap-2 py-0.5">
             <Dot ok={v.online && s.mqtt} /> {v.name}
-            <span className="ml-auto text-xs text-slate-500">{v.online && v.lastHb ? `最終受信 ${fmtT(v.lastHb)}` : 'データなし'}</span>
+            <span className="ml-auto text-xs text-slate-500">{v.lastHb ? `最終受信 ${fmtT(v.lastHb)}` : 'データなし'}</span>
           </div>
         ))}
       </div>
@@ -356,7 +356,7 @@ function WpPop({ name }: { name: string }) {
   const s = useStore();
   const w = wpByName(name);
   if (!w) return null;
-  const n = s.tasks.filter((t) => (t.start === name || t.target === name) && ['PENDING', 'ASSIGNED', 'IN_PROGRESS'].includes(t.status)).length;
+  const n = countOpenTasksAt(w, s.tasks);
   return (
     <div className="space-y-1.5">
       <div className="font-bold">

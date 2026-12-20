@@ -1,6 +1,6 @@
 // remote-operation/application/sendVehicleCommand.ts
 // 画面からの単発の命令（一時停止・再開、積み降ろし完了、地点へ移動、ホームへ戻る、現在地の設定）を車両に送る。
-// ルールは domain（packages/domain/src/remote-operation/vehicleCommand.ts）。送ったら記録に残す
+// ルールは domain（packages/domain/src/remote-operation/vehicleCommand.ts）。記録に残してから送る
 import { decideVehicleCommand, readVehicleCommand, type CommandRefusal } from '@ve-con/domain';
 import type { EmergencyRecovery, RemoteCommands, RemoteMap, RemoteVehicleLog, RemoteVehicles } from './ports';
 
@@ -17,6 +17,8 @@ export function makeSendVehicleCommand(deps: {
   emergency: EmergencyRecovery;
   map: RemoteMap;
   isManualDriving: (vehicleId: string) => boolean;
+  /** 車両が一時停止中だと知らせてきているか（車両の状態監視が定期報告から覚えたもの） */
+  isPaused: (vehicleId: string) => boolean;
   commands: RemoteCommands;
   vehicleLog: RemoteVehicleLog;
 }): SendVehicleCommand {
@@ -30,6 +32,7 @@ export function makeSendVehicleCommand(deps: {
       recoverable: () => deps.emergency.allowsRecovery(vehicleId),
       latched: () => deps.emergency.hasLatched(vehicleId),
       isManualDriving: () => deps.isManualDriving(vehicleId),
+      paused: () => deps.isPaused(vehicleId),
       activeTasks: () => deps.vehicles.countActiveTasks(vehicleId),
     });
     if (refusal) return { ok: false, refusal };
@@ -40,8 +43,10 @@ export function makeSendVehicleCommand(deps: {
       if (!deps.map.hasWaypoint(mapId, command.target)) return { ok: false, unknownWaypoint: { target: command.target, mapId } };
     }
 
-    deps.commands.send(vehicleId, command);
+    // 先に車両の記録に残してから送る。記録できなければ（例外）送らないので、もう一度送っても同じ命令が2回届かない（REMOTE-053）。
+    // 車両との通信網につながっていなくても、記録して送り、届いていないと返す（REMOTE-007）
     await deps.vehicleLog.record(vehicleId, { kind: 'COMMAND_SENT', command, actorName });
+    deps.commands.send(vehicleId, command);
     if (!deps.commands.isConnected()) return { ok: false, notDelivered: true };
     return { ok: true };
   };
