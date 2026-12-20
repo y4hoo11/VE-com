@@ -32,3 +32,4 @@ export * from './settings/settingItems.js';
 export * from './settings/validation.js';
 export * from './settings/operatingHours.js';
 export * from './settings/approvals.js';
+export * from './settings/keepout.js';

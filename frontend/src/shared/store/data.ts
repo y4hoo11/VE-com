@@ -2,7 +2,7 @@
 // 型・状態名は backend/prisma/schema.prisma と docs/agv_protocol.md に合わせてある。
 // バックエンドから届くデータは store.ts でこの形に変換する。
 
-import { SETTING_ITEMS as DOMAIN_SETTING_ITEMS, SETTING_KEYS, type SettingKey } from '@ve-con/domain';
+import { changeRank, parseKeepout, SETTING_ITEMS as DOMAIN_SETTING_ITEMS, SETTING_KEYS, type KeepoutRect, type SettingKey } from '@ve-con/domain';
 import { MAP_IDS } from './map';
 
 export type VStatus = 'IDLE' | 'RUNNING' | 'CHARGING' | 'ERROR' | 'OFFLINE';
@@ -214,12 +214,15 @@ export type SettingItem = { key: SettingKey; label: string; rank: Rank; scope: s
   | { type: 'number'; unit: string; deltaUnit?: string; min: number; max: number; digits?: number; step: number; hardLimit?: boolean }
   | { type: 'text'; placeholder: string }
   | { type: 'select'; options: string[] }
+  | { type: 'keepout' }
 );
 
 type ScreenPart = { scope: string } & (
   | { type: 'number'; unit: string; deltaUnit?: string; step: number; hardLimit?: boolean }
   | { type: 'text'; placeholder: string }
   | { type: 'select'; options: string[] }
+  // 使用する地図の上で四角を描いて選ぶ（features/settings/KeepoutInput.tsx。SETTINGS-113・114）
+  | { type: 'keepout' }
 );
 
 const SCREEN_PARTS: Record<SettingKey, ScreenPart> = {
@@ -232,7 +235,7 @@ const SCREEN_PARTS: Record<SettingKey, ScreenPart> = {
   // m/s。車両の自律走行の速さにそろえた（spec/settings/setting-values.feature の冒頭。前は km/h）
   maxSpeed: { scope: '全車両', type: 'number', unit: 'm/s', step: 0.01, hardLimit: true },
   obstacle: { scope: '全車両', type: 'number', unit: 'm', step: 0.05 },
-  keepout: { scope: '全車両', type: 'text', placeholder: '追加・削除するエリアと、その範囲' },
+  keepout: { scope: '全車両', type: 'keepout' },
   // 変更が適用されると全車両の地図が切り替わる（走行中の車両は止まってから。docs/agv_protocol.md 2-8）
   map: { scope: '全車両', type: 'select', options: MAP_IDS },
   autoDispatch: { scope: '全車両', type: 'select', options: ['OFF', 'ON'] },
@@ -250,8 +253,32 @@ export const SETTING_ITEMS: SettingItem[] = SETTING_KEYS.map((key): SettingItem 
 export const settingItem = (key: string) => SETTING_ITEMS.find((i) => i.key === key);
 export const fmtSetting = (key: string, v: string | null | undefined) => {
   const i = settingItem(key);
-  return v == null ? '—' : i?.type === 'number' ? `${v} ${i.unit}` : v;
+  return v == null ? '—' : i?.type === 'number' ? `${v} ${i.unit}` : i?.type === 'keepout' ? fmtKeepout(v) : v;
 };
+
+/** 立入禁止エリアの四角1つを文にする（例：x 2〜4・y 0〜1） */
+export const fmtRect = (r: KeepoutRect) => `x ${r.x1}〜${r.x2}・y ${r.y1}〜${r.y2}`;
+
+/** 立入禁止エリアの値を文にする（例：warehouse_a：x 2〜4・y 0〜1、x 5〜6・y 0〜1）。前の作りの自由文は、そのまま示す */
+export function fmtKeepout(v: string): string {
+  const areas = parseKeepout(v);
+  if (!areas) return v;
+  const maps = Object.entries(areas).filter(([, rects]) => rects.length);
+  return maps.length ? maps.map(([mapId, rects]) => `${mapId}：${rects.map(fmtRect).join('、')}`).join(' ／ ') : '未設定';
+}
+
+/**
+ * その変更の危険度（運行管理システムと同じ changeRank。SETTINGS-065）。立入禁止エリアは中身で決まり、足すだけなら L2、消すものがあれば L3（SETTINGS-113・114）。
+ * まだ何も入れていないときは、その項目のいちばん低い危険度（立入禁止エリアは L2）
+ */
+export function rankOf(item: SettingItem, cur: string, value: string): Rank {
+  const v = value.trim();
+  if (!v) return lowestRank(item);
+  return changeRank(item.key, cur, v);
+}
+
+/** 項目のいちばん低い危険度（立入禁止エリアは足すだけなら L2 なので、管理者は直接の変更ができる。SETTINGS-113） */
+export const lowestRank = (item: SettingItem): Rank => (item.type === 'keepout' ? 2 : item.rank);
 
 /** 申請の理由・効果・安全のルール案、不承認の理由、承認に添える言葉の長さの上限（運行管理システムと同じ。前後の空白は数えない） */
 export const CHANGE_TEXT_MAX = 500;

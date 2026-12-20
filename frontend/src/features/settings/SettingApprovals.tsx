@@ -1,24 +1,28 @@
 // 申請の承認（管理者）：L1〜L3 の設定項目と申請の一覧、承認・不承認、サイン付きの変更、変更の記録
 //   /settings/approvals              … 一覧（承認された項目には「変更待ち」の印）
 //   /settings/approvals/<申請ID>      … 申請の確認（承認・不承認）。承認がそろい、自分も承認していれば変更画面
-//   /settings/approvals/direct-<項目> … 申請なしの変更（管理者・L1/L2 のみ）
+//   /settings/approvals/direct-<項目> … 申請なしの変更（管理者・L1/L2 のみ。立入禁止エリアは足すだけなら L2 なので変えられる。SETTINGS-113）
 import { useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
-import { approvalsOf, fmtSetting, isOpenReq, needApprovals, RANKS, SETTING_ITEMS, settingItem, TEXT_LIMIT_HINT, type ChangeRequest, type SettingItem } from '../../shared/store/data';
+import { canChangeDirectly } from '@ve-con/domain';
+import { approvalsOf, fmtSetting, isOpenReq, lowestRank, needApprovals, RANKS, rankOf, SETTING_ITEMS, settingItem, TEXT_LIMIT_HINT, type ChangeRequest, type SettingItem } from '../../shared/store/data';
 import { valueError } from '../../shared/store/settingValue';
 import { applyRequest, demoApproveAs, directChange, nav, reviewRequest, useStore } from '../../shared/store/store';
 import { Btn, Card, FormRow, inputCls, PersonIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput } from '../../shared/ui/ui';
 import { cx, fmtDT } from '../../shared/ui/uiUtils';
+import { KeepoutInput } from './KeepoutInput';
 
 const LIST = '/settings/approvals';
 const openFor = (reqs: ChangeRequest[], key: string) => reqs.find((r) => r.key === key && isOpenReq(r));
+/** 運行管理システムが L3 の直接の変更を断るときと同じ文（backend の settings/wording.ts の NEEDS_APPROVAL） */
+const NEEDS_APPROVAL = 'L3 の項目は、管理者でも申請と2人の承認が必要です';
 
 export function SettingApprovals() {
   const s = useStore();
   const { rid } = useParams();
   if (rid?.startsWith('direct-')) {
     const item = settingItem(rid.slice('direct-'.length));
-    if (!item || item.rank > 2) return <NotFound text="L3 の項目は申請が必要です。" />;
+    if (!item || !canChangeDirectly({ rank: lowestRank(item) })) return <NotFound text="L3 の項目は申請が必要です。" />;
     return <ChangeView key={rid} item={item} />;
   }
   if (rid) {
@@ -106,7 +110,7 @@ function ApprovalList() {
                       <Btn size="sm" variant={toChange ? 'pri' : 'default'} onClick={() => nav(`${LIST}/${r.id}`)}>
                         {toChange ? '変更する' : '申請を見る'}
                       </Btn>
-                    ) : item.rank <= 2 ? (
+                    ) : canChangeDirectly({ rank: lowestRank(item) }) ? (
                       <Btn size="sm" onClick={() => nav(`${LIST}/direct-${item.key}`)}>
                         変更
                       </Btn>
@@ -181,6 +185,7 @@ function ApprovalList() {
 // 申請の確認：承認・不承認
 // ---------------------------------------------------------------
 function RequestDetail({ r, item }: { r: ChangeRequest; item: SettingItem }) {
+  const s = useStore();
   const box = 'rounded-lg bg-slate-50 px-3 py-2 text-sm whitespace-pre-wrap dark:bg-slate-800';
   return (
     <>
@@ -191,7 +196,7 @@ function RequestDetail({ r, item }: { r: ChangeRequest; item: SettingItem }) {
         </div>
       </FormRow>
       <FormRow label={item.type === 'number' ? '数値' : '変更内容'} >
-        <ValueInput item={item} cur={r.cur} value={r.value} readOnly />
+        {item.type === 'keepout' ? <KeepoutInput cur={r.cur} mapId={s.values.map} value={r.value} readOnly /> : <ValueInput item={item} cur={r.cur} value={r.value} readOnly />}
       </FormRow>
       <FormRow label="理由">
         <div className={box}>{r.reason}</div>
@@ -319,7 +324,9 @@ function ChangeView({ item, req }: { item: SettingItem; req?: ChangeRequest }) {
   const [busy, setBusy] = useState(false);
   const open = !req ? openFor(s.requests, item.key) : undefined;
   const newValue = req ? req.value : value;
-  const err = req ? null : valueError(item.key, value, s.values);
+  // 危険度は中身で決まることがある（立入禁止エリアを消すなら L3 で、直接は変えられない。SETTINGS-113）。承認された申請は、申請に残した危険度
+  const rank = req ? req.rank : rankOf(item, cur, value);
+  const err = req ? null : (valueError(item.key, value, s.values) ?? (canChangeDirectly({ rank }) ? null : NEEDS_APPROVAL));
   // パスワードは前後の空白も含めてそのまま送る（合うかは運行管理システムが確かめる）
   const signedOk = sign !== '';
   const now = new Date();
@@ -348,7 +355,7 @@ function ChangeView({ item, req }: { item: SettingItem; req?: ChangeRequest }) {
             <span className="text-xs font-normal text-slate-500">{req ? '承認された申請の内容で変更します。サインすると反映されます。' : '申請なしで変更します（管理者のみ・L1/L2）。サインすると反映されます。'}</span>
           </>
         }
-        right={<RankBadge rank={item.rank} />}
+        right={<RankBadge rank={rank} />}
       >
         <div className="px-5">
           {req ? (
@@ -362,8 +369,9 @@ function ChangeView({ item, req }: { item: SettingItem; req?: ChangeRequest }) {
                 </div>
               </FormRow>
               <FormRow label={item.type === 'number' ? '数値' : '変更内容'} required>
-                <ValueInput item={item} cur={cur} value={value} onChange={setValue} />
+                {item.type === 'keepout' ? <KeepoutInput cur={cur} mapId={s.values.map} value={value} onChange={setValue} /> : <ValueInput item={item} cur={cur} value={value} onChange={setValue} />}
               </FormRow>
+              {!req && item.type === 'keepout' && err && value.trim() !== '' && <div className="mt-1 text-sm text-red-600 dark:text-red-400">{err}</div>}
               <FormRow label="変更の理由" hint="任意">
                 <textarea rows={2} className={cx(inputCls, 'block resize-none rounded-lg px-3 py-2')} placeholder="例：繁忙期のため" value={reason} onChange={(e) => setReason(e.target.value)} />
               </FormRow>
@@ -407,7 +415,7 @@ function ChangeView({ item, req }: { item: SettingItem; req?: ChangeRequest }) {
           </Btn>
         </div>
       </Card>
-      <SidePanel r={req} rank={item.rank} direct={!req} />
+      <SidePanel r={req} rank={rank} direct={!req} />
       <div className="col-span-2">
         <RankLegend />
       </div>

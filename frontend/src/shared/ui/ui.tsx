@@ -204,7 +204,7 @@ export function FormRow({ label, hint, required, children }: { label: string; hi
   );
 }
 
-/** 「現在の値 → 希望する値」。readOnly のときは希望する値も表示だけ */
+/** 「現在の値 → 希望する値」。readOnly のときは希望する値も表示だけ。立入禁止エリアは features/settings/KeepoutInput.tsx を使う */
 export function ValueInput({ item, cur, value, onChange, readOnly }: { item: SettingItem; cur: string; value: string; onChange?: (v: string) => void; readOnly?: boolean }) {
   const box = 'rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 gray:bg-slate-50 gray:text-slate-800';
   const newBox = 'rounded-lg border-2 border-blue-500 bg-white px-3 py-1.5 text-sm font-bold dark:bg-slate-900';
@@ -232,7 +232,7 @@ export function ValueInput({ item, cur, value, onChange, readOnly }: { item: Set
                 ))}
             </select>
           ) : (
-            <input className={cx(inputCls, 'py-2')} placeholder={item.placeholder} value={value} onChange={(e) => set(e.target.value)} />
+            <input className={cx(inputCls, 'py-2')} placeholder={item.type === 'text' ? item.placeholder : undefined} value={value} onChange={(e) => set(e.target.value)} />
           )}
         </label>
       </div>

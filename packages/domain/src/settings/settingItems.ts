@@ -34,6 +34,7 @@ export const SETTING_ITEMS = {
   // m/s。車両の自律走行の速さ（VCTRL-060）にそろえた（spec/settings/setting-values.feature の冒頭。前は km/h で既定 5・範囲 1〜6）
   maxSpeed: { label: '最高速度', rank: 3, def: '0.40', num: { min: 0.12, max: 0.5, digits: 2 } },
   obstacle: { label: '障害物検知で減速・停止を始める距離', rank: 3, def: '0.45', num: { min: 0.2, max: 2 } },
+  // 値は地図ごとの四角の一覧（形は settings/keepout.ts）。rank は消すときの危険度で、足すだけなら L2（approvals.ts の changeRank。SETTINGS-113・114）
   keepout: { label: '立入禁止エリアの追加・削除', rank: 3, def: '未設定' },
   // 変更すると全車両の地図が切り替わる（backend の map が配る。車両は止まってから切り替える）
   map: { label: '使用する地図の切り替え', rank: 2, def: DEFAULT_MAP_ID },
