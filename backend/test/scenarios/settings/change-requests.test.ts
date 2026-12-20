@@ -5,7 +5,7 @@
 // シナリオの日時（2026-12-03 11:00 など）は、テストでは今の時刻を使い、操作の前後に挟まれていることと、回答の順を確かめる。
 //
 // 画面だけが決めること（SETTINGS-084 の申請を始められないこと・098 の確かめ・099 の自分の申請の見分け）は、frontend のテストが確かめる。
-// 書いていないもの（@ready のまま）：SETTINGS-113・114（立入禁止エリア。仕様を組み直してから）
+// 立入禁止エリア（SETTINGS-113・114）の画面の操作（地図の上で四角を描く・今あるエリアを選ぶ）は、frontend のテストが確かめる。
 import { expect, test, vi } from 'vitest';
 import { ChangeRequestStatus, ReviewDecision, type Prisma } from '@prisma/client';
 import { givenSetting, givenTask, givenVehicle, setupScenario, testDb, TEST_PASSWORD, type ApiClient, type ApiResponse, type RoleName } from '../../support';
@@ -1314,4 +1314,142 @@ test('SETTINGS-100 今の設定の値には、項目ごとに、最後に変え�
   between(new Date(res.body.changes.logRetention.at), before, after);
   // 一度も変えていない項目には、変えた人も日時も無い
   expect(res.body.changes.battWarn).toBeUndefined();
+});
+
+// =====================================================================
+// 立入禁止エリア：足すのは L2、消すのは L3（SETTINGS-113・114）。値は地図ごとの四角の一覧（packages/domain の settings/keepout.ts）
+// =====================================================================
+
+const KEEPOUT_DB_KEY = 'map.keepout_zones';
+type Rect = { x1: number; y1: number; x2: number; y2: number };
+const AREA_2_4 = { x1: 2, y1: 0, x2: 4, y2: 1 }; // x 2〜4・y 0〜1
+const AREA_5_6 = { x1: 5, y1: 0, x2: 6, y2: 1 }; // x 5〜6・y 0〜1
+/** warehouse_a の立入禁止エリアの値（地図・四角の並びは、運行管理システムが保存するときの形） */
+const keepoutOf = (...rects: Rect[]) => (rects.length ? JSON.stringify({ warehouse_a: rects }) : '未設定');
+
+/** 使用する地図は warehouse_a で、立入禁止エリア（x 2〜4・y 0〜1）がある */
+async function givenKeepoutOnWarehouseA() {
+  await givenSetting('map.active', 'warehouse_a');
+  await givenSetting(KEEPOUT_DB_KEY, keepoutOf(AREA_2_4));
+}
+
+const keepoutNow = async (as: ApiClient) => (await as.get<{ values: Record<string, string> }>('/settings')).body.values.keepout;
+
+test.each([
+  {
+    label: '地図の上で選んだ範囲（x 5〜6・y 0〜1）を足す',
+    value: keepoutOf(AREA_2_4, AREA_5_6),
+    left: keepoutOf(AREA_2_4, AREA_5_6),
+    refused: null,
+  },
+  {
+    label: '立入禁止エリア（x 2〜4・y 0〜1）を消す',
+    value: keepoutOf(),
+    left: keepoutOf(AREA_2_4),
+    refused: 'L3 の項目は、管理者でも申請と2人の承認が必要です',
+  },
+  {
+    label: '範囲（x 5〜6・y 0〜1）を足し、立入禁止エリア（x 2〜4・y 0〜1）を消す（混ざっていたら消す側）',
+    value: keepoutOf(AREA_5_6),
+    left: keepoutOf(AREA_2_4),
+    refused: 'L3 の項目は、管理者でも申請と2人の承認が必要です',
+  },
+] as const)('SETTINGS-113 管理者が warehouse_a の立入禁止エリアを直接変える：$label', async ({ value, left, refused }) => {
+  const p = await background();
+  await givenKeepoutOnWarehouseA();
+  const count = await requestCount();
+
+  const res = await p.kanri_a.post('/settings/direct', { key: 'keepout', value, reason: '通路の工事', signature: TEST_PASSWORD });
+
+  if (refused) {
+    expectError(res, 403, refused);
+    // 申請も記録も増えない
+    expect(await requestCount()).toBe(count);
+  } else {
+    expect(res.status).toBe(201);
+    // 変更済みの申請が1つ記録され、直接の変更の印が付く。足すだけなので L2 として残す
+    const records = await testDb().settingChangeRequest.findMany();
+    expect(records.map((r) => ({ key: r.settingKey, status: r.status, direct: r.direct, rank: r.rank, reason: r.reason, before: r.currentValue, after: r.appliedValue }))).toEqual([
+      { key: 'keepout', status: ChangeRequestStatus.APPLIED, direct: true, rank: 2, reason: '通路の工事', before: keepoutOf(AREA_2_4), after: value },
+    ]);
+  }
+  // warehouse_a の立入禁止エリア
+  expect(await keepoutNow(p.etsuran)).toBe(left);
+});
+
+test.each([
+  {
+    label: '地図の上で選んだ範囲（x 5〜6・y 0〜1）を足す申請は、理由と効果で申請でき、管理者Aの承認だけで',
+    value: keepoutOf(AREA_2_4, AREA_5_6),
+    body: { reason: '通路の工事', effect: '工事の場所に車両が入らない' },
+    rank: 2,
+    approvers: ['kanri_a'],
+  },
+  {
+    label: '立入禁止エリア（x 2〜4・y 0〜1）を消す申請は、理由・効果・安全のルール案と誓約の3項目への同意で申請でき、管理者Aと管理者Bの承認で',
+    value: keepoutOf(),
+    body: { reason: '工事が終わった', effect: '通路をまた通れる', safetyRule: '消した日は、通路の前で人が見守る', pledges: PLEDGES },
+    rank: 3,
+    approvers: ['kanri_a', 'kanri_b'],
+  },
+] as const)('SETTINGS-114 $label変更待ちにする', async ({ value, body, rank, approvers }) => {
+  const p = await background();
+  await givenKeepoutOnWarehouseA();
+
+  const res = await p.ope_a.post<{ id: string }>('/change-requests', { key: 'keepout', value, ...body });
+  expect(res.status).toBe(201);
+  const id = res.body.id;
+  const created = await loadRequest(id);
+  expect({ status: created.status, rank: created.rank, before: created.currentValue, requested: created.requestedValue }).toEqual({
+    status: ChangeRequestStatus.PENDING,
+    rank,
+    before: keepoutOf(AREA_2_4),
+    requested: value,
+  });
+
+  // 1人目の承認。L3 ならまだ承認待ち
+  expect((await review(p[approvers[0]], id, 'APPROVE')).status).toBe(200);
+  if (approvers.length === 2) {
+    expect((await loadRequest(id)).status).toBe(ChangeRequestStatus.PENDING);
+    expect((await review(p[approvers[1]], id, 'APPROVE')).status).toBe(200);
+  }
+
+  expect((await loadRequest(id)).status).toBe(ChangeRequestStatus.APPROVED);
+  // 反映するまでは、立入禁止エリアは変わらない
+  expect(await keepoutNow(p.etsuran)).toBe(keepoutOf(AREA_2_4));
+});
+
+test.each([
+  { label: '消す申請に、安全のルール案が無い', value: keepoutOf(), body: { reason: '工事が終わった', effect: '通路をまた通れる' }, error: '安全に関するルール案を入力してください' },
+  { label: '足して消す申請に、誓約が無い', value: keepoutOf(AREA_5_6), body: { reason: '工事の場所が変わった', effect: '新しい工事の場所に入らない', safetyRule: '入れ替える間は手で動かす' }, error: '誓約の3項目すべてに同意してください' },
+  { label: '足す申請に、効果が無い', value: keepoutOf(AREA_2_4, AREA_5_6), body: { reason: '通路の工事' }, error: '変更による効果を入力してください' },
+] as const)('SETTINGS-114 $label なら、申請を断り、申請は増えない', async ({ value, body, error }) => {
+  const p = await background();
+  await givenKeepoutOnWarehouseA();
+
+  expectError(await p.ope_a.post('/change-requests', { key: 'keepout', value, ...body }), 400, error);
+  expect(await requestCount()).toBe(0);
+});
+
+test('立入禁止エリアの値が地図ごとの四角の一覧でなければ（前の作りの自由文など）、直接の変更を断り、値は変わらない', async () => {
+  const p = await background();
+  await givenKeepoutOnWarehouseA();
+
+  expectError(await p.kanri_a.post('/settings/direct', { key: 'keepout', value: '倉庫の奥', signature: TEST_PASSWORD }), 400, '立入禁止エリアは、地図の上の四角（x・y とも始まりが終わりより小さい範囲）で指定してください');
+  expectError(
+    await p.kanri_a.post('/settings/direct', { key: 'keepout', value: JSON.stringify({ warehouse_a: [AREA_2_4, { x1: 6, y1: 0, x2: 5, y2: 1 }] }), signature: TEST_PASSWORD }),
+    400,
+    '立入禁止エリアは、地図の上の四角（x・y とも始まりが終わりより小さい範囲）で指定してください',
+  );
+  expect(await keepoutNow(p.etsuran)).toBe(keepoutOf(AREA_2_4));
+});
+
+test('前の作りで保存した自由文の立入禁止エリアは、そのまま読め、地図の上のエリアに置き換えるのは消す側（L3）として扱う', async () => {
+  const p = await background();
+  await givenSetting('map.active', 'warehouse_a');
+  await givenSetting(KEEPOUT_DB_KEY, '倉庫の奥の通路');
+
+  expect(await keepoutNow(p.etsuran)).toBe('倉庫の奥の通路');
+  expectError(await p.kanri_a.post('/settings/direct', { key: 'keepout', value: keepoutOf(AREA_5_6), signature: TEST_PASSWORD }), 403, 'L3 の項目は、管理者でも申請と2人の承認が必要です');
+  expect(await keepoutNow(p.etsuran)).toBe('倉庫の奥の通路');
 });

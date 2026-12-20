@@ -23,6 +23,8 @@ export function settingValueMessage(r: SettingValueRefusal): string {
       return `地図 ${r.mapId} はありません`;
     case 'INVALID_AUTO_DISPATCH':
       return '自動割り当ては ON か OFF です';
+    case 'INVALID_KEEPOUT':
+      return '立入禁止エリアは、地図の上の四角（x・y とも始まりが終わりより小さい範囲）で指定してください';
     case 'INVALID_OPERATING_HOURS':
       return '稼働時間帯は「終日」か、「08:00〜18:00」のような時刻の幅で入力してください';
     case 'SAME_OPERATING_HOURS':

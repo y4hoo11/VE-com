@@ -5,7 +5,11 @@
 //   処理中（承認待ち・変更待ち）の申請は、申請者が取り下げ、申請者以外の管理者が不承認にして終わらせられる（SETTINGS-110・111）
 // 理由はコードで返す（文と HTTP の状態コードは backend の settings/wording.ts）。
 // 状態の名前は Prisma の enum と同じ文字列（backend の settings/outbound/statusTypes.test.ts で一致を確かめる）
-import type { SettingItem } from './settingItems.js';
+import { keepoutRemoves } from './keepout.js';
+import { SETTING_ITEMS, type SettingItem, type SettingKey, type SettingRank } from './settingItems.js';
+
+/** 危険度だけを見る決まりに渡すもの（項目の表の1行か、changeRank で決めた危険度） */
+type Ranked = Pick<SettingItem, 'rank'>;
 
 export const ChangeRequestStatus = {
   PENDING: 'PENDING', // 承認待ち
@@ -21,6 +25,16 @@ export type ReviewDecision = (typeof ReviewDecision)[keyof typeof ReviewDecision
 
 /** 処理中の申請（これがある項目には、新しい申請も直接の変更もできない） */
 export const OPEN_CHANGE_REQUEST_STATUSES: readonly ChangeRequestStatus[] = [ChangeRequestStatus.PENDING, ChangeRequestStatus.APPROVED];
+
+/**
+ * その変更の危険度。ふつうは項目の表の危険度。「立入禁止エリアの追加・削除」だけは中身で決め、
+ * 足すだけなら L2、1つでも消す四角があれば（足すのと混ざっていても）L3（SETTINGS-113・114。2026-12-19 に決めた）。
+ * 申請・直接の変更の決まり（効果・安全のルール案・誓約・承認の人数・直接変えられるか）は、この危険度で決める。端末も同じ関数を使う（SETTINGS-065）
+ */
+export function changeRank(key: SettingKey, current: string, requested: string): SettingRank {
+  if (key === 'keepout') return keepoutRemoves(current, requested) ? 3 : 2;
+  return SETTING_ITEMS[key].rank;
+}
 
 /** 必要な承認の人数（申請者以外の管理者） */
 export const approvalsNeeded = (rank: number): number => (rank >= 3 ? 2 : 1);
@@ -44,10 +58,10 @@ export const CHANGE_REQUEST_PLEDGES = ['上記の安全ルールを守り、関�
 export type SubmitRefusal = 'REASON_REQUIRED' | 'EFFECT_REQUIRED' | 'SAFETY_RULE_REQUIRED' | 'PLEDGE_REQUIRED' | 'TEXT_TOO_LONG';
 
 /**
- * 申請の中身がランクに合っているか（L2 以上は効果、L3 は安全のルール案と、誓約の3項目すべてへの同意が要る）。値のチェックは validation.ts。
+ * 申請の中身が危険度に合っているか（危険度は changeRank で決めたもの。L2 以上は効果、L3 は安全のルール案と、誓約の3項目すべてへの同意が要る）。値のチェックは validation.ts。
  * pledges は、同意した誓約の文（画面が送ってくる）。文は前後の空白を取ってから渡す
  */
-export function decideSubmit(item: SettingItem, input: { reason: string; effect: string; safetyRule: string; pledges: readonly string[] }): SubmitRefusal | null {
+export function decideSubmit(item: Ranked, input: { reason: string; effect: string; safetyRule: string; pledges: readonly string[] }): SubmitRefusal | null {
   if (!input.reason) return 'REASON_REQUIRED';
   if (item.rank >= 2 && !input.effect) return 'EFFECT_REQUIRED';
   if (item.rank === 3 && !input.safetyRule) return 'SAFETY_RULE_REQUIRED';
@@ -57,7 +71,7 @@ export function decideSubmit(item: SettingItem, input: { reason: string; effect:
 }
 
 /** L3 の項目は誓約した日時と、同意した誓約の文を残す */
-export const needsPledge = (item: SettingItem): boolean => item.rank === 3;
+export const needsPledge = (item: Ranked): boolean => item.rank === 3;
 
 /**
  * 申請した人を除いた管理者の数で、要る承認がそろいうるか（SETTINGS-078・079）。だれも承認できない申請は作らない。
@@ -142,7 +156,7 @@ export function decideApply(request: ChangeRequestSummary, userId: string): Appl
 // ---- 直接の変更 ----
 
 /** L3 の項目は、管理者でも申請と2人の承認が必要（直接は変えられない） */
-export const canChangeDirectly = (item: SettingItem): boolean => item.rank < 3;
+export const canChangeDirectly = (item: Ranked): boolean => item.rank < 3;
 
 // ---- 対応を待つ申請（SETTINGS-077・097） ----
 

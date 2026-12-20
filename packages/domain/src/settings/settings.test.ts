@@ -78,8 +78,7 @@ describe('設定項目と今の値', () => {
 describe('値のチェック', () => {
   test('空・長すぎ・地図の名前・ON/OFF', () => {
     expect(checkSettingValue('keepout', '')).toEqual({ ok: false, refusal: { code: 'VALUE_EMPTY' } });
-    expect(checkSettingValue('keepout', 'x'.repeat(501))).toEqual({ ok: false, refusal: { code: 'VALUE_TOO_LONG', max: 500 } });
-    expect(checkSettingValue('keepout', 'x'.repeat(500))).toEqual({ ok: true });
+    expect(checkSettingValue('hours', 'x'.repeat(501))).toEqual({ ok: false, refusal: { code: 'VALUE_TOO_LONG', max: 500 } });
     expect(checkSettingValue('map', 'a b')).toEqual({ ok: false, refusal: { code: 'INVALID_MAP_ID' } });
     expect(checkSettingValue('autoDispatch', 'on')).toEqual({ ok: false, refusal: { code: 'INVALID_AUTO_DISPATCH' } });
   });

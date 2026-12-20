@@ -3,6 +3,7 @@
 // データはメモリにあるだけで、再読み込みやデモの切り替えで最初に戻る。
 // 実機で確認できるようになったら、このファイルと【仮】の付いた呼び出しを消す。
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
+import { changeRank, isSettingKey } from '@ve-con/domain';
 import { CHANGE_PLEDGES, needApprovals, pathLen, SETTING_ITEMS, settingItem, type Level, type Phase, type Pt, type ReqStatus, type TStatus, type VStatus } from '../store/data';
 import { DEFAULT_MAP_ID, mapApi } from '../store/map';
 import { valueError } from '../store/settingValue';
@@ -747,20 +748,24 @@ const settingsChanged = () => fire('settings:changed', { ops, values: allValues(
 const TEXT_MAX = 500;
 const TOO_LONG = `内容が長すぎます（${TEXT_MAX}文字まで）`;
 
+// 危険度は中身で決める（立入禁止エリアは、足すだけなら L2、消すものがあれば L3。運行管理システムと同じ changeRank。SETTINGS-113・114）
+const rankFor = (key: string, value: string) => (isSettingKey(key) ? changeRank(key, allValues()[key], value) : settingItem(key)!.rank);
+
 function makeReq(key: string, value: string, by: string, d: { reason: string; effect?: string; safetyRule?: string }, at = Date.now()): DemoReq {
   const item = settingItem(key)!;
+  const rank = rankFor(key, value);
   return {
     id: `req-${String(reqSeq++).padStart(3, '0')}`,
     settingKey: key,
     settingLabel: item.label,
-    rank: item.rank,
+    rank,
     currentValue: allValues()[key],
     requestedValue: value,
     reason: d.reason,
     effect: d.effect ?? null,
     safetyRule: d.safetyRule ?? null,
-    pledgedAt: item.rank === 3 ? iso(at) : null,
-    pledges: item.rank === 3 ? [...CHANGE_PLEDGES] : [],
+    pledgedAt: rank === 3 ? iso(at) : null,
+    pledges: rank === 3 ? [...CHANGE_PLEDGES] : [],
     status: 'PENDING',
     direct: false,
     requestedByUserId: by,
@@ -814,11 +819,12 @@ function createRequest(body: Record<string, unknown>): Result {
   if (!item) return fail(400, 'この項目は申請できません');
   const err = checkValue(key, str(body.value));
   if (err) return fail(400, err);
+  const rank = rankFor(key, str(body.value));
   if (!str(body.reason)) return fail(400, '理由を入力してください');
-  if (item.rank >= 2 && !str(body.effect)) return fail(400, '変更による効果を入力してください');
-  if (item.rank === 3 && !str(body.safetyRule)) return fail(400, '安全に関するルール案を入力してください');
+  if (rank >= 2 && !str(body.effect)) return fail(400, '変更による効果を入力してください');
+  if (rank === 3 && !str(body.safetyRule)) return fail(400, '安全に関するルール案を入力してください');
   const pledges = Array.isArray(body.pledges) ? body.pledges.map(str) : [];
-  if (item.rank === 3 && !CHANGE_PLEDGES.every((p) => pledges.includes(p))) return fail(400, '誓約の3項目すべてに同意してください');
+  if (rank === 3 && !CHANGE_PLEDGES.every((p) => pledges.includes(p))) return fail(400, '誓約の3項目すべてに同意してください');
   if ([body.reason, body.effect, body.safetyRule].some((t) => str(t).length > TEXT_MAX)) return fail(400, TOO_LONG);
   if (hasOpen(key)) return fail(409, 'この項目には、処理中の申請がすでにあります');
   const r = makeReq(key, str(body.value), demoUser.name, { reason: str(body.reason), effect: str(body.effect) || undefined, safetyRule: str(body.safetyRule) || undefined });
@@ -960,7 +966,7 @@ function directChange(body: Record<string, unknown>): Result {
   const item = settingItem(key);
   const value = str(body.value);
   if (!item) return fail(400, 'この項目は変更できません');
-  if (item.rank >= 3) return fail(403, 'L3 の項目は、管理者でも申請と2人の承認が必要です');
+  if (rankFor(key, value) >= 3) return fail(403, 'L3 の項目は、管理者でも申請と2人の承認が必要です');
   if (typeof body.signature !== 'string' || !body.signature) return fail(400, 'パスワードを入力してください');
   if (str(body.reason).length > TEXT_MAX) return fail(400, TOO_LONG);
   const err = checkValue(key, value);

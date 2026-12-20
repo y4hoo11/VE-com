@@ -1,12 +1,13 @@
 // 設定：左にメニュー。一覧はページ内、追加・編集はモーダル。項目の分類は setting_classification.xlsx に合わせる
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useParams } from 'react-router-dom';
-import { CHANGE_PLEDGES, CHANGE_TEXT_MAX, fmtSetting, isMyReq, isOpenReq, RANKS, REQ_STATUS, SETTING_ITEMS, settingItem, ST, TEXT_LIMIT_HINT, type OpenReqSummary, type Rank, type SettingItem } from '../../shared/store/data';
+import { CHANGE_PLEDGES, CHANGE_TEXT_MAX, fmtSetting, isMyReq, isOpenReq, lowestRank, RANKS, rankOf, REQ_STATUS, SETTING_ITEMS, settingItem, ST, TEXT_LIMIT_HINT, type OpenReqSummary, type Rank, type SettingItem } from '../../shared/store/data';
 import { valueError } from '../../shared/store/settingValue';
 import { askDeleteUser, askDeleteVehicle, askWithdrawRequest, emit, MAP_ZOOMS, nav, openModal, playAlarm, restartDemo, savePrefs, setDemoMode, setTestOnline, submitChangeRequest, toast, useStore, type MapZoom } from '../../shared/store/store';
 import { Btn, Card, FormRow, inputCls, Kv, LockIcon, RankBadge, RankLegend, ReqChip, Tag, ValueInput, VChip } from '../../shared/ui/ui';
 import { cx, fmtDT, fmtT } from '../../shared/ui/uiUtils';
 import { api } from '../../shared/api/api';
+import { KeepoutInput } from './KeepoutInput';
 import { SettingApprovals } from './SettingApprovals';
 
 // 【仮】デモ中は、サーバーに送る操作（ユーザー管理・パスワード変更）を止める
@@ -282,7 +283,7 @@ function CurrentValues() {
           </tbody>
         </table>
         <div className="border-t border-slate-100 px-4 py-3 text-xs text-slate-500 dark:border-slate-800">
-          最高速度と障害物の距離は、まだ車両に反映されません。
+          最高速度・障害物の距離・立入禁止エリアは、まだ車両に反映されません。
         </div>
       </Card>
       <RankLegend />
@@ -503,6 +504,9 @@ function ChangeRequest() {
   const [key, setKey] = useState<string>(SETTING_ITEMS[0].key);
   const [resetCount, setResetCount] = useState(0); // キャンセル・送信のあと、入力欄を空に戻す
   const item = settingItem(key);
+  // 危険度は、入れた中身で決まることがある（立入禁止エリアは、足すだけなら L2、消すものがあれば L3。SETTINGS-114）
+  const [rank, setRank] = useState<Rank | null>(null);
+  const shownRank = item ? (rank ?? lowestRank(item)) : null;
   // ほかの人の申請も含めた、処理中の申請（オペレーターにも示す。SETTINGS-082）
   const open = s.openReqs.find((r) => r.key === key);
   // 閲覧者は申請を始められない。今の値は「現在の設定値」で見られる（SETTINGS-084）
@@ -518,8 +522,8 @@ function ChangeRequest() {
             </>
           }
           right={
-            item ? (
-              <RankBadge rank={item.rank} />
+            shownRank ? (
+              <RankBadge rank={shownRank} />
             ) : (
               <span className="rounded-full bg-violet-100 px-3 py-1 text-xs font-bold text-violet-700 dark:bg-violet-950 dark:text-violet-300">危険度 L4（SHRAGD のみ）</span>
             )
@@ -529,7 +533,15 @@ function ChangeRequest() {
             <FormRow label="変更する項目" required={!!item}>
               <div className="flex items-center gap-3">
                 <div className="relative min-w-0 flex-1">
-                  <select aria-label="変更する項目" className={cx(inputCls, 'appearance-none py-2 pr-9', !item && 'bg-slate-100 text-slate-400 dark:bg-slate-800')} value={key} onChange={(e) => setKey(e.target.value)}>
+                  <select
+                    aria-label="変更する項目"
+                    className={cx(inputCls, 'appearance-none py-2 pr-9', !item && 'bg-slate-100 text-slate-400 dark:bg-slate-800')}
+                    value={key}
+                    onChange={(e) => {
+                      setKey(e.target.value);
+                      setRank(null);
+                    }}
+                  >
                     {([1, 2, 3] as const).map((r) => (
                       <optgroup key={r} label={RANKS[r].badge}>
                         {SETTING_ITEMS.filter((i) => i.rank === r).map((i) => (
@@ -562,14 +574,26 @@ function ChangeRequest() {
             </FormRow>
           </div>
           {item ? (
-            <RequestFields key={`${key}-${resetCount}`} item={item} values={s.values} open={open} userName={s.user.name} role={s.user.role} onReset={() => setResetCount((n) => n + 1)} />
+            <RequestFields
+              key={`${key}-${resetCount}`}
+              item={item}
+              values={s.values}
+              open={open}
+              userName={s.user.name}
+              role={s.user.role}
+              onRank={setRank}
+              onReset={() => {
+                setRank(null);
+                setResetCount((n) => n + 1);
+              }}
+            />
           ) : (
             <L4Notice onCancel={() => setKey(SETTING_ITEMS[0].key)} />
           )}
         </Card>
         <MyRequests />
       </div>
-      <ApprovalRules rank={item?.rank ?? 4} />
+      <ApprovalRules rank={shownRank ?? 4} />
       <div className="col-span-2">
         <RankLegend withL4 />
       </div>
@@ -578,16 +602,17 @@ function ChangeRequest() {
 }
 
 // 入力が足りないときの文（足りていれば null）
-function missingOf(item: SettingItem, values: Record<string, string>, f: { value: string; reason: string; effect: string; rule: string; pledged: boolean[] }) {
+// rank は中身で決めた危険度（rankOf）
+function missingOf(item: SettingItem, rank: Rank, values: Record<string, string>, f: { value: string; reason: string; effect: string; rule: string; pledged: boolean[] }) {
   return (
     valueError(item.key, f.value, values) ??
     (!f.reason.trim()
       ? '理由を入力してください'
-      : item.rank >= 2 && !f.effect.trim()
+      : rank >= 2 && !f.effect.trim()
         ? '変更による効果を入力してください'
-        : item.rank === 3 && !f.rule.trim()
+        : rank === 3 && !f.rule.trim()
           ? '安全に関するルール案を入力してください'
-          : item.rank === 3 && !f.pledged.every(Boolean)
+          : rank === 3 && !f.pledged.every(Boolean)
             ? '誓約の3項目すべてに同意してください'
             : [f.reason, f.effect, f.rule].some((t) => t.trim().length > CHANGE_TEXT_MAX)
               ? `内容が長すぎます（${CHANGE_TEXT_MAX}文字まで）`
@@ -595,9 +620,14 @@ function missingOf(item: SettingItem, values: Record<string, string>, f: { value
   );
 }
 
-function RequestFields({ item, values, open, userName, role, onReset }: { item: SettingItem; values: Record<string, string>; open?: OpenReqSummary; userName: string; role: string; onReset: () => void }) {
+function RequestFields({ item, values, open, userName, role, onRank, onReset }: { item: SettingItem; values: Record<string, string>; open?: OpenReqSummary; userName: string; role: string; onRank: (r: Rank) => void; onReset: () => void }) {
   const cur = values[item.key];
-  const [value, setValue] = useState('');
+  const [value, setValueRaw] = useState('');
+  const rank = rankOf(item, cur, value);
+  const setValue = (v: string) => {
+    setValueRaw(v);
+    onRank(rankOf(item, cur, v));
+  };
   const [reason, setReason] = useState('');
   const [effect, setEffect] = useState('');
   const [rule, setRule] = useState('');
@@ -608,7 +638,7 @@ function RequestFields({ item, values, open, userName, role, onReset }: { item: 
   const today = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
 
   const submit = async () => {
-    const missing = missingOf(item, values, { value, reason, effect, rule, pledged });
+    const missing = missingOf(item, rank, values, { value, reason, effect, rule, pledged });
     if (missing) return toast(missing, 'error');
     setSending(true);
     const r = await submitChangeRequest({ key: item.key, value: value.trim(), reason: reason.trim(), effect: effect.trim(), safetyRule: rule.trim(), pledges: CHANGE_PLEDGES.filter((_, i) => pledged[i]) });
@@ -620,17 +650,17 @@ function RequestFields({ item, values, open, userName, role, onReset }: { item: 
     <>
       <div className="px-5">
         <FormRow label={item.type === 'number' ? '数値' : '変更内容'} required>
-          <ValueInput item={item} cur={cur} value={value} onChange={setValue} />
+          {item.type === 'keepout' ? <KeepoutInput cur={cur} mapId={values.map} value={value} onChange={setValue} /> : <ValueInput item={item} cur={cur} value={value} onChange={setValue} />}
         </FormRow>
         <FormRow label="理由" hint={TEXT_LIMIT_HINT} required>
           <textarea rows={2} className={area} placeholder="変更が必要になった理由を書いてください" value={reason} onChange={(e) => setReason(e.target.value)} />
         </FormRow>
-        {item.rank >= 2 && (
+        {rank >= 2 && (
           <FormRow label="それがもたらす効果" hint={TEXT_LIMIT_HINT} required>
             <textarea rows={2} className={area} placeholder="変更によって見込める効果を書いてください" value={effect} onChange={(e) => setEffect(e.target.value)} />
           </FormRow>
         )}
-        {item.rank === 3 && (
+        {rank === 3 && (
           <>
             <FormRow label="安全に関するルール案" hint={`変更後に守ること。${TEXT_LIMIT_HINT}`} required>
               <textarea rows={2} className={area} placeholder="変更後に守る安全ルールを書いてください" value={rule} onChange={(e) => setRule(e.target.value)} />
