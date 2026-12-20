@@ -12,8 +12,9 @@ import { InMemoryDriveSessions } from '../remote-operation/outbound/inMemoryDriv
 import { RemoteVehicleLogWriter } from '../remote-operation/outbound/remoteVehicleLog';
 import { makeRemoteSocketHandlers } from '../remote-operation/inbound/socketHandlers';
 import { ManualDriveWatcher } from '../remote-operation/inbound/manualDriveWatcher';
+import { log } from '../remote-operation/log';
 import { makeEventBus } from './eventBus';
-import { pausedVehicles, vehicleLogWriter } from './shared';
+import { pausedVehicles, pendingMoves, vehicleLogWriter } from './shared';
 import { safety } from './safety';
 import type { RemoteMap } from '../remote-operation/application/ports';
 
@@ -23,22 +24,37 @@ function createRemoteOperation() {
   const commands = new MqttRemoteCommands(mqttClient);
   const vehicleLog = new RemoteVehicleLogWriter(vehicleLogWriter);
   const emergency = { allowsRecovery: (id: string) => safety.latch.allowsRecovery(id), hasLatched: (id: string) => safety.latch.hasLatched(id) };
+  const moves = { pendingMove: (id: string) => pendingMoves.get(id) };
 
   // ---- イベント：main/dispatch.ts が、操縦が終わったら自動割り当てをやり直す ----
   const events = makeEventBus<RemoteOperationEvent>();
 
   // ---- ユースケース ----
-  const manualDrive = makeManualDrive({ sessions: new InMemoryDriveSessions(), vehicles, emergency, commands, vehicleLog, events, clock: systemClock });
+  const manualDrive = makeManualDrive({ sessions: new InMemoryDriveSessions(), vehicles, emergency, moves, commands, vehicleLog, events, clock: systemClock });
+
+  // 車両の状態が変わったら、操縦中の車両が操縦を続けられるかを確かめる（REMOTE-064）。失敗しても、次の速さの指示で確かめ直す
+  const vehicleChanged = (vehicleId: string) => {
+    manualDrive.vehicleChanged(vehicleId).catch((err) =>
+      log.error({ event: 'MANUAL_DRIVE_CHECK_FAILED', msg: '車両の状態が変わったときに、手動操縦を続けられるかの確かめ（または操縦の終了）が失敗した', vehicleId, err }),
+    );
+  };
 
   // Web から緊急停止を送ったら、その車両の手動操縦を打ち切る（安全のイベント。待たずにすぐ止める）
+  // 車両から緊急停止が届いたら、解除の要る異常停止かを確かめて、そうなら打ち切る（REMOTE-064）
   safety.events.subscribe((e) => {
     if (e.type === 'EmergencyStopSent') manualDrive.stopForEmergency(e.vehicleId);
+    if (e.type === 'EmergencyReported') vehicleChanged(e.vehicleId);
   });
 
   return {
     events,
     /** その車両が手動操縦中か（運行管理が使う） */
     isDriving: manualDrive.isDriving,
+    /**
+     * 車両が通信断になった（車両の状態監視のイベント。main/server.ts がつなぐ。
+     * ここで main/fleetMonitoring.ts を import すると、fleetMonitoring → settings → auth → remoteOperation と輪になるため）
+     */
+    vehicleChanged,
     /** その利用者が手動操縦中か（認証が、別の端末からのログインを断るのに使う） */
     isUserDriving: manualDrive.isUserDriving,
     /**

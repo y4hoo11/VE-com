@@ -6,6 +6,7 @@
 //   begin  … 「操縦を始める」を押した
 //   drive  … キーを押している間、画面から 0.2 秒ごとに速さが届く。離すと 0 が 1 回届く
 //   finish … 「操縦をやめる」を押した・ページを離れた
+//   vehicleChanged … 車両の状態が変わった。操縦中の車両が通信断・解除の要る異常停止中になったら、次の速さを待たずに終える（REMOTE-064）
 // 車両には {"action":"MANUAL_DRIVE","linear":m/s,"angular":rad/s} を送る（出口。docs/agv_protocol.md 2-1）
 // 操縦が終わったら ManualDriveEnded を publish する（運行管理が自動割り当てをやり直す）
 import {
@@ -13,13 +14,14 @@ import {
   MAX_LINEAR,
   clampSpeed,
   decideDrive,
+  decideDriveByVehicleState,
   decideDriveTimeout,
   occupiedBy,
   type DriveRefusal,
   type DriveSession,
 } from '@ve-con/domain';
 import type { RemoteOperationEventPublisher } from './events';
-import type { Clock, DriveEndReason, DriveSessionStore, EmergencyRecovery, RemoteCommands, RemoteVehicleLog, RemoteVehicles } from './ports';
+import type { Clock, DriveEndReason, DriveSessionStore, EmergencyRecovery, PendingMoves, RemoteCommands, RemoteVehicleLog, RemoteVehicles } from './ports';
 
 /** 操縦する人 */
 export interface Driver {
@@ -41,6 +43,7 @@ export function makeManualDrive(deps: {
   sessions: DriveSessionStore;
   vehicles: RemoteVehicles;
   emergency: EmergencyRecovery;
+  moves: PendingMoves;
   commands: RemoteCommands;
   vehicleLog: RemoteVehicleLog;
   events: RemoteOperationEventPublisher;
@@ -49,14 +52,17 @@ export function makeManualDrive(deps: {
   const { sessions, commands, clock } = deps;
   const now = () => clock.now().getTime();
 
+  const vehicleFacts = async (vehicleId: string) => ({
+    status: await deps.vehicles.findStatus(vehicleId),
+    recoverable: () => deps.emergency.allowsRecovery(vehicleId),
+    latched: () => deps.emergency.hasLatched(vehicleId),
+    activeTasks: () => deps.vehicles.countActiveTasks(vehicleId),
+    pendingMove: () => deps.moves.pendingMove(vehicleId),
+  });
+
   // 操縦を始めて（続けて）よいか（だめなら理由）
   const whyNot = (driver: Driver, vehicleId: string) =>
-    decideDrive({ role: driver.role, vehicleId, screenId: driver.screenId, current: sessions.get(vehicleId) }, async () => ({
-      status: await deps.vehicles.findStatus(vehicleId),
-      recoverable: () => deps.emergency.allowsRecovery(vehicleId),
-      latched: () => deps.emergency.hasLatched(vehicleId),
-      activeTasks: () => deps.vehicles.countActiveTasks(vehicleId),
-    }));
+    decideDrive({ role: driver.role, vehicleId, screenId: driver.screenId, current: sessions.get(vehicleId) }, () => vehicleFacts(vehicleId));
 
   const open = async (driver: Driver, vehicleId: string): Promise<DriveSession> => {
     const s: DriveSession = { vehicleId, userId: driver.userId, username: driver.username, screenId: driver.screenId, lastAt: now(), moving: false };
@@ -142,6 +148,20 @@ export function makeManualDrive(deps: {
     stopForEmergency(vehicleId: string) {
       const s = sessions.get(vehicleId);
       if (s) close(s, { code: 'EMERGENCY_STOP' });
+    },
+
+    /**
+     * 車両の状態が変わった（車両の状態監視・安全の知らせ）。操縦中の車両が通信断・解除の要る異常停止中になったら、
+     * 次の速さの指示を待たずに、車両を止めて操縦を終え、理由を記録する（REMOTE-064）
+     */
+    async vehicleChanged(vehicleId: string) {
+      const checked = sessions.get(vehicleId);
+      if (!checked) return;
+      const refusal = await decideDriveByVehicleState(await vehicleFacts(vehicleId));
+      if (!refusal) return;
+      // 読んでいる間に、やめる・緊急停止などで終わっていたら、何もしない（ほかの画面が始め直した操縦も終えない）
+      const current = sessions.get(vehicleId);
+      if (current && current.screenId === checked.screenId) close(current, { code: 'REFUSED', refusal });
     },
 
     /** 画面の接続が切れたら、その画面で操縦していた車両を止める */
