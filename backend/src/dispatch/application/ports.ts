@@ -124,8 +124,8 @@ export type TaskHistoryEvent =
   | { kind: 'ABORTED'; title: string; actorName: string } // 割り当て済み・実行中を中止した
   | { kind: 'CREATED'; actorName: string } // 作った（DISPATCH-130）
   | { kind: 'REISSUED'; sourceTitle: string; actorName: string }
-  | { kind: 'STATUS_CHANGED'; from: TaskStatus; to: TaskStatus; actorId: string } // 手で状態を変えた
-  | { kind: 'EDITED'; fields: string[]; actorId: string } // 内容を編集した（fields … 変えた項目の名前）
+  | { kind: 'STATUS_CHANGED'; from: TaskStatus; to: TaskStatus; actorName: string } // 手で状態を変えた（DISPATCH-101）
+  | { kind: 'EDITED'; fields: (keyof TaskContent)[]; actorName: string } // 内容を編集した（fields … 変えた項目。並びは履歴に残す順。DISPATCH-110）
   | { kind: 'PROGRESS'; phase: TaskPhase | null; message: string } // 車両から進捗が届いた
   | { kind: 'ACK_TIMEOUT'; vehicleId: string } // 車両の受け取りが確かめられず、割り当て待ちに戻した（DISPATCH-027）
   | { kind: 'COMPLETED_AFTER_CANCEL'; vehicleId: string }; // 取り消したあとに、車両から完了の知らせが届いた（DISPATCH-043）

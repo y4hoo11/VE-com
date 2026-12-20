@@ -19,8 +19,8 @@ export interface UpdateTaskInput {
   content: TaskContent;
   /** 指定された状態（無ければ変えない） */
   nextStatus?: TaskStatus;
-  /** 操作した人（履歴に残す） */
-  actorId: string;
+  /** 操作した人の名前（履歴に「（操作: 名前）」で残す。DISPATCH-101・110） */
+  actorName: string;
 }
 
 export type UpdateTaskResult =
@@ -46,8 +46,14 @@ export interface UpdateTaskDeps {
   cancelAck: Pick<CancelAck, 'sent'>;
 }
 
+/** 送られた項目のうち、いまの値と違うもの（送られた並びのまま。日時は時刻で比べる） */
+function changedFields(task: TaskRecord, content: TaskContent): (keyof TaskContent)[] {
+  const same = (a: unknown, b: unknown) => (a instanceof Date && b instanceof Date ? a.getTime() === b.getTime() : a === b);
+  return (Object.keys(content) as (keyof TaskContent)[]).filter((k) => content[k] !== undefined && !same(task[k], content[k]));
+}
+
 export function makeUpdateTask({ uow, reader, clock, commands, cancelAck }: UpdateTaskDeps): UpdateTask {
-  const attempt = ({ taskId, content: raw, nextStatus, actorId }: UpdateTaskInput, lockedVehicleId: string | null) =>
+  const attempt = ({ taskId, content: raw, nextStatus, actorName }: UpdateTaskInput, lockedVehicleId: string | null) =>
     uow.run(async ({ tasks, vehicles, histories }): Promise<TxOutcome> => {
       // 車両 → タスクの順にロックする。自動割り当て・取り消しと同時に起きても、どちらかが終わってから最新の状態で進める
       if (lockedVehicleId) await vehicles.lock(lockedVehicleId);
@@ -71,7 +77,7 @@ export function makeUpdateTask({ uow, reader, clock, commands, cancelAck }: Upda
 
       let releasedVehicleId: string | null = null;
       if (to) {
-        await histories.add(task.id, to, { kind: 'STATUS_CHANGED', from: task.status, to, actorId });
+        await histories.add(task.id, to, { kind: 'STATUS_CHANGED', from: task.status, to, actorName });
         if (vehicleId) {
           const others = await tasks.countActiveForVehicle(vehicleId, task.id);
           const vehicle = await vehicles.findById(vehicleId);
@@ -79,8 +85,10 @@ export function makeUpdateTask({ uow, reader, clock, commands, cancelAck }: Upda
             releasedVehicleId = vehicleId;
           }
         }
-      } else if (contentChange) {
-        await histories.add(task.id, task.status, { kind: 'EDITED', fields: Object.keys(content), actorId });
+      } else {
+        // 履歴には、値が実際に変わった項目だけを書く。画面は保存のたびに全部の項目を送るので、送られた項目をそのまま書かない（DISPATCH-110）
+        const fields = changedFields(task, content);
+        if (fields.length > 0) await histories.add(task.id, task.status, { kind: 'EDITED', fields, actorName });
       }
       return { kind: 'done', task: updated, releasedVehicleId, abortedVehicleId: vehicleId };
     });
