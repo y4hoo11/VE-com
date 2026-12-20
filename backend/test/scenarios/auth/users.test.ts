@@ -184,6 +184,25 @@ test('AUTH-030 今のパスワードが合っていれば新しいパスワー�
   expect((await login('tanaka', 'newpass12')).status).toBe(200);
 });
 
+test('AUTH-030 管理者が利用者の管理で自分のパスワードを設定し直したときも、今の端末のログインは続け、ほかのログインは使えなくする（2026-12-20 に決めた）', async () => {
+  await givenAdmin(); // パスワードは TEST_PASSWORD
+  const terminalB = await loginOn('admin', TEST_PASSWORD); // 前に端末Bでログインしたときのログイン（期限内）
+  const terminalA = await loginOn('admin', TEST_PASSWORD);
+  const screenA = await world.openScreen(terminalA);
+  const me = (await terminalA.get<{ user: { id: string } }>('/me')).body.user;
+
+  const res = await terminalA.patch(`/users/${me.id}`, { password: 'adminpass9' });
+
+  expect(res.status).toBe(200);
+  // 端末Aのログインは続き、画面の接続も切れない
+  expect((await terminalA.get('/tasks')).status).toBe(200);
+  expect(screenA.connected).toBe(true);
+  expect(screenA.eventsNamed('session:ended')).toEqual([]);
+  // 端末Bの前のログインで操作すると断られる
+  await expectLoggedOutByPasswordChange(terminalB);
+  expect((await login('admin', 'adminpass9')).status).toBe(200);
+});
+
 test('AUTH-040 管理者が利用者のパスワードを設定し直したら、次から新しいパスワードでだけログインさせ、その人のログイン中の端末はすぐログアウトさせる', async () => {
   const admin = await givenAdmin();
   const suzuki = await givenUser('suzuki', 'OPERATOR', 'password1');

@@ -123,7 +123,7 @@ describe('利用者の管理', () => {
     expect(calls).toEqual(['usersChanged', 'passwordChanged:u1:all', 'logout:u1']);
   });
 
-  test('管理者が自分のパスワードを設定し直したら、自分で変えたときと同じく、今の端末のログインは続ける', async () => {
+  test('AUTH-030 管理者が利用者の管理で自分のパスワードを設定し直したら、自分で変えたときと同じく、今の端末のログインは続ける', async () => {
     const { manage, calls } = setup();
     expect(await manage.update('u1', 'u1', { password: 'resetpass9' })).toMatchObject({ kind: 'done' });
     expect(calls).toEqual(['usersChanged', 'passwordChanged:u1:keep']);
