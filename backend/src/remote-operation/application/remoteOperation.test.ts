@@ -195,6 +195,20 @@ describe('手動操縦（manualDrive）', () => {
     expect(m.isDriving('A')).toBe(true);
   });
 
+  test('REMOTE-063 操作がなくて操縦が終わったあとに、同じ画面から速さが届いたら、操縦をもう一度始めて記録し、速さを送る', async () => {
+    const w = world();
+    const m = makeManualDrive(w.deps);
+    await m.begin(driver(), { vehicleId: 'A' });
+    w.advance(180001);
+    m.checkTimeouts();
+    expect(m.isDriving('A')).toBe(false);
+
+    expect(await m.drive(driver(), { vehicleId: 'A', linear: 0.2, angular: 0 })).toEqual({ ok: true });
+    expect(m.isDriving('A')).toBe(true);
+    expect(w.logs.at(-1)).toEqual({ kind: 'DRIVE_STARTED', actorName: '太郎' });
+    expect(w.sent.at(-1)).toEqual(['A', 0.2, 0]);
+  });
+
   test('止める指示（0）は、操縦していなくても、車両の状態にかかわらず送る', async () => {
     const w = world({ status: 'OFFLINE' });
     const m = makeManualDrive(w.deps);
