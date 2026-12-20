@@ -7,6 +7,7 @@ import type { AuthUser } from '../../shared/types/express';
 import type { ReleaseEmergency } from '../application/releaseEmergency';
 import type { RequestEmergencyStop } from '../application/requestEmergencyStop';
 import { presentEmergencyStop, presentRelease } from './presenters';
+import type { EstopUndeliveredPayload } from '../../shared/types';
 import { ESTOP_FAILED, RELEASE_FAILED, SAFETY_ERRORS } from '../wording';
 import { log } from '../log';
 import { socketFailure } from '../../shared/outbound/logEntries';
@@ -17,8 +18,11 @@ const getVehicleId = (data: unknown): string | undefined => {
   return typeof id === 'string' && id ? id : undefined;
 };
 
-export function makeSafetySocketHandlers(deps: { emergencyStop: RequestEmergencyStop; release: ReleaseEmergency }) {
+export function makeSafetySocketHandlers(deps: { emergencyStop: RequestEmergencyStop; release: ReleaseEmergency; undelivered: () => EstopUndeliveredPayload }) {
   return (socket: Socket, user: AuthUser) => {
+    // つながった画面に、今、緊急停止が届いていない車両を知らせる（画面の上部の赤い帯。FLEET-036）
+    socket.emit('estop:undelivered', deps.undelivered());
+
     // Web画面からの手動緊急停止指示（安全のため、閲覧者も押せる）
     socket.on('manual_emergency_stop', async (data: unknown, ack?: Ack) => {
       const vehicleId = getVehicleId(data);

@@ -71,6 +71,9 @@ export function waypointRefusal(r: WaypointEditRefusal): { status: number; error
   }
 }
 
+/** 設定を読めず、使う地図を車両に送れなかったときに、管理者に知らせる文（MAP-032） */
+export const ACTIVE_MAP_NOT_SENT = '設定を読み込めなかったため、使用地図を車両に送れませんでした。';
+
 export const WAYPOINT_HTTP_FAILURES = {
   list: { error: '地点を読めませんでした', log: '地点の読み取りが失敗した' },
   edit: { error: '地点を直せませんでした', log: '地点の変更が失敗した' },

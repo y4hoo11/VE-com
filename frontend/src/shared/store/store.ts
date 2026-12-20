@@ -31,6 +31,7 @@ import {
   type Level,
   type Log,
   type Note,
+  type Undelivered,
   type Phase,
   type Pt,
   type Role,
@@ -189,6 +190,7 @@ export const S = {
   tasks: [] as Task[],
   logs: [] as Log[],
   notes: [] as Note[],
+  undelivered: [] as Undelivered[], // 緊急停止がまだ届いていない車両（画面の上部の赤い帯。FLEET-036・037）
   users: [] as User[], // 管理者は全員、それ以外はログイン中の本人だけ
   toasts: [] as Toast[],
   drawer: null as DrawerState,
@@ -283,12 +285,16 @@ const ms = (s: string | null | undefined) => (s ? Date.parse(s) : null);
 
 // ---- 通知（ヘッダーのベル）----
 // 受け取る種類（設定 → 表示）で絞ったもの。消してはいないので、種類をオンに戻すとまた出る
-export const visibleNotes = () => S.notes.filter((n) => S.notify[n.level]);
+// 安全の知らせ（always。FLEET-036）は、種類を受け取らない設定でも出す
+export const visibleNotes = () => S.notes.filter((n) => n.always || S.notify[n.level]);
 
-function addNote(vid: string, text: string, level: Level, at = now()) {
-  S.notes.unshift({ id: S.seq.note++, vid, text, at, read: false, level });
+function addNote(vid: string | null, text: string, level: Level, at = now(), extra: Pick<Note, 'key' | 'always'> = {}) {
+  S.notes.unshift({ id: S.seq.note++, vid, text, at, read: false, level, ...extra });
   if (S.notes.length > 200) S.notes.length = 200;
 }
+
+/** 運行管理システムが役割を選んで送る知らせ（notice:new）。DB には残らず、ログインしている端末にだけ届く */
+type ApiRoleNotice = { key: string; level: Level; text: string; vehicleId: string | null; always: boolean; at: string };
 
 // まだバックエンドに無い機能
 export const NOT_SUPPORTED = '未対応です';
@@ -692,7 +698,10 @@ function listen() {
     // 地図の切り替えの結果（backend が details.kind = 'MAP' で残す）。
     // 切り替わった（CHANGED）ことは vehicle:update の地図の変化でお知らせを出すので、ここでは待ち・失敗などだけ出す。音は鳴らさない
     const mapState = l.details?.kind === 'MAP' ? String(l.details.state ?? '') : null;
-    if (mapState !== null) {
+    if (l.details?.kind === 'NOTICE') {
+      // 役割を選んで知らせる記録（緊急停止が届いていない・一時停止が続いている）。ベルには notice:new で届くので、ここでは出さない。
+      // 異常の音は、ベルに出る人（notice:new が届く人）にだけ鳴らす
+    } else if (mapState !== null) {
       if (l.vid && mapState !== 'CHANGED') {
         const v = veh(l.vid);
         addNote(l.vid, `${v?.name ?? l.vid}: ${l.message}`, l.level, l.at);
@@ -708,6 +717,24 @@ function listen() {
       const v = veh(l.vid);
       addNote(l.vid, `${v?.name ?? l.vid}: ${l.message}`, 'WARN', l.at);
     }
+    emit();
+  });
+
+  // 役割を選んで送られる知らせ（管理者だけ・オペレーターと管理者だけ。自分あての申請のお知らせ notices:new とは別）。
+  // 同じ名前の知らせは新しいほうに置き換える
+  on('notice:new', (n: ApiRoleNotice) => {
+    S.notes = S.notes.filter((x) => x.key !== n.key);
+    addNote(n.vehicleId, n.text, n.level, ms(n.at) ?? now(), { key: n.key, always: n.always });
+    if (n.level === 'ERROR' && S.sound && (n.always || S.notify.ERROR)) playAlarm();
+    emit();
+  });
+  on('notice:clear', (n: { key: string }) => {
+    S.notes = S.notes.filter((x) => x.key !== n.key);
+    emit();
+  });
+  // 緊急停止がまだ届いていない車両の一覧（つながったときと、変わるたびに全部届く。FLEET-036・037）
+  on('estop:undelivered', (p: { vehicles: Undelivered[] }) => {
+    S.undelivered = p.vehicles;
     emit();
   });
 
@@ -810,7 +837,7 @@ function listen() {
 // 【仮】デモモードの切り替え（設定 → デモ）。この端末のブラウザだけで動き、サーバーには何も送らない
 // ---------------------------------------------------------------
 function clearData() {
-  Object.assign(S, { requests: [], openReqs: [], notices: [], waiting: 0, vehicles: [], tasks: [], logs: [], notes: [], drawer: null, modal: null, popover: null, mapMode: null });
+  Object.assign(S, { requests: [], openReqs: [], notices: [], waiting: 0, vehicles: [], tasks: [], logs: [], notes: [], undelivered: [], drawer: null, modal: null, popover: null, mapMode: null });
   pagedLogs.clear();
 }
 
@@ -856,7 +883,7 @@ export function startSession(user: { id?: string; username: string; role: string
 
 export function endSession() {
   inSession = false;
-  Object.assign(S, { requests: [], openReqs: [], notices: [], waiting: 0, loaded: false, vehicles: [], tasks: [], logs: [], notes: [], drawer: null, modal: null, popover: null, mapMode: null });
+  Object.assign(S, { requests: [], openReqs: [], notices: [], waiting: 0, loaded: false, vehicles: [], tasks: [], logs: [], notes: [], undelivered: [], drawer: null, modal: null, popover: null, mapMode: null });
   emit();
 }
 
@@ -919,7 +946,8 @@ export function closePop() {
 // ---------------------------------------------------------------
 export async function estop(id: string) {
   const v = veh(id);
-  if (!v || !v.online || v.status === 'ERROR') return;
+  // 通信断の車両にも送る（届くかもしれないので。届くまで運行管理システムが送り直す。SAFETY-057）
+  if (!v || v.status === 'ERROR') return;
   const show = (res: SocketAck) => {
     if (res.ok) toast(`${v.name} に緊急停止を送信しました`, 'warn');
     else toast(`${v.name} の緊急停止: ${res.error}`, 'error');

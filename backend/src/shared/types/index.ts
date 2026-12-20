@@ -113,4 +113,30 @@ export interface LogPayload {
   message: string;
   details?: Record<string, unknown>;
   timestamp: string;
-}
+}
+
+// 役割を選んで送る知らせ（notice:new。画面のヘッダーのベルに出す。DB には残さない。
+// FLEET-036・MAP-032・MAP-089・REMOTE-072。送るのは shared/outbound/socketNotices.ts）
+export interface NoticePayload {
+  /** 知らせの印。同じ印の知らせは、画面が置き換える。消すとき（notice:clear）にも使う */
+  key: string;
+  /** ベルでの種類（INFO = お知らせ / WARN = 警告 / ERROR = 異常） */
+  level: 'INFO' | 'WARN' | 'ERROR';
+  text: string;
+  /** 関わる車両（無ければ null。押すとその車両を開く） */
+  vehicleId: string | null;
+  /** 各自の通知の設定で、その種類を切っていても出すか（安全の知らせ。FLEET-036） */
+  always: boolean;
+  /** 送った時刻（ISO 8601） */
+  at: string;
+}
+
+// 知らせを消す（notice:clear。FLEET-037）
+export interface NoticeClearPayload {
+  key: string;
+}
+
+// 緊急停止が届いていない車両の一覧（estop:undelivered。画面の上部の赤い帯。FLEET-036・037）。変わるたびに全部を送る
+export interface EstopUndeliveredPayload {
+  vehicles: { vehicleId: string; text: string }[];
+}

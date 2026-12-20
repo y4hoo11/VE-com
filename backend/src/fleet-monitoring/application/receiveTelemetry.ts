@@ -4,6 +4,7 @@
 //     1. PC1 の報告なら、やりかけの移動があるかを覚える
 //     2. 異常以外の状態が届いたら、安全が覚えている自動で戻る異常の原因を忘れる（解除の操作が要る原因は残す。FLEET-003・009）
 //        （列で待たせると、あとから届いた緊急停止で立てたラッチを、前に届いた報告が消してしまうため。docs/architecture.md の 11.1）
+//        異常停止中が届いたら、緊急停止の命令が届いたので、安全に送り直しをやめさせる（FLEET-037。列で待たせず、すぐ止める）
 //     3. 状態の入った報告（自律走行PC から）なら、届いた時刻を覚える（FLEET-083）
 //        （列では、まだ始まっていない報告が、あとから届いた状態の入っていない報告に置き換わって捨てられる。届いた時刻まで捨てないため）
 //   write   … 車両ごとの列の中で呼ぶ（まだ始まっていない古い報告は捨てられ、最新の1件だけが走る）
@@ -12,7 +13,7 @@
 //        最後に届いた時刻は、3 で覚えた時刻があるときだけ書き換える。車体の安全装置からの状態の入っていない報告は、値を写すだけ（FLEET-083・005）
 //        解除の操作が要る異常を覚えている異常停止中の車両が異常以外を知らせたら、異常停止中のままにし、続けて届く間は1回だけ記録に残す（FLEET-009）
 //     5. 画面に写しを知らせる → 通信断から戻したら記録に残す → 状態が変わったら知らせる（自動割り当てのやり直し）
-import { pendingMoveFromTelemetry, statusForNewVehicle, telemetryClearsEmergency, telemetryStatusUpdate } from '@ve-con/domain';
+import { VehicleStatus, pendingMoveFromTelemetry, statusForNewVehicle, telemetryClearsEmergency, telemetryStatusUpdate } from '@ve-con/domain';
 import type { FleetEventPublisher } from './events';
 import type { Clock, EmergencyCauses, FleetVehicleLog, PendingMoveStore, TelemetryWriter } from './ports';
 
@@ -56,6 +57,7 @@ export function makeReceiveTelemetry(deps: {
       const pending = pendingMoveFromTelemetry(m);
       if (pending !== undefined) deps.pendingMoves.set(vehicleId, pending);
       if (telemetryClearsEmergency(m.status)) deps.emergency.forgetRecovered(vehicleId);
+      else if (m.status === VehicleStatus.ERROR) deps.emergency.stoppedReported(vehicleId);
       if (hasStatus(m)) statusHeardAt.set(vehicleId, deps.clock.now());
     },
 

@@ -178,7 +178,7 @@ export function Monitor() {
                     <Btn
                       size="sm"
                       variant="dangerO"
-                      disabled={!v.online || v.status === 'ERROR'}
+                      disabled={v.status === 'ERROR'} // 通信断でも押せる（届くまで運行管理システムが送り直す。SAFETY-057）
                       onClick={(e) => {
                         e.stopPropagation();
                         estop(v.id);

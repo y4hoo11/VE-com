@@ -17,6 +17,12 @@ export interface ActiveMapPublisher {
   publish(mapId: string): void;
 }
 
+/** 管理者への知らせ（ログインしている管理者のベルに出す。残さない。MAP-032） */
+export interface MapAdminNotices {
+  /** 設定を読めず、使う地図を車両に送れなかった */
+  activeMapNotSent(): void;
+}
+
 /** 今の設定の「使う地図」を読む口（設定と承認のコンテキストが持つ。main/map.ts から関数で渡す） */
 export interface ActiveMapSetting {
   activeMapId(): Promise<string>;

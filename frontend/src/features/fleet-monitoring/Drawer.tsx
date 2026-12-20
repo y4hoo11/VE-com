@@ -126,7 +126,7 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
           )}
         </div>
       )}
-      {off && <div className="rounded-lg bg-slate-100 p-3 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">車両からデータが届いていません（通信断）。電源とネットワークを確認してください。操作はできません。</div>}
+      {off && <div className="rounded-lg bg-slate-100 p-3 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">車両からデータが届いていません（通信断）。電源とネットワークを確認してください。緊急停止のほかは操作できません。</div>}
 
      {inDrawer ? (
   // 横から出るパネル：カメラ映像
@@ -217,7 +217,7 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
           </Btn>
           <button
             type="button"
-            disabled={off || v.status === 'ERROR'}
+            disabled={v.status === 'ERROR'} // 通信断でも押せる（届くまで運行管理システムが送り直す。SAFETY-057）
             onClick={() => estop(v.id)}
             className="w-full rounded-lg bg-red-600 py-3.5 text-base font-extrabold tracking-wider text-white hover:bg-red-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-red-300 dark:disabled:bg-red-950"
           >

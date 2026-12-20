@@ -3,6 +3,8 @@
 // VehicleStatusReported（自動割り当てのやり直し）は画面には送らない。main/dispatch.ts が運行管理につなぐ
 import type { VehicleClearancePayload, VehiclePathPayload, VehicleUpdatePayload } from '../../shared/types';
 import { notifyVehicleLog } from '../../shared/outbound/prismaVehicleLogWriter';
+import { oneTimeKey, sendNotice } from '../../shared/outbound/socketNotices';
+import { mapSwitchFailedText } from '../wording';
 import { socketServer } from '../../shared/socketServer';
 import type { FleetEvent } from '../application/events';
 
@@ -28,6 +30,10 @@ export function notifyFleetEvent(event: FleetEvent) {
       socketServer.broadcastVolatile('vehicle:clearance', payload);
       return;
     }
+    case 'MapSwitchFailed':
+      // ログインしている管理者のベルに出す（MAP-089。残さない）。種類は、車両の記録の重さ（失敗は異常。MAP-013）にそろえる
+      sendNotice(['ADMIN'], { key: oneTimeKey('MAP_SWITCH_FAILED', event.vehicleId), level: 'ERROR', text: mapSwitchFailedText(event.vehicleId, event.mapId), vehicleId: event.vehicleId, always: false });
+      return;
     case 'VehicleStatusReported':
       return;
   }

@@ -85,6 +85,8 @@ export function startBackend() {
   dispatch.scheduler.start();
   dispatch.ackWatcher.start();
   remoteOperation.watcher.start();
+  remoteOperation.pauseWatcher.start();
+  safety.estopRetryWatcher.start();
 
   return { app, httpServer, ready };
 }
@@ -96,6 +98,8 @@ export async function stopBackend() {
   dispatch.scheduler.stop();
   dispatch.ackWatcher.stop();
   remoteOperation.watcher.stop();
+  remoteOperation.pauseWatcher.stop();
+  safety.estopRetryWatcher.stop();
   map.waypointReloadWatcher.stop();
   await socketServer.close();
   await mqttClient.endAsync();

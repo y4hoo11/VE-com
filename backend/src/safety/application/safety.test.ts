@@ -53,6 +53,8 @@ function world(opts: { status?: VehicleStatus | null; pendingMove?: boolean | nu
     },
     events: { publish: (list: readonly SafetyEvent[]) => list.forEach((e) => (trace.push(`event:${e.type}`), events.push(e))) },
     logger: { info: () => {}, warn: () => void trace.push('warn'), error: () => {} },
+    // 緊急停止の送り直し（estopRetry.test.ts が確かめる）
+    retry: { sent: () => {}, stopped: async () => {} },
   };
   return { trace, deps, latch, causes, events, logs, historyCalls, setStatus: (s: VehicleStatus) => (status = s) };
 }

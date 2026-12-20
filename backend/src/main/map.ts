@@ -9,6 +9,7 @@ import { makeWaypointQueries } from '../map/application/waypointQueries';
 import { makeDistributeActiveMap } from '../map/application/distributeActiveMap';
 import { DEFAULT_WAYPOINTS_DIR, YamlWaypointFiles } from '../map/outbound/yamlWaypointFiles';
 import { MqttMapPublisher } from '../map/outbound/mqttMapPublisher';
+import { socketMapAdminNotices } from '../map/outbound/socketMapAdminNotices';
 import { startActiveMapPublishing } from '../map/inbound/activeMapPublishing';
 import { makeMarkerEditing } from '../map/application/markerEditing';
 import { PrismaMarkerStore } from '../map/outbound/prismaMarkerStore';
@@ -37,7 +38,7 @@ function createMap() {
   });
 
   // ---- ユースケース ----
-  const distribute = makeDistributeActiveMap({ setting: { activeMapId: () => settings.queries.activeMapId() }, publisher, logger: mapLog });
+  const distribute = makeDistributeActiveMap({ setting: { activeMapId: () => settings.queries.activeMapId() }, publisher, logger: mapLog, notices: socketMapAdminNotices });
 
   // 設定で使う地図が変わったら、全車両の地図を切り替える
   settings.events.subscribe((e) => {

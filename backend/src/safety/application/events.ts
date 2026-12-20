@@ -11,6 +11,10 @@ export type SafetyEvent =
   | { type: 'EmergencyStopSent'; vehicleId: string }
   /** 緊急状態を解除し、待機中に戻した（画面は緊急停止の理由を消す） */
   | { type: 'EmergencyReleased'; vehicleId: string }
+  /** 緊急停止の命令から 1000 ミリ秒たっても異常停止中にならない（画面の赤い帯と、管理者のベルに出す。FLEET-036）。undelivered は、届いていない車両の全部 */
+  | { type: 'EstopUndelivered'; vehicleId: string; undelivered: string[] }
+  /** 送り直していた緊急停止が届いた（帯とベルの知らせを消す。FLEET-037） */
+  | { type: 'EstopDelivered'; vehicleId: string; undelivered: string[] }
   /** 車両の記録を書いた（画面に新着として知らせる） */
   | { type: 'VehicleLogWritten'; log: WrittenVehicleLog };
 

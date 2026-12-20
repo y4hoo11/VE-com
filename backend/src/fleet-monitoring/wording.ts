@@ -22,6 +22,10 @@ export function fleetLogEntry(event: FleetLogEvent): { level: 'INFO' | 'WARN' | 
   }
 }
 
+/** 車両から地図の切り替えの失敗が届いたときに、管理者に知らせる文（MAP-089）。地図の名前が届かなければ、名前を省く */
+export const mapSwitchFailedText = (vehicleId: string, mapId: string | null) =>
+  mapId ? `${vehicleId} は ${mapId} に切り替えられませんでした` : `${vehicleId} は地図を切り替えられませんでした`;
+
 /** 断ったときの HTTP の応答（状態コードと文）。INVALID_NAME・INVALID_CAMERA_URL の文は、画面（frontend の fleet-monitoring/vehicleInput.ts）にも写してある。変えるときは一緒に変える */
 export const VEHICLE_REFUSALS: Record<VehicleRefusal, { status: number; error: string }> = {
   INVALID_ID: { status: 400, error: '車両IDは「AGV-数字2桁」の形にしてください（例: AGV-05）' },

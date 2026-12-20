@@ -442,7 +442,7 @@ function DriveHud({ v, drive }: { v: Vehicle; drive: Drive }) {
         {/* 右：緊急停止 */}
         <button
           type="button"
-          disabled={!v.online || v.status === 'ERROR'}
+          disabled={v.status === 'ERROR'} // 通信断でも押せる（届くまで運行管理システムが送り直す。SAFETY-057）
           onClick={(e) => {
             estop(v.id);
             e.currentTarget.blur(); // フォーカスが残ると SPACE の動きが変わるので外す

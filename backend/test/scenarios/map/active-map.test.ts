@@ -2,11 +2,11 @@
 // 地点のファイルは、test/support/setupEnv.ts がこのテストのファイルのために写した一時フォルダー（WAYPOINTS_DIR）にある。
 // admin_b1 には、本物でも地図のための地点のファイルが無い。「共通の地点のファイル」は、今は本物には無いので、その一時フォルダーに置いて作る。
 //
-// 使用する地図を全車両に配るシナリオ（MAP-001・002・030・031・085・086）は、MQTT のメッセージ（agv/config/map）と開発者向けの記録で確かめる。
+// 使用する地図を全車両に配るシナリオ（MAP-001・002・030・031・032・085・086）は、MQTT のメッセージ（agv/config/map）と開発者向けの記録で確かめる。
+// 管理者への知らせ（MAP-032）は、ログインしている管理者の画面に届く知らせ（Socket.IO の notice:new）で確かめる。
 //
 // 書いていないもの：
 //   - MAP-041（地点を示さず、見る人の役割で文を変えて示す）… 画面だけが決めること。frontend の WaypointPanel.test.tsx と store/map.test.ts が確かめる
-//   - MAP-032（設定を読めなければ、管理者全員に知らせる）… 管理者に知らせる動きがまだ無い（作り足す）
 import fs from 'node:fs';
 import path from 'node:path';
 import mqtt from 'mqtt';
@@ -183,4 +183,35 @@ test('MAP-086 地図の名前がちょうど 64 文字なら、運行管理シ�
   // Then 運行管理システムは、全車両に「使用する地図は（a を 64 文字並べた名前）」と送る
   await eventually(() => expect(sentMaps()).toEqual([name]), RECONNECT_TIMEOUT_MS);
   expect(world.devLog.records()).not.toContainEqual(expect.objectContaining({ event: 'MAP_ID_INVALID' }));
+});
+
+test('MAP-032 設定を読めなければ、運行管理システムは車両に地図を送らず、管理者全員に知らせる', async () => {
+  // 管理者全員（2人）と、管理者でないオペレーターが、運行管理システムを開いている（ログインは設定を読むので、先に済ませる）
+  const operator = await world.api.loginAs('OPERATOR');
+  const admins = [await world.openScreen(await world.api.loginAs('ADMIN', 'kanri_a')), await world.openScreen(await world.api.loginAs('ADMIN', 'kanri_b'))];
+  const operatorScreen = await world.openScreen(operator);
+  // Given 設定を読もうとすると、失敗が返る（設定の表の名前を一時的に変えて、読めなくする）
+  await testDb().$executeRawUnsafe('ALTER TABLE system_settings RENAME TO system_settings_hidden');
+  try {
+    // When 運行管理システムが車両との通信網につながる
+    await cutBackendConnection();
+    // Then 管理者全員に「設定を読み込めなかったため、使用地図を車両に送れませんでした。」と知らせる
+    for (const admin of admins) {
+      expect(await admin.waitForEvent<{ level: string; text: string; vehicleId: string | null; always: boolean }>('notice:new', () => true, RECONNECT_TIMEOUT_MS)).toMatchObject({
+        level: 'ERROR',
+        text: '設定を読み込めなかったため、使用地図を車両に送れませんでした。',
+        vehicleId: null,
+        always: false,
+      });
+    }
+    // And 開発者向けの記録に MAP_READ_FAILED（error。読めなかった理由付き）が残る
+    expect(world.devLog.records()).toContainEqual(expect.objectContaining({ level: 'error', event: 'MAP_READ_FAILED', err: expect.objectContaining({ message: expect.any(String) }) }));
+  } finally {
+    await testDb().$executeRawUnsafe('ALTER TABLE system_settings_hidden RENAME TO system_settings');
+  }
+  // 管理者でない人には知らせない
+  expect(operatorScreen.eventsNamed('notice:new')).toEqual([]);
+  // And 運行管理システムは、車両に地図を送らない（印の命令が届いたら、それより前に送った地図も届いている。support/flush.ts）
+  await world.flushCommands(operator);
+  expect(sentMaps()).toEqual([]);
 });

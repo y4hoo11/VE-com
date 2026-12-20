@@ -1,7 +1,9 @@
 // remote-operation/application/sendVehicleCommand.ts
 // 画面からの単発の命令（一時停止・再開、積み降ろし完了、地点へ移動、ホームへ戻る、現在地の設定）を車両に送る。
-// ルールは domain（packages/domain/src/remote-operation/vehicleCommand.ts）。記録に残してから送る
+// ルールは domain（packages/domain/src/remote-operation/vehicleCommand.ts）。記録に残してから送る。
+// 一時停止・再開を送ったら、イベントで知らせる（一時停止が 10 分続いたら警告する。REMOTE-072・073）
 import { decideVehicleCommand, readVehicleCommand, type CommandRefusal } from '@ve-con/domain';
+import type { RemoteOperationEventPublisher } from './events';
 import type { EmergencyRecovery, RemoteCommands, RemoteMap, RemoteVehicleLog, RemoteVehicles } from './ports';
 
 export type SendCommandResult =
@@ -19,6 +21,7 @@ export function makeSendVehicleCommand(deps: {
   isManualDriving: (vehicleId: string) => boolean;
   commands: RemoteCommands;
   vehicleLog: RemoteVehicleLog;
+  events: RemoteOperationEventPublisher;
 }): SendVehicleCommand {
   return async ({ role, actorName, data }) => {
     const read = readVehicleCommand(role, data);
@@ -44,6 +47,8 @@ export function makeSendVehicleCommand(deps: {
     // 車両との通信網につながっていなくても、記録して送り、届いていないと返す（REMOTE-007）
     await deps.vehicleLog.record(vehicleId, { kind: 'COMMAND_SENT', command, actorName });
     deps.commands.send(vehicleId, command);
+    if (command.type === 'PAUSE') deps.events.publish([{ type: 'PauseSent', vehicleId }]);
+    else if (command.type === 'RESUME') deps.events.publish([{ type: 'ResumeSent', vehicleId }]);
     if (!deps.commands.isConnected()) return { ok: false, notDelivered: true };
     return { ok: true };
   };

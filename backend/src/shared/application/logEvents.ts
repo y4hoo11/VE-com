@@ -42,6 +42,9 @@ export const LOG_EVENTS = [
   'EMERGENCY_REPORTED', // 車両が緊急停止を知らせてきた
   'EMERGENCY_FROM_UNKNOWN_VEHICLE', // 登録されていない車両から緊急停止が届いた
   'WEB_ESTOP', // 画面から緊急停止を受けた
+  'ESTOP_UNDELIVERED', // 緊急停止の命令から 1000 ミリ秒たっても異常停止中にならないので、送り直しを始めた（FLEET-036）
+  'ESTOP_DELIVERED', // 送り直していた緊急停止が届いて、異常停止中になった（FLEET-037）
+  'ESTOP_RETRY_CHECK_FAILED', // 緊急停止の送り直しの見回り（または届いたあとの記録・知らせ）が失敗した
 
   // ---- 車両の状態監視 ----
   'OFFLINE_CHECK_FAILED', // 通信断の見回りが失敗した
@@ -67,6 +70,10 @@ export const LOG_EVENTS = [
   'WAYPOINTS_RELOADED', // 起動のときに読めなかった DB の地点を、あとから読めた（MAP-103）
   'MAP_SWITCH_UNKNOWN', // 車両から、知らない種類の地図の切り替えの知らせが届いた。車両の記録には残さない（MAP-037）
   'MAP_SWITCH_FROM_UNKNOWN_VEHICLE', // 登録されていない車両から、地図の切り替えの知らせが届いた。車両の記録には残さない（MAP-014）
+
+  // ---- 遠隔操作（一時停止の見回り） ----
+  'PAUSE_TOO_LONG', // 一時停止を送ってから 10 分たっても再開を送っていない（REMOTE-072）
+  'PAUSE_CHECK_FAILED', // 一時停止の見回りが失敗した
 ] as const;
 
 export type LogEvent = (typeof LOG_EVENTS)[number];

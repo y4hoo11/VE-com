@@ -59,7 +59,7 @@ function world(initial: VehicleStatus | null = 'IDLE') {
     vehicles,
     pendingMoves: { set: (id: string, p: boolean) => void pending.set(id, p), get: (id: string) => pending.get(id) ?? null },
     testOnline: { set: (id: string, on: boolean) => void (on ? testOnline.add(id) : testOnline.delete(id)), list: () => [...testOnline] },
-    emergency: { forgetRecovered: () => void trace.push('forget'), hasLatched: (id: string) => latched.has(id) },
+    emergency: { forgetRecovered: () => void trace.push('forget'), hasLatched: (id: string) => latched.has(id), stoppedReported: () => void trace.push('stopped') },
     vehicleLog: {
       write: async (vehicleId: string, event: FleetLogEvent) => {
         trace.push(`log:${event.kind}`);
@@ -97,10 +97,10 @@ describe('定期報告（receiveTelemetry）', () => {
     expect(w.pending.get('A')).toBe(false);
   });
 
-  test('異常停止中が届いても原因は忘れない。状態が変わらなければ知らせない', async () => {
+  test('異常停止中が届いても原因は忘れない（緊急停止が届いたと安全に伝える。FLEET-037）。状態が変わらなければ知らせない', async () => {
     const w = world('ERROR');
     await receive(w, 'A', { status: 'ERROR' });
-    expect(w.trace).toEqual(['|', 'read', 'upsert', 'event:VehicleCopyChanged']);
+    expect(w.trace).toEqual(['stopped', '|', 'read', 'upsert', 'event:VehicleCopyChanged']);
   });
 
   test('FLEET-009 解除の操作が要る異常を覚えていれば、異常以外が届いても異常停止中のままにし、続けて届いても記録は1回だけ', async () => {

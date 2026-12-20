@@ -27,6 +27,8 @@ export type FleetEvent =
   | { type: 'VehicleStatusReported'; vehicleId: string }
   /** 車両を登録した・削除した（画面は車両の一覧を取り直す） */
   | { type: 'VehiclesChanged' }
+  /** 車両から地図の切り替えの失敗が届いた（ログインしている管理者のベルに出す。MAP-089）。mapId は切り替えようとした地図（届かなければ null） */
+  | { type: 'MapSwitchFailed'; vehicleId: string; mapId: string | null }
   /** 車両の記録を書いた（画面に新着として知らせる） */
   | { type: 'VehicleLogWritten'; log: WrittenVehicleLog }
   /** Nav2 が計画した経路（DB には保存せず、画面に流すだけ） */

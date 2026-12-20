@@ -3,7 +3,6 @@
 // 車両の代わりに、テストが agv/{id}/map（docs/agv_protocol.md 2-8）を送る。知らせの種類は state の値（保留 PENDING・切り替え済み CHANGED・固定 LOCKED・失敗 FAILED）
 //
 // 書いていないもの：
-//   - MAP-089（失敗を管理者全員に知らせる）… まだ作っていない（@ready）
 //   - MAP-036（理由の無い知らせを日本語で残す）… まだ作り直していない（@ready）。今の動きは下の「（今の動き）」で固定する
 import { expect, test } from 'vitest';
 import { LogLevel } from '@prisma/client';
@@ -88,4 +87,37 @@ test('（今の動き）理由の付いていない知らせは、地図の名�
   await background();
   await world.vehicles.publish(AGV_01, 'map', { state: 'CHANGED', mapId: WAREHOUSE });
   await eventually(async () => expect(await logsOf(AGV_01)).toEqual([{ level: LogLevel.INFO, message: '地図: 地図 warehouse_a: CHANGED' }]));
+});
+
+type Notice = { key: string; level: string; text: string; vehicleId: string | null; always: boolean };
+
+test('MAP-089 車両から地図の切り替えの失敗が届いたら、運行管理システムは管理者全員に知らせる', async () => {
+  // Given AGV-01 は demo_map を使っている（Background の車両は demo_map にいる）
+  await background();
+  // 管理者全員（2人）と、管理者でない人（オペレーター・閲覧者）が、運行管理システムを開いている
+  //   「管理者全員」は、ログインしている管理者の端末にだけ送る（2026-12-19 に決まった）
+  const admins = [await world.openScreen(await world.api.loginAs('ADMIN', 'kanri_a')), await world.openScreen(await world.api.loginAs('ADMIN', 'kanri_b'))];
+  const others = [await world.openScreen(await world.api.loginAs('OPERATOR')), await world.openScreen(await world.api.loginAs('VIEWER'))];
+
+  // When AGV-01 から、地図 warehouse_a への切り替えの「失敗」が届く
+  await world.vehicles.publish(AGV_01, 'map', { state: 'FAILED', mapId: WAREHOUSE, reason: '地図のファイルがありません' });
+
+  // Then 管理者全員に「AGV-01 は warehouse_a に切り替えられませんでした」と知らせる
+  for (const admin of admins) {
+    expect(await admin.waitForEvent<Notice>('notice:new')).toMatchObject({ level: 'ERROR', text: 'AGV-01 は warehouse_a に切り替えられませんでした', vehicleId: AGV_01, always: false });
+  }
+  // 管理者でない人には知らせない（記録が増えたことは、全員に知らされる。MAP-013）
+  for (const other of others) {
+    await other.waitForEvent('log:new', (p: { vehicleId?: string }) => p.vehicleId === AGV_01);
+    expect(other.eventsNamed('notice:new')).toEqual([]);
+  }
+});
+
+test('MAP-089 失敗でない知らせ（保留・切り替え済み・固定）では、管理者に知らせない', async () => {
+  await background();
+  const admin = await world.openScreen(await world.api.loginAs('ADMIN'));
+  for (const state of ['PENDING', 'CHANGED', 'LOCKED']) await world.vehicles.publish(AGV_01, 'map', { state, mapId: WAREHOUSE, reason: state });
+  await eventually(async () => expect(await logsOf(AGV_01)).toHaveLength(3));
+  await admin.waitForEvent('log:new', (p: { message?: string }) => p.message === '地図: LOCKED');
+  expect(admin.eventsNamed('notice:new')).toEqual([]);
 });

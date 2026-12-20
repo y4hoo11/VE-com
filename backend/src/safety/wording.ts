@@ -18,8 +18,15 @@ export function safetyLogEntry(event: SafetyLogEvent): { level: 'INFO' | 'ERROR'
       return { level: 'ERROR', message: `Webから緊急停止を指示しました（操作: ${event.actorName}）` };
     case 'RELEASED':
       return { level: 'INFO', message: `${RELEASE_LOG_PREFIX}（${event.held ? '移動は一時停止のまま・' : ''}操作: ${event.actorName}）` };
+    case 'ESTOP_UNDELIVERED':
+      return { level: 'ERROR', message: estopUndeliveredText(event.vehicleId) };
+    case 'ESTOP_DELIVERED':
+      return { level: 'INFO', message: `車両 ${event.vehicleId} に緊急停止が届きました` };
   }
 }
+
+/** 緊急停止が届いていない（車両の記録・画面の赤い帯・管理者のベルに同じ文を出す。FLEET-036） */
+export const estopUndeliveredText = (vehicleId: string) => `車両 ${vehicleId} に緊急停止が届いていません`;
 
 export const SAFETY_ERRORS: Record<ReleaseRefusal | 'NO_VEHICLE_ID', string> = {
   VIEWER_CANNOT_RELEASE: '閲覧のみの権限では解除できません',
@@ -28,7 +35,7 @@ export const SAFETY_ERRORS: Record<ReleaseRefusal | 'NO_VEHICLE_ID', string> = {
   NOT_IN_EMERGENCY: 'この車両は緊急状態ではありません',
 };
 
-export const ESTOP_NOT_DELIVERED = 'MQTTブローカーに接続されていないため、停止命令がまだ車両に届いていません';
+export const ESTOP_NOT_DELIVERED = '車両との通信網につながっていないため、停止命令がまだ車両に届いていません';
 export const ESTOP_FAILED = '緊急停止の送信に失敗しました';
 export const RELEASE_NOT_DELIVERED = 'MQTTブローカーに接続されていないため、解除命令がまだ車両に届いていません';
 export const RELEASE_FAILED = '緊急状態の解除に失敗しました';

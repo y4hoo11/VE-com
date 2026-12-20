@@ -16,6 +16,7 @@ import { makeEventBus } from './eventBus';
 import { vehicleLogWriter } from './shared';
 import { safety } from './safety';
 import type { RemoteMap } from '../remote-operation/application/ports';
+import { pauseWatch, pauseWatcher } from './remoteOperationPause';
 
 function createRemoteOperation() {
   // ---- 出口 ----
@@ -48,10 +49,20 @@ function createRemoteOperation() {
     socketHandlers: (activeMap: RemoteMap) =>
       makeRemoteSocketHandlers({
         manualDrive,
-        sendCommand: makeSendVehicleCommand({ vehicles, emergency, map: activeMap, isManualDriving: manualDrive.isDriving, commands, vehicleLog }),
+        sendCommand: makeSendVehicleCommand({ vehicles, emergency, map: activeMap, isManualDriving: manualDrive.isDriving, commands, vehicleLog, events }),
       }),
     watcher: new ManualDriveWatcher(manualDrive),
+    /** 一時停止が続いていないかの見回り（REMOTE-072。main/server.ts が始め、止める） */
+    pauseWatcher,
+    /** 一時停止の見回りの中身（シナリオのテストが「見回りが走る」に使う） */
+    pauseWatch,
   };
 }
 
 export const remoteOperation = createRemoteOperation();
+
+// 一時停止・再開を送ったら、一時停止の見回りが覚える（REMOTE-072・073）
+remoteOperation.events.subscribe((e) => {
+  if (e.type === 'PauseSent') pauseWatch.paused(e.vehicleId);
+  else if (e.type === 'ResumeSent') pauseWatch.resumed(e.vehicleId);
+});

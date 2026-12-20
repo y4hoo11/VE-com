@@ -5,12 +5,19 @@
 import type { DriveRefusal, DriveSession, VehicleCommand, VehicleStatus } from '@ve-con/domain';
 
 export type { Clock } from '../../shared/application/clock';
+export type { Logger } from '../../shared/application/logger';
 
 export interface RemoteVehicles {
   /** 車両の状態。未登録なら null */
   findStatus(vehicleId: string): Promise<VehicleStatus | null>;
   /** 受け持っている（割り当て済み・実行中の）タスクの数 */
   countActiveTasks(vehicleId: string): Promise<number>;
+}
+
+/** 車両の表示名（一時停止が続いたときの文に入れる。REMOTE-072） */
+export interface VehicleNames {
+  /** 表示名。未登録なら null */
+  findName(vehicleId: string): Promise<string | null>;
 }
 
 /** 使用する地図と、その地点（地点へ移動の行き先を、送る前に確かめる。REMOTE-079） */
@@ -47,7 +54,9 @@ export type RemoteLogEvent =
   | { kind: 'DRIVE_STARTED'; actorName: string }
   /** reason … 操縦をやめた理由（「操縦をやめる」を押したときは無し） */
   | { kind: 'DRIVE_ENDED'; actorName: string; reason: DriveEndReason | null }
-  | { kind: 'COMMAND_SENT'; command: VehicleCommand; actorName: string };
+  | { kind: 'COMMAND_SENT'; command: VehicleCommand; actorName: string }
+  /** 一時停止を送ってから 10 分たっても再開を送っていない（REMOTE-072） */
+  | { kind: 'PAUSE_TOO_LONG'; vehicleName: string };
 
 /** 操縦が終わった理由（押した「やめる」以外） */
 export type DriveEndReason =
@@ -60,4 +69,10 @@ export type DriveEndReason =
 /** 車両の記録（書いて、すぐ画面に知らせる） */
 export interface RemoteVehicleLog {
   record(vehicleId: string, event: RemoteLogEvent): Promise<void>;
+}
+
+/** 役割を選んで、ログインしている人のベルに知らせる口（残さない。REMOTE-072） */
+export interface RemoteNotices {
+  /** 一時停止が 10 分続いている（オペレーターと管理者に、警告として） */
+  pauseTooLong(vehicleId: string, vehicleName: string): void;
 }

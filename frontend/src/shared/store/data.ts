@@ -116,11 +116,19 @@ export interface Log {
 
 export interface Note {
   id: number;
-  vid: string;
+  vid: string | null; // どの車両の知らせか（車両に結び付かない知らせは null）
   text: string;
   at: number;
   read: boolean;
   level: Level; // 通知の種類（INFO = お知らせ / WARN = 警告 / ERROR = 異常）。設定 → 表示の「受け取る通知」で絞る
+  key?: string; // 運行管理システムが役割を選んで送った知らせ（notice:new）の名前。同じ名前の知らせは消すとき（notice:clear）に使う
+  always?: boolean; // 通知の設定で切っていても出す（安全の知らせ。FLEET-036）
+}
+
+/** 緊急停止がまだ届いていない車両（画面の上部の赤い帯。FLEET-036・037） */
+export interface Undelivered {
+  vehicleId: string;
+  text: string;
 }
 
 export interface User {

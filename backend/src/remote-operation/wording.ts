@@ -78,7 +78,10 @@ function endReasonText(r: DriveEndReason): string {
   }
 }
 
-export function remoteLogEntry(event: RemoteLogEvent): { level: 'INFO'; message: string } {
+/** 一時停止が 10 分続いている（車両の記録と、オペレーター・管理者への知らせに同じ文を出す。REMOTE-072） */
+export const pauseTooLongText = (vehicleName: string) => `${vehicleName} は一時停止が 10 分続いています`;
+
+export function remoteLogEntry(event: RemoteLogEvent): { level: 'INFO' | 'WARN'; message: string; details?: Record<string, unknown> } {
   switch (event.kind) {
     case 'DRIVE_STARTED':
       return { level: 'INFO', message: `手動操縦を開始しました（操作: ${event.actorName}）` };
@@ -88,5 +91,8 @@ export function remoteLogEntry(event: RemoteLogEvent): { level: 'INFO'; message:
     }
     case 'COMMAND_SENT':
       return { level: 'INFO', message: `${commandDescription(event.command)}を指示しました（操作: ${event.actorName}）` };
+    case 'PAUSE_TOO_LONG':
+      // 技術の詳細に、役割を選んでベルに出す知らせだという印を付ける（画面は、この記録からはベルに出さない。オペレーターと管理者には別に届く）
+      return { level: 'WARN', message: pauseTooLongText(event.vehicleName), details: { kind: 'NOTICE', notice: 'PAUSE_TOO_LONG' } };
   }
 }

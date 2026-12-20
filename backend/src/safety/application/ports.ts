@@ -53,7 +53,11 @@ export interface PendingMoves {
 export type SafetyLogEvent =
   | { kind: 'EMERGENCY_REPORTED'; reason: string; details: Record<string, unknown> }
   | { kind: 'WEB_ESTOP'; actorName: string }
-  | { kind: 'RELEASED'; held: boolean; actorName: string };
+  | { kind: 'RELEASED'; held: boolean; actorName: string }
+  /** 緊急停止の命令から 1000 ミリ秒たっても異常停止中にならない（FLEET-036） */
+  | { kind: 'ESTOP_UNDELIVERED'; vehicleId: string }
+  /** 送り直していた緊急停止が届いて、異常停止中になった（FLEET-037） */
+  | { kind: 'ESTOP_DELIVERED'; vehicleId: string };
 
 /** 車両の記録（DB の vehicle_logs）に書く。画面への知らせは、ユースケースがイベントで送る */
 export interface SafetyVehicleLog {

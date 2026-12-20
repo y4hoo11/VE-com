@@ -93,7 +93,7 @@ export function Header() {
 export function AlertBanner() {
   const s = useStore();
   const errs = s.vehicles.filter((v) => v.status === 'ERROR' && v.err);
-  if (s.server && s.mqtt && !errs.length && !s.demo) return null;
+  if (s.server && s.mqtt && !errs.length && !s.undelivered.length && !s.demo) return null;
   return (
     <div className="relative z-[300] shrink-0">
       {/* 【仮】デモモードの表示。実データと見間違えないよう、どの画面でも出す */}
@@ -118,6 +118,18 @@ export function AlertBanner() {
           <span>命令は再接続まで車両に届きません。</span>
         </div>
       )}
+      {/* 緊急停止がまだ届いていない車両（FLEET-036）。閉じるボタンは付けない。異常停止中になったら運行管理システムが消す（FLEET-037） */}
+      {s.undelivered.map((u) => (
+        <div key={`undelivered-${u.vehicleId}`} role="alert" className="flex items-center gap-3 border-b border-red-700 bg-red-600 px-4 py-2.5 text-base text-white dark:border-red-800 dark:bg-red-800">
+          <span className="text-lg">⚠</span>
+          <b>{u.text}</b>
+          <span className="text-sm opacity-90">届いて異常停止中になるまで、運行管理システムが送り直しています。</span>
+          <div className="flex-1" />
+          <Btn size="sm" onClick={() => openVehicle(u.vehicleId)}>
+            車両を表示
+          </Btn>
+        </div>
+      ))}
       {errs.map((v) => (
         <div
           key={v.id}
@@ -279,6 +291,7 @@ function BellPop() {
             key={n.id}
             onClick={() => {
               n.read = true;
+              if (!n.vid) return emit(); // 車両に結び付かない知らせ（使用地図を送れなかった など）は、既読にするだけ
               nav('/');
               openVehicle(n.vid);
             }}
@@ -344,7 +357,7 @@ function VehPop({ id }: { id: string }) {
           カメラ・操縦
         </Btn>
         <div className="flex-1" />
-        <Btn size="sm" variant="danger" disabled={!v.online || v.status === 'ERROR'} onClick={() => estop(v.id)}>
+        <Btn size="sm" variant="danger" disabled={v.status === 'ERROR'} onClick={() => estop(v.id)}>
           ■ 停止
         </Btn>
       </div>

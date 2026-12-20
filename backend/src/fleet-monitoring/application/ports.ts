@@ -153,6 +153,8 @@ export interface EmergencyCauses {
   forgetRecovered(vehicleId: string): void;
   /** 解除の操作が要る原因を覚えているか（FLEET-009） */
   hasLatched(vehicleId: string): boolean;
+  /** 車両が定期報告で異常停止中を知らせた：緊急停止を送り直していたら、届いたのでやめる（FLEET-037。待たない） */
+  stoppedReported(vehicleId: string): void;
 }
 
 /** 車両の記録に残す出来事（文は fleet-monitoring/wording.ts） */

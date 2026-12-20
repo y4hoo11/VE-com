@@ -1,7 +1,7 @@
 // shared/socketServer.ts
 // 画面とのリアルタイムの通信（Socket.IO）のサーバー。コンテキストに属さない部分だけを持つ：
 //   - サーバーを立てる・閉じる、つないだときのトークンの確認（確かめ方は main/ から渡す。shared から認証のコンテキストを import しないため）
-//   - 画面へ知らせる口（broadcast と、人を選んで送る sendTo）。どの知らせを送るかは、各コンテキストの出口（outbound の notifier）が決める
+//   - 画面へ知らせる口（broadcast と、人を選んで送る sendTo、役割を選んで送る sendToRoles）。どの知らせを送るかは、各コンテキストの出口（outbound の notifier）が決める
 //   - 画面から受ける命令の登録口（onConnection）。命令の中身は、各コンテキストの入口（inbound の socketHandlers）が受ける
 //   - 利用者ごとの接続を切る（同じアカウントで別の端末がログインした・削除・権限変更）
 // 知らせと命令の名前・形は、前の shared/socketService.ts と同じ（frontend が使っている）
@@ -80,6 +80,18 @@ class SocketServer {
     const to = new Set(userIds);
     for (const s of this.io.sockets.sockets.values()) {
       if (to.has((s.data.user as AuthUser | undefined)?.id ?? '')) s.emit(event, payload);
+    }
+  }
+
+  /**
+   * その役割の利用者の画面にだけ知らせる（ログインしてつながっている画面だけ。残さない）。
+   * 役割はつないだときのもの。役割を変えたときは disconnectUser で切るので、つなぎ直したときの役割で送り分ける
+   */
+  sendToRoles(roles: readonly AuthUser['role'][], event: string, payload: unknown) {
+    if (!this.io || roles.length === 0) return;
+    for (const s of this.io.sockets.sockets.values()) {
+      const role = (s.data.user as AuthUser | undefined)?.role;
+      if (role && roles.includes(role)) s.emit(event, payload);
     }
   }
 
