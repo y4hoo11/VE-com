@@ -275,20 +275,25 @@ test('FLEET-010 車両が緊急停止を送信したら、異常停止中にす�
   expect(await screen.emit('vehicle_command', { vehicleId: id, type: 'SET_POSE', x: 1, y: 2, theta: 0 })).toEqual({ ok: true });
 });
 
-test('（今の動き）理由・原因の無い緊急停止は、既定の理由で記録し、原因は空で知らせる', async () => {
-  const id = 'A010-noreason';
-  await givenVehicle({ id, status: VehicleStatus.RUNNING });
+// 原因が付いていない知らせ（理由も無い）も、同じ理由にする。原因は空のまま画面に知らせる
+test.each([
+  ['原因は障害物で進めない、理由は空', { code: 'BLOCKED', reason: '' }, 'BLOCKED'],
+  ['原因も理由も付いていない', {}, null],
+] as const)('SAFETY-021 %s の緊急停止が届いたら、理由を「障害物接近による緊急制動」として記録し、画面に知らせる', async (_label, message, code) => {
+  const id = `A021-${code ?? 'nocode'}`;
+  await givenVehicle({ id, status: VehicleStatus.IDLE });
   const operator = await world.api.loginAs('OPERATOR');
   const screen = await world.openScreen(operator);
-  await world.vehicles.emergency(id, {});
+  await world.vehicles.emergency(id, message);
   expect(await screen.waitForEvent('vehicle:update', (p: Record<string, unknown>) => p.id === id)).toEqual({
     id,
     status: 'ERROR',
     emergencyReason: '障害物接近による緊急制動',
-    emergencyCode: null,
+    emergencyCode: code,
     emergencySource: null,
   });
   await eventually(async () => expect(await logsOf(id)).toEqual([{ level: LogLevel.ERROR, message: '緊急停止: 障害物接近による緊急制動' }]));
+  await eventually(async () => expect((await vehicle(id))?.status).toBe(VehicleStatus.ERROR));
 });
 
 test('FLEET-011 未登録の車両から緊急停止が届いても、記録しない', async () => {

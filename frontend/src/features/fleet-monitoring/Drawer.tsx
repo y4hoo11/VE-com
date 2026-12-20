@@ -112,7 +112,7 @@ export function VehiclePanel({ v, inDrawer }: { v: Vehicle; inDrawer?: boolean }
           <div className="font-bold text-red-700 dark:text-red-300">⚠ {ERR[v.err.code] ?? v.err.code}</div>
           <div className="mt-0.5">{v.err.reason}</div>
           <div className="mt-1 text-xs text-slate-500">
-            {v.err.code} / {v.err.source} / {fmtT(v.err.at)} ・ {v.err.latched ? '解除の操作が必要' : '原因がなくなれば自動で戻ります'}
+            {v.err.code} / {v.err.source} / {fmtT(v.err.at)} ・ {v.err.latched ? '解除の操作が必要' : '原因がなくなると自動で戻ります'}
           </div>
           {v.err.latched && (
             <Btn size="sm" variant="danger" op className="mt-2" onClick={() => askClear(v.id)}>
