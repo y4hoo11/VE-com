@@ -50,9 +50,10 @@ export function makeLogin(deps: {
  *   EXPIRED       … ログインが有効な時間を過ぎた（AUTH-004）
  *   REPLACED      … 同じアカウントで、後から別の端末がログインした（AUTH-010）
  *   RESTARTED     … 運行管理システムを再起動する前のログイン（AUTH-012）
+ *   PASSWORD_CHANGED … パスワードが変わる前のログイン（AUTH-030・040）
  *   USER_GONE     … 削除された利用者（トークンの期限内でも使えなくする）
  */
-export type AuthRejection = 'INVALID_TOKEN' | 'EXPIRED' | 'REPLACED' | 'RESTARTED' | 'USER_GONE';
+export type AuthRejection = 'INVALID_TOKEN' | 'EXPIRED' | 'REPLACED' | 'RESTARTED' | 'PASSWORD_CHANGED' | 'USER_GONE';
 
 export type AuthCheck = { kind: 'ok'; user: AuthUser } | { kind: 'rejected'; reason: AuthRejection; userId?: string };
 
@@ -69,6 +70,7 @@ export function makeAuthenticate(deps: { users: Users; tokens: Tokens; sessions:
     const session = deps.sessions.check(userId, claims.sid);
     if (session === 'unknown') return { kind: 'rejected', reason: 'RESTARTED', userId };
     if (session === 'replaced') return { kind: 'rejected', reason: 'REPLACED', userId };
+    if (session === 'passwordChanged') return { kind: 'rejected', reason: 'PASSWORD_CHANGED', userId };
     const user = await deps.users.findAuthUser(userId);
     return user ? { kind: 'ok', user } : { kind: 'rejected', reason: 'USER_GONE', userId };
   };

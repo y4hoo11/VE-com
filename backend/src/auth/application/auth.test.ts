@@ -18,6 +18,8 @@ function setup(opts: { driving?: boolean; admins?: string[] } = {}) {
     findRole: async (id: string) => (id === alice.id ? alice.role : null),
     adminIds: async () => opts.admins ?? [alice.id],
     withAdminsLocked: (work: (u: Users) => Promise<unknown>) => work(users),
+    update: async (id: string) => ({ kind: 'done', user: { id, username: alice.username, email: 'alice@example.test', role: alice.role, createdAt: NOW } }),
+    setPasswordHash: async () => undefined,
   } as unknown as Users;
   const passwords: Passwords = { hash: async (p) => `hash:${p}`, matches: async (p, h) => h === `hash:${p}` };
   // トークンは「token:利用者:番号:期限のミリ秒」
@@ -35,16 +37,18 @@ function setup(opts: { driving?: boolean; admins?: string[] } = {}) {
       return 's2';
     },
     check: (id, sid) => (!current.has(id) ? 'unknown' : current.get(id) === sid ? 'current' : 'replaced'),
+    passwordChanged: (id, o) => calls.push(`passwordChanged:${id}:${o.keepCurrent ? 'keep' : 'all'}`),
   };
   const clock = { at: NOW, now: () => clock.at };
   const notifier: AuthNotifier = {
     usersChanged: () => calls.push('usersChanged'),
     replaceSession: (id) => calls.push(`replace:${id}`),
     disconnectUser: (id) => calls.push(`disconnect:${id}`),
+    passwordChanged: (id) => calls.push(`logout:${id}`),
   };
   const login = makeLogin({ users, passwords, tokens, sessions, notifier, isUserDriving: () => !!opts.driving, loginHours: async () => 12, clock });
   const authenticate = makeAuthenticate({ users, tokens, sessions, clock });
-  return { login, authenticate, clock, current, checkPassword: makeCheckPassword({ users, passwords }), manage: makeManageUsers({ users, passwords, notifier }), calls };
+  return { login, authenticate, clock, current, checkPassword: makeCheckPassword({ users, passwords }), manage: makeManageUsers({ users, passwords, notifier, sessions }), calls };
 }
 
 describe('設定の変更のサイン（本人のパスワード）', () => {
@@ -111,5 +115,35 @@ describe('利用者の管理', () => {
     expect(await manage.update('x', 'u1', { role: 'OPERATOR' })).toEqual({ kind: 'refused', reason: 'LAST_ADMIN_ROLE' });
     expect(await manage.update('u1', 'u1', { role: 'OPERATOR' })).toEqual({ kind: 'refused', reason: 'OWN_ROLE' });
     expect(await manage.remove('x', 'nobody')).toEqual({ kind: 'refused', reason: 'USER_NOT_FOUND' });
+  });
+
+  test('AUTH-040 管理者がほかの利用者のパスワードを設定し直したら、その人のログインを全部使えなくし、端末をログアウトさせる（再接続はさせない）', async () => {
+    const { manage, calls } = setup({ admins: ['x', 'u1'] });
+    expect(await manage.update('x', 'u1', { password: 'resetpass9', role: 'OPERATOR' })).toMatchObject({ kind: 'done' });
+    expect(calls).toEqual(['usersChanged', 'passwordChanged:u1:all', 'logout:u1']);
+  });
+
+  test('AUTH-030 管理者が利用者の管理で自分のパスワードを設定し直したら、自分で変えたときと同じく、今の端末のログインは続ける', async () => {
+    const { manage, calls } = setup();
+    expect(await manage.update('u1', 'u1', { password: 'resetpass9' })).toMatchObject({ kind: 'done' });
+    expect(calls).toEqual(['usersChanged', 'passwordChanged:u1:keep']);
+  });
+
+  test('AUTH-030 自分のパスワードを変えたら、変えた端末のログインは続け、ほかのログインを使えなくする。断ったときは何もしない', async () => {
+    const { manage, calls } = setup();
+    expect(await manage.changeMyPassword('u1', { currentPassword: 'wrong-pass', newPassword: 'newpass12' })).toEqual({ kind: 'refused', reason: 'WRONG_CURRENT_PASSWORD' });
+    expect(calls).toEqual([]);
+    expect(await manage.changeMyPassword('u1', { currentPassword: 'secret', newPassword: 'newpass12' })).toEqual({ kind: 'done', value: null });
+    expect(calls).toEqual(['passwordChanged:u1:keep']);
+  });
+});
+
+describe('ログインが無効になった理由', () => {
+  test('AUTH-030・040 パスワードが変わる前のログインは、パスワードが変わったとして断る', async () => {
+    const users = { findAuthUser: async () => null } as unknown as Users;
+    const tokens: Tokens = { issue: () => '', read: () => ({ userId: 'u1', username: 'alice', role: 'ADMIN', sid: 's1', expiresAt: new Date(NOW.getTime() + HOUR_MS) }) };
+    const sessions: LoginSessions = { start: () => 's', check: () => 'passwordChanged', passwordChanged: () => undefined };
+    const authenticate = makeAuthenticate({ users, tokens, sessions, clock: { now: () => NOW } });
+    expect(await authenticate('t')).toEqual({ kind: 'rejected', reason: 'PASSWORD_CHANGED', userId: 'u1' });
   });
 });

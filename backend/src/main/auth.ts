@@ -12,6 +12,7 @@ import { JwtTokens } from '../auth/outbound/jwtTokens';
 import { InMemoryLoginSessions } from '../auth/outbound/inMemoryLoginSessions';
 import { makeAuthHttpHandlers } from '../auth/inbound/httpHandlers';
 import { makeRequireAuth, makeSocketAuthenticate, requireRole } from '../auth/inbound/middleware';
+import { SESSION_NOTICES } from '../auth/wording';
 import { systemClock } from '../shared/outbound/systemClock';
 import type { AuthNotifier } from '../auth/application/ports';
 import { remoteOperation } from './remoteOperation';
@@ -30,6 +31,7 @@ function createAuth() {
     usersChanged: () => socketServer.broadcast('users:changed'),
     replaceSession: (userId) => socketServer.replaceSession(userId),
     disconnectUser: (userId) => socketServer.disconnectUser(userId),
+    passwordChanged: (userId) => socketServer.endUserSessions(userId, { notice: SESSION_NOTICES.PASSWORD_CHANGED }),
   };
 
   // ---- ユースケース ----
@@ -48,7 +50,7 @@ function createAuth() {
     },
     /** 本人のパスワードと合うか（設定の変更のサイン。main/settings.ts が渡す） */
     checkPassword: makeCheckPassword({ users, passwords }),
-    httpHandlers: makeAuthHttpHandlers({ login, users: makeManageUsers({ users, passwords, notifier }) }),
+    httpHandlers: makeAuthHttpHandlers({ login, users: makeManageUsers({ users, passwords, notifier, sessions }) }),
   };
 }
 

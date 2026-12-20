@@ -84,14 +84,20 @@ export interface Tokens {
  *   current  … 今のログイン
  *   replaced … 後から別の端末でログインされた（前の端末のトークン。AUTH-010）
  *   unknown  … 覚えていない。番号はメモリにだけ持つので、運行管理システムを再起動する前のログイン（AUTH-012）
+ *   passwordChanged … パスワードが変わる前のログイン（本人が変えたときの、変えた端末のほかのログイン。AUTH-030。管理者が設定し直したときの、その人のログイン。AUTH-040）
  */
-export type SessionState = 'current' | 'replaced' | 'unknown';
+export type SessionState = 'current' | 'replaced' | 'unknown' | 'passwordChanged';
 
 /** ログインの番号（同時にログインできるのは1端末だけ。サーバーのメモリに持つ） */
 export interface LoginSessions {
   /** ログインした：新しい番号を作り、これまでのログインを無効にする */
   start(userId: string): string;
   check(userId: string, sid: string | undefined): SessionState;
+  /**
+   * パスワードが変わった：それより前のログインを使えなくする。
+   * keepCurrent が true なら、今のログイン（パスワードを変えた端末）だけは続ける（AUTH-030）。false なら今のログインも使えなくする（AUTH-040）
+   */
+  passwordChanged(userId: string, opts: { keepCurrent: boolean }): void;
 }
 
 /** 画面への知らせ（Socket.IO） */
@@ -102,4 +108,6 @@ export interface AuthNotifier {
   replaceSession(userId: string): void;
   /** その利用者のリアルタイム接続を切る（削除・役割の変更のあと。画面は最新の役割で再接続する） */
   disconnectUser(userId: string): void;
+  /** パスワードが変わったので、その利用者の端末に知らせてから切る（AUTH-040。画面はログインの画面に戻り、理由を出す） */
+  passwordChanged(userId: string): void;
 }

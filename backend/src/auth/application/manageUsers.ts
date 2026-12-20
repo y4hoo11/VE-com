@@ -2,7 +2,7 @@
 // 利用者の管理（一覧・追加・変更・削除。管理者だけ。役割は入口の HTTP のルートで確かめる）と、自分の情報・パスワードの変更。前は auth/userController.ts。
 // 管理者が1人もいなくなる操作は断る（誰も管理できなくなるため）。ほぼ同時に来ても、確かめと書き換えを1つずつ順に行う（AUTH-029）
 import { isRole, isValidPassword, readEmail, readUsername } from './userInput';
-import type { AuthNotifier, Passwords, PublicUser, Role, UserChange, Users, DuplicateField } from './ports';
+import type { AuthNotifier, LoginSessions, Passwords, PublicUser, Role, UserChange, Users, DuplicateField } from './ports';
 
 export type UserRefusal =
   | 'INVALID_USERNAME'
@@ -24,8 +24,8 @@ const refused = (reason: UserRefusal) => ({ kind: 'refused', reason }) as const;
 
 type UserBody = { username?: unknown; email?: unknown; role?: unknown; password?: unknown };
 
-export function makeManageUsers(deps: { users: Users; passwords: Passwords; notifier: AuthNotifier }) {
-  const { users, passwords, notifier } = deps;
+export function makeManageUsers(deps: { users: Users; passwords: Passwords; notifier: AuthNotifier; sessions: LoginSessions }) {
+  const { users, passwords, notifier, sessions } = deps;
 
   const isLastAdmin = async (from: Users, userId: string) => {
     const admins = await from.adminIds();
@@ -48,7 +48,10 @@ export function makeManageUsers(deps: { users: Users; passwords: Passwords; noti
       return { kind: 'done', value: result.user };
     },
 
-    /** password を入れると、その利用者のパスワードを再設定する（忘れたとき用）。役割が変わったら、その人の画面を再接続させる */
+    /**
+     * password を入れると、その利用者のパスワードを再設定する（忘れたとき用）。その人のログインを使えなくし、ログイン中の端末をすぐログアウトさせる（AUTH-040）。
+     * 役割が変わったら、その人の画面を再接続させる
+     */
     async update(actorId: string | undefined, id: string, body: UserBody): Promise<UserResult<PublicUser>> {
       const change: UserChange = {};
       if (body.username !== undefined) {
@@ -85,6 +88,14 @@ export function makeManageUsers(deps: { users: Users; passwords: Passwords; noti
       const outcome = change.role === undefined ? await apply(users) : await users.withAdminsLocked(apply);
       if (outcome.kind !== 'done') return outcome;
       notifier.usersChanged();
+      if (change.passwordHash !== undefined && id === actorId) {
+        // 管理者が自分のパスワードを設定し直した：自分でパスワードを変えたときと同じく、今の端末のログインは続ける（AUTH-030）
+        sessions.passwordChanged(id, { keepCurrent: true });
+      } else if (change.passwordHash !== undefined) {
+        sessions.passwordChanged(id, { keepCurrent: false });
+        notifier.passwordChanged(id); // ログアウトさせるので、役割が変わっていても再接続させない
+        return { kind: 'done', value: outcome.value };
+      }
       if (outcome.roleChanged) notifier.disconnectUser(id);
       return { kind: 'done', value: outcome.value };
     },
@@ -109,7 +120,7 @@ export function makeManageUsers(deps: { users: Users; passwords: Passwords; noti
     /** ログイン中の利用者（メールアドレス・登録日も含む） */
     me: (id: string): Promise<PublicUser | null> => users.findPublic(id),
 
-    /** 本人が自分のパスワードを変える */
+    /** 本人が自分のパスワードを変える。変えた端末のログインは続け、ほかのログイン（前に使っていた端末など）は使えなくする（AUTH-030） */
     async changeMyPassword(id: string, body: { currentPassword?: unknown; newPassword?: unknown }): Promise<UserResult<null>> {
       const { currentPassword, newPassword } = body;
       if (typeof currentPassword !== 'string' || !currentPassword) return refused('CURRENT_PASSWORD_REQUIRED');
@@ -119,6 +130,7 @@ export function makeManageUsers(deps: { users: Users; passwords: Passwords; noti
       if (!user) return refused('USER_NOT_FOUND');
       if (!(await passwords.matches(currentPassword, user.passwordHash))) return refused('WRONG_CURRENT_PASSWORD');
       await users.setPasswordHash(user.id, await passwords.hash(newPassword));
+      sessions.passwordChanged(user.id, { keepCurrent: true });
       return { kind: 'done', value: null };
     },
   };

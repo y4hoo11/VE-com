@@ -11,7 +11,7 @@ export const socket: Socket = io(API_ORIGIN, {
   auth: (cb) => cb({ token: sessionStorage.getItem(AUTH_CONFIG.tokenKey) }),
 });
 
-// ログインが無効でつながらないときは、理由の文（あれば）を残してログイン画面に戻す（AUTH-004・010・012）
+// ログインが無効でつながらないときは、理由の文（あれば）を残してログイン画面に戻す（AUTH-004・010・012・030・040）
 socket.on('connect_error', (err) => {
   if (err.message === 'unauthorized') {
     const notice = (err as Error & { data?: { notice?: unknown } }).data?.notice;
@@ -28,6 +28,9 @@ socket.on('disconnect', (reason) => {
 // 同じアカウントで別の端末からログインされた（後からログインした方が有効）。
 // 理由をログイン画面に出せるように残してから、ログイン画面に戻す
 socket.on('session:replaced', () => endSession('別の端末でログインされたため、この端末はログアウトしました'));
+
+// ログインが使えなくなった（管理者がパスワードを設定し直した。AUTH-040）。運行管理システムが送る理由の文を残してから、ログイン画面に戻す
+socket.on('session:ended', (payload?: { notice?: unknown }) => endSession(typeof payload?.notice === 'string' ? payload.notice : undefined));
 
 // サーバーから返ってくる処理結果（note は、成功したときの補足）
 export type SocketAck = { ok: boolean; error?: string; note?: string };

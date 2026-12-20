@@ -6,7 +6,11 @@
 // ここでは「そういうトークンが届いたら、外から何が見えるか」を、テストの側で同じ鍵で署名したトークンで確かめる。
 // 端末の側（ログインの画面に戻して知らせる・つなぎ直す・空の入力を断る）は、frontend の単体テスト
 // （frontend/src/features/auth/Login.test.tsx・frontend/src/shared/api/sessionEnd.test.ts）で確かめる。
-// 書いていないもの（@ready のまま）：AUTH-013
+// AUTH-013 は、初期データを入れるコマンド（backend/prisma/seed.ts）を、テストの DB につないで実際に動かす。
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -203,3 +207,58 @@ test('AUTH-012 運行管理システムを再起動する前のログインで�
     ]),
   );
 });
+
+// ---- AUTH-013 ----
+
+const BACKEND_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+/**
+ * 初期データを入れるコマンド（npm run db:seed が動かす prisma/seed.ts）を、テストの DB につないで動かす。
+ * パスワードを指定しないときは空にする（手元の backend/.env の SEED_ADMIN_PASSWORD が混ざらないように。空は「指定していない」と同じ）
+ */
+function runSeedCommand(env: { NODE_ENV: string; SEED_ADMIN_PASSWORD?: string }): Promise<{ code: number | null; output: string }> {
+  const tsxCli = createRequire(import.meta.url).resolve('tsx/cli');
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [tsxCli, 'prisma/seed.ts'], {
+      cwd: BACKEND_DIR,
+      env: { ...process.env, DATABASE_URL: process.env.DATABASE_URL, NODE_ENV: env.NODE_ENV, SEED_ADMIN_PASSWORD: env.SEED_ADMIN_PASSWORD ?? '' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let output = '';
+    child.stdout.on('data', (d: Buffer) => (output += d.toString()));
+    child.stderr.on('data', (d: Buffer) => (output += d.toString()));
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, output }));
+  });
+}
+
+test.each([
+  { env: '開発', nodeEnv: 'development', label: '「start-pass9」と指定してある', given: 'start-pass9', password: 'start-pass9' },
+  { env: '開発', nodeEnv: 'development', label: '指定していない', given: undefined, password: 'admin123' },
+  { env: '本番', nodeEnv: 'production', label: '「start-pass9」と指定してある', given: 'start-pass9', password: 'start-pass9' },
+  { env: '本番', nodeEnv: 'production', label: '指定していない', given: undefined, password: undefined },
+])(
+  'AUTH-013 初期データを入れると管理者「admin」を作り、パスワードを指定していなければ、開発では「admin123」にし、本番では止める（$env・$label）',
+  async ({ nodeEnv, given, password }) => {
+    expect(await testDb().user.findUnique({ where: { email: 'admin@example.com' } })).toBeNull();
+
+    const result = await runSeedCommand({ NODE_ENV: nodeEnv, SEED_ADMIN_PASSWORD: given });
+
+    if (password === undefined) {
+      // 初期データは入らずに止まり、決めた文だけを出す
+      expect(result.code).toBe(1);
+      expect(result.output.trim()).toBe('初期の管理者のパスワードを SEED_ADMIN_PASSWORD で指定してください。');
+      expect(await testDb().user.count()).toBe(0);
+      expect(await testDb().vehicle.count()).toBe(0);
+      expect(await testDb().task.count()).toBe(0);
+      return;
+    }
+    expect(result.code).toBe(0);
+    expect(await testDb().user.findMany({ select: { username: true, role: true, email: true } })).toEqual([
+      { username: 'admin', role: 'ADMIN', email: 'admin@example.com' },
+    ]);
+    const res = await login('admin', password);
+    expect(res.status).toBe(200);
+  },
+  60000,
+);
