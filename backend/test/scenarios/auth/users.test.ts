@@ -1,12 +1,13 @@
 // spec/auth/users.feature の、利用者の追加と、自分への操作のシナリオのテスト。外の窓口（HTTP の API・DB）だけを通す（docs/architecture.md の 16.1）
 //
 // Background の「管理者「admin」（メールアドレス「admin@example.com」）」は、各テストの最初に givenAdmin で DB に作る。
-// 書いていないもの：users.feature の 024・027〜030・032・040・041（@ready のまま）と 031（@未確認）。このファイルの範囲の外。
-// 024・027・030・040 は spec に「作り直す」とある。
+// AUTH-030・040 の、ログアウトさせた端末のログインの画面に理由を出すところは、frontend の単体テスト
+// （frontend/src/shared/api/sessionEnd.test.ts・frontend/src/features/auth/Login.test.tsx）で確かめる。
+// 書いていないもの：users.feature の 024・027〜029・032・041（このファイルの範囲の外）と 031（@未確認）。
 // （ID は「AUTH-」を付けずに書く。付けると scripts/spec-check.mjs が、テストがあるものとして数えるため）
 import bcrypt from 'bcryptjs';
 import { expect, test } from 'vitest';
-import { ApiClient, setupScenario, testDb, TEST_PASSWORD, type RoleName } from '../../support';
+import { ApiClient, eventually, Screen, setupScenario, testDb, TEST_PASSWORD, type RoleName } from '../../support';
 
 const world = setupScenario();
 
@@ -136,4 +137,72 @@ test('AUTH-026 管理者が自分の役割を変えようとしたら、断り�
     body: { error: '自分の権限は変更できません（ほかの管理者に変更してもらってください）' },
   });
   expect((await testDb().user.findUniqueOrThrow({ where: { username: 'admin' } })).role).toBe('ADMIN');
+});
+
+// ---- AUTH-030・040：パスワードが変わったら、前のログインを使えなくする ----
+
+const BAD_CREDENTIALS = { status: 401, body: { success: false, message: 'ユーザー名またはパスワードが違います' } };
+const PASSWORD_CHANGED = 'パスワードが変わったため、この端末はログアウトしました。新しいパスワードでログインしてください';
+
+/** 利用者を、そのパスワードで DB に作る */
+const givenUser = (username: string, role: RoleName, password: string) =>
+  testDb().user.create({ data: { username, email: `${username}@example.com`, role, passwordHash: bcrypt.hashSync(password, 4) } });
+
+/** 端末でログインする */
+async function loginOn(username: string, password: string): Promise<ApiClient> {
+  const res = await login(username, password);
+  expect(res.status).toBe(200);
+  return new ApiClient(world.api.baseUrl, res.body.token);
+}
+
+/** そのログインで操作すると、パスワードが変わったと知らせて断られる（API と、画面の接続の両方） */
+async function expectLoggedOutByPasswordChange(terminal: ApiClient) {
+  const res = await terminal.get('/tasks');
+  expect({ status: res.status, body: res.body }).toEqual({ status: 401, body: { error: PASSWORD_CHANGED, notice: PASSWORD_CHANGED } });
+  expect(await Screen.refused(world.api.baseUrl, terminal.token!)).toEqual({ message: 'unauthorized', data: { notice: PASSWORD_CHANGED } });
+}
+
+test('AUTH-030 今のパスワードが合っていれば新しいパスワードに変え、前のパスワードでのログインを断り、変えた端末のほかのログインは使えなくする', async () => {
+  await givenAdmin();
+  await givenUser('tanaka', 'OPERATOR', 'tanaka-pass1');
+  const terminalB = await loginOn('tanaka', 'tanaka-pass1'); // 前に端末Bでログインしたときのログイン（期限内）
+  const terminalA = await loginOn('tanaka', 'tanaka-pass1');
+  const screenA = await world.openScreen(terminalA);
+
+  const res = await terminalA.put('/me/password', { currentPassword: 'tanaka-pass1', newPassword: 'newpass12' });
+
+  expect({ status: res.status, body: res.body }).toEqual({ status: 200, body: { ok: true } });
+  // 端末Aのログインは続き、端末Aで操作できる（画面の接続も切れない）
+  expect((await terminalA.get('/tasks')).status).toBe(200);
+  expect(screenA.connected).toBe(true);
+  expect(screenA.eventsNamed('session:ended')).toEqual([]);
+  // 端末Bの前のログインで操作すると断られる
+  await expectLoggedOutByPasswordChange(terminalB);
+  // 次から「newpass12」でログインでき、「tanaka-pass1」では断られる
+  const wrong = await login('tanaka', 'tanaka-pass1');
+  expect({ status: wrong.status, body: wrong.body }).toEqual(BAD_CREDENTIALS);
+  expect((await login('tanaka', 'newpass12')).status).toBe(200);
+});
+
+test('AUTH-040 管理者が利用者のパスワードを設定し直したら、次から新しいパスワードでだけログインさせ、その人のログイン中の端末はすぐログアウトさせる', async () => {
+  const admin = await givenAdmin();
+  const suzuki = await givenUser('suzuki', 'OPERATOR', 'password1');
+  const terminalB = await loginOn('suzuki', 'password1');
+  const screenB = await world.openScreen(terminalB);
+  const adminScreen = await world.openScreen(admin);
+
+  const res = await admin.patch(`/users/${suzuki.id}`, { password: 'resetpass9' });
+
+  expect(res.status).toBe(200);
+  // 端末Bの、運行管理システムとのリアルタイムの接続が、理由の知らせのあとに切られ、端末Bはログアウトする
+  expect(await screenB.waitForEvent('session:ended')).toEqual({ notice: PASSWORD_CHANGED });
+  await eventually(() => expect(screenB.connected).toBe(false));
+  // そのあと端末Bの前のログインで操作すると断られる
+  await expectLoggedOutByPasswordChange(terminalB);
+  // 利用者の一覧が変わったことが、ログインしている端末に知らされる
+  await adminScreen.waitForEvent('users:changed');
+  // 「suzuki」は「resetpass9」でログインでき、「password1」では断られる
+  const wrong = await login('suzuki', 'password1');
+  expect({ status: wrong.status, body: wrong.body }).toEqual(BAD_CREDENTIALS);
+  expect((await login('suzuki', 'resetpass9')).status).toBe(200);
 });

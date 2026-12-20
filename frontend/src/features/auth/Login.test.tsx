@@ -1,6 +1,6 @@
 // spec/auth/login.feature のうち、ログインの画面（端末の側）で確かめるところ。
 //   - AUTH-003：空の入力を、運行管理システムに送らずに、運行管理システムと同じ文で断る
-//   - AUTH-004・010・012：ログインが切れて戻ったログインの画面に、その理由を出す
+//   - AUTH-004・010・012・030・040：ログインが切れて戻ったログインの画面に、その理由を出す
 // 運行管理システムの側は、backend/test/scenarios/auth/login.test.ts
 import { afterEach, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -45,6 +45,8 @@ test.each([
   { id: 'AUTH-004', notice: 'ログインの有効期限が切れました。もう一度ログインしてください' },
   { id: 'AUTH-010', notice: '別の端末でログインされたため、この端末はログアウトしました' },
   { id: 'AUTH-012', notice: '運行管理システムが再起動したため、ログアウトしました。もう一度ログインしてください' },
+  { id: 'AUTH-030', notice: 'パスワードが変わったため、この端末はログアウトしました。新しいパスワードでログインしてください' },
+  { id: 'AUTH-040', notice: 'パスワードが変わったため、この端末はログアウトしました。新しいパスワードでログインしてください' },
 ])('$id ログインが切れて戻ったログインの画面に、その理由を1回だけ出す', ({ notice }) => {
   sessionStorage.setItem(LOGIN_NOTICE_KEY, notice);
 

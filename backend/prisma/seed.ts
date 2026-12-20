@@ -3,6 +3,7 @@
 /// <reference types="node" />
 import { PrismaClient, VehicleStatus, TaskStatus, Role } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { seedAdminPassword } from '../src/auth/inbound/seedAdmin';
 
 const prisma = new PrismaClient();
 
@@ -11,11 +12,18 @@ const AGV01_CAMERA = 'http://agv-pi.local:8090/stream.mjpg'; // Pi カメラ
 const AGV01_CAMERA2 = 'http://agv-pi.local:8091/'; // USB カメラ
 
 async function main() {
+  // 管理者「admin」のパスワード（.env の SEED_ADMIN_PASSWORD）。本番で指定が無ければ、何も入れずに止める（AUTH-013）
+  const adminPassword = seedAdminPassword(process.env);
+  if (adminPassword.kind === 'error') {
+    console.error(adminPassword.message);
+    process.exitCode = 1;
+    return;
+  }
+
   console.log('🌱 データベースの初期化とテストデータの投入を開始します...');
 
   // 1. ユーザーの作成
-  // 開発用の管理者パスワード（.env の SEED_ADMIN_PASSWORD があればそれを使う）
-  const adminPasswordHash = await bcrypt.hash(process.env.SEED_ADMIN_PASSWORD || 'admin123', 10);
+  const adminPasswordHash = await bcrypt.hash(adminPassword.password, 10);
 
   const adminUser = await prisma.user.upsert({
     where: { email: 'admin@example.com' },

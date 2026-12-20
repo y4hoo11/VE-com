@@ -3,7 +3,7 @@
 //   - サーバーを立てる・閉じる、つないだときのトークンの確認（確かめ方は main/ から渡す。shared から認証のコンテキストを import しないため）
 //   - 画面へ知らせる口（broadcast と、人を選んで送る sendTo）。どの知らせを送るかは、各コンテキストの出口（outbound の notifier）が決める
 //   - 画面から受ける命令の登録口（onConnection）。命令の中身は、各コンテキストの入口（inbound の socketHandlers）が受ける
-//   - 利用者ごとの接続を切る（同じアカウントで別の端末がログインした・削除・権限変更）
+//   - 利用者ごとの接続を切る（同じアカウントで別の端末がログインした・パスワードが変わった・削除・権限変更）
 // 知らせと命令の名前・形は、前の shared/socketService.ts と同じ（frontend が使っている）
 import type { Server as HttpServer } from 'http';
 import { Server, type Socket } from 'socket.io';
@@ -99,6 +99,16 @@ class SocketServer {
     for (const s of this.io.sockets.sockets.values()) {
       if ((s.data.user as AuthUser | undefined)?.id !== userId) continue;
       s.emit('session:replaced');
+      s.disconnect(true);
+    }
+  }
+
+  // そのユーザーのログインが使えなくなった（パスワードが変わった）：理由の文を知らせてから切る（画面はログイン画面に戻り、その文を出す）
+  endUserSessions(userId: string, payload: { notice: string }) {
+    if (!this.io) return;
+    for (const s of this.io.sockets.sockets.values()) {
+      if ((s.data.user as AuthUser | undefined)?.id !== userId) continue;
+      s.emit('session:ended', payload);
       s.disconnect(true);
     }
   }

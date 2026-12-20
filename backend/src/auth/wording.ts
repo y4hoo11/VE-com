@@ -48,12 +48,18 @@ export const USER_HTTP_FAILURES = {
   password: { error: 'パスワードの変更に失敗しました', log: 'パスワードの変更エラー:' },
 };
 
-/** ログインが無効になった理由を、作業者に知らせる文（AUTH-004・010・012）。ほかの理由（偽のトークン・削除された利用者）は知らせの文を出さない */
+/** ログインが無効になった理由を、作業者に知らせる文（AUTH-004・010・012・030・040）。ほかの理由（偽のトークン・削除された利用者）は知らせの文を出さない */
 export const SESSION_NOTICES = {
   EXPIRED: 'ログインの有効期限が切れました。もう一度ログインしてください',
   REPLACED: '別の端末でログインされたため、この端末はログアウトしました',
   RESTARTED: '運行管理システムが再起動したため、ログアウトしました。もう一度ログインしてください',
+  PASSWORD_CHANGED: 'パスワードが変わったため、この端末はログアウトしました。新しいパスワードでログインしてください',
 } as const;
+
+/** 初期データを入れるコマンドが出して止まる文（AUTH-013） */
+export const SEED_MESSAGES = {
+  ADMIN_PASSWORD_REQUIRED: '初期の管理者のパスワードを SEED_ADMIN_PASSWORD で指定してください。',
+};
 
 export const AUTH_MIDDLEWARE_MESSAGES = {
   noToken: 'ログインが必要です',
