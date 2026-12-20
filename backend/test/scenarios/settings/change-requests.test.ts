@@ -1453,3 +1453,24 @@ test('前の作りで保存した自由文の立入禁止エリアは、その�
   expectError(await p.kanri_a.post('/settings/direct', { key: 'keepout', value: keepoutOf(AREA_5_6), signature: TEST_PASSWORD }), 403, 'L3 の項目は、管理者でも申請と2人の承認が必要です');
   expect(await keepoutNow(p.etsuran)).toBe('倉庫の奥の通路');
 });
+
+test('SETTINGS-114 前の作りの自由文を地図の上のエリアに置き換える申請は、消す側（L3）として、安全のルール案と誓約を求め、管理者2人の承認で変更待ちにする', async () => {
+  const p = await background();
+  await givenSetting('map.active', 'warehouse_a');
+  await givenSetting(KEEPOUT_DB_KEY, '倉庫の奥の通路');
+  const value = keepoutOf(AREA_5_6);
+
+  // 効果だけでは断る（L3 なので安全のルール案が要る）
+  expectError(await p.ope_a.post('/change-requests', { key: 'keepout', value, reason: '地図の上で決め直す', effect: '範囲がはっきりする' }), 400, '安全に関するルール案を入力してください');
+
+  const res = await p.ope_a.post<{ id: string }>('/change-requests', { key: 'keepout', value, reason: '地図の上で決め直す', effect: '範囲がはっきりする', safetyRule: '置き換えた日は通路の前で人が見守る', pledges: PLEDGES });
+  expect(res.status).toBe(201);
+  const id = res.body.id;
+  expect((await loadRequest(id)).rank).toBe(3);
+
+  expect((await review(p.kanri_a, id, 'APPROVE')).status).toBe(200);
+  expect((await loadRequest(id)).status).toBe(ChangeRequestStatus.PENDING);
+  expect((await review(p.kanri_b, id, 'APPROVE')).status).toBe(200);
+  expect((await loadRequest(id)).status).toBe(ChangeRequestStatus.APPROVED);
+  expect(await keepoutNow(p.etsuran)).toBe('倉庫の奥の通路');
+});
