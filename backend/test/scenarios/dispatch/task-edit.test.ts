@@ -120,6 +120,36 @@ test('DISPATCH-110 割り当て待ちのタスクは内容を変えられ、す�
   await world.vehicles.waitForCommand('A110', (c) => c.type === 'TASK_ASSIGN' && c.taskId === 'X110');
 });
 
+test('DISPATCH-110 画面のように全部の項目を送っても、履歴には変えた項目だけが残る', async () => {
+  await givenTask({ id: 'X110b', title: 'タスクX', startLocation: 'Dock-A', targetLocation: 'Dock-B', priority: 3, scheduledAt: new Date('2026-12-19T01:00:00Z') });
+  const before = await testDb().task.findUniqueOrThrow({ where: { id: 'X110b' } });
+  const operator = await world.api.loginAs('OPERATOR', 'tanaka');
+
+  // When オペレーター「tanaka」が編集の画面で優先度と目的地を変えて保存する（画面は変えていない項目も送る）
+  const res = await operator.patch('/tasks/X110b', {
+    title: 'タスクX',
+    priority: 5,
+    startLocation: 'Dock-A',
+    targetLocation: 'Station-1',
+    scheduledAt: before.scheduledAt?.toISOString() ?? null,
+    autoAssign: before.autoAssign,
+  });
+
+  // Then タスクの履歴に「タスクの内容を変えました：優先度・目的地（操作: tanaka）」が残る
+  expect(res.status).toBe(200);
+  expect((await historiesOf('X110b'))[0]).toEqual({ status: TaskStatus.PENDING, note: 'タスクの内容を変えました：優先度・目的地（操作: tanaka）' });
+});
+
+test('DISPATCH-110 何も変えずに保存したら、履歴を残さない', async () => {
+  await givenTask({ id: 'X110c', title: 'タスクX', startLocation: 'Dock-A', targetLocation: 'Dock-B', priority: 3 });
+  const operator = await world.api.loginAs('OPERATOR', 'tanaka');
+
+  const res = await operator.patch('/tasks/X110c', { title: 'タスクX', priority: 3, startLocation: 'Dock-A', targetLocation: 'Dock-B' });
+
+  expect(res.status).toBe(200);
+  expect(await historiesOf('X110c')).toEqual([]);
+});
+
 test.each([TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED])(
   'DISPATCH-111 %s のタスクの内容を変えようとしたら、断り、内容は変わらない',
   async (status) => {

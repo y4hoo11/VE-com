@@ -46,6 +46,12 @@ export interface UpdateTaskDeps {
   cancelAck: Pick<CancelAck, 'sent'>;
 }
 
+/** 送られた項目のうち、いまの値と違うもの（送られた並びのまま。日時は時刻で比べる） */
+function changedFields(task: TaskRecord, content: TaskContent): (keyof TaskContent)[] {
+  const same = (a: unknown, b: unknown) => (a instanceof Date && b instanceof Date ? a.getTime() === b.getTime() : a === b);
+  return (Object.keys(content) as (keyof TaskContent)[]).filter((k) => content[k] !== undefined && !same(task[k], content[k]));
+}
+
 export function makeUpdateTask({ uow, reader, clock, commands, cancelAck }: UpdateTaskDeps): UpdateTask {
   const attempt = ({ taskId, content: raw, nextStatus, actorName }: UpdateTaskInput, lockedVehicleId: string | null) =>
     uow.run(async ({ tasks, vehicles, histories }): Promise<TxOutcome> => {
@@ -79,8 +85,10 @@ export function makeUpdateTask({ uow, reader, clock, commands, cancelAck }: Upda
             releasedVehicleId = vehicleId;
           }
         }
-      } else if (contentChange) {
-        await histories.add(task.id, task.status, { kind: 'EDITED', fields: Object.keys(content) as (keyof TaskContent)[], actorName });
+      } else {
+        // 履歴には、値が実際に変わった項目だけを書く。画面は保存のたびに全部の項目を送るので、送られた項目をそのまま書かない（DISPATCH-110）
+        const fields = changedFields(task, content);
+        if (fields.length > 0) await histories.add(task.id, task.status, { kind: 'EDITED', fields, actorName });
       }
       return { kind: 'done', task: updated, releasedVehicleId, abortedVehicleId: vehicleId };
     });
