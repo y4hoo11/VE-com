@@ -36,6 +36,28 @@ export class Screen {
     return screen;
   }
 
+  /**
+   * つなごうとして断られることを確かめる。断られた理由（data。ログインが切れた理由の notice など）を返す。
+   * つながってしまったら、切ってから落とす
+   */
+  static async refused(baseUrl: string, token: string): Promise<{ message: string; data?: { notice?: string } }> {
+    const socket = io(baseUrl, { auth: { token }, transports: ['websocket'], reconnection: false, forceNew: true, autoConnect: false });
+    try {
+      return await new Promise((resolve, reject) => {
+        socket.once('connect', () => reject(new Error('画面としてつながってしまいました')));
+        socket.once('connect_error', (e: Error & { data?: { notice?: string } }) => resolve({ message: e.message, data: e.data }));
+        socket.connect();
+      });
+    } finally {
+      socket.disconnect();
+    }
+  }
+
+  /** 今つながっているか（運行管理システムから切られたら false） */
+  get connected() {
+    return this.socket.connected;
+  }
+
   /** 画面からの命令を送り、返事を待つ。例：emit('manual_emergency_stop', { vehicleId: 'A' }) */
   emit(event: string, data: unknown): Promise<ScreenAck> {
     return this.socket.timeout(5000).emitWithAck(event, data);
