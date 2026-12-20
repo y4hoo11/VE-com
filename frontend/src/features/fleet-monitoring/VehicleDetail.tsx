@@ -377,7 +377,7 @@ function DriveHud({ v, drive }: { v: Vehicle; drive: Drive }) {
   const mark = { x: 100 + 90 * Math.cos(th(cmdFrac)), y: 100 - 90 * Math.sin(th(cmdFrac)) };
   const gaugeColor = frac > 0.9 ? '#ef4444' : frac > 0.7 ? '#f59e0b' : '#22d3ee';
   const label = driveLabel(linear); 
-  const msg = !canOperate() ? '閲覧のみの権限では操縦できません' : reason ?? (active ? null : '「▶ 操縦を始める」を押すと、WASD で操縦できます');
+  const msg = !canOperate() ? '閲覧のみの権限では操縦できません。' : reason ?? (active ? null : '「▶ 操縦を始める」を押すと、WASD で操縦できます');
 
   return (
     <div className="pointer-events-none absolute inset-0">
