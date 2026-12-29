@@ -2,7 +2,7 @@
 // 利用者を作るコマンド（backend/prisma/createUser.ts）と、パスワードを設定し直すコマンド（backend/prisma/resetPassword.ts）の入力の確かめ。
 // DB に触れる前に、ここで断る。ユーザー名とパスワードは、運行管理システムで追加するとき（POST /api/users）と同じ決まり・同じ文で断る（AUTH-022・024・045）
 import { isRole, isValidPassword, readUsername } from '../application/userInput';
-import type { Role } from '../application/ports';
+import type { DuplicateField, Role } from '../application/ports';
 import { DUPLICATE_MESSAGES, USER_REFUSALS } from '../wording';
 
 export const USER_COMMAND_USAGE = '使い方: npm run user:create -w backend -- <ユーザー名> [ADMIN|OPERATOR|VIEWER]';
@@ -13,6 +13,14 @@ export const USER_COMMAND_REFUSALS = {
   exists: DUPLICATE_MESSAGES.username,
   notFound: USER_REFUSALS.USER_NOT_FOUND.error,
 };
+
+/**
+ * 作るときに、ほかの人と同じユーザー名・メールアドレスだったときの文。
+ * メールアドレスはコマンドが決める（userCommandEmail）ので、打った人に分かるよう、文に添える
+ */
+export function userCommandDuplicateMessage(field: DuplicateField, email: string): string {
+  return field === 'email' ? `${DUPLICATE_MESSAGES.email}（${email}）` : DUPLICATE_MESSAGES.username;
+}
 
 export type UserCommandArgs = { kind: 'error'; message: string } | { kind: 'ok'; username: string; role: Role };
 

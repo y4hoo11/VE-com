@@ -6,35 +6,38 @@
 //   npm run user:reset-password -w backend -- <ユーザー名>
 // パスワードは実行後に入力を求められます（コマンド履歴に残さないため）
 // 運行管理システムの外で動くので、その人のログイン中の端末はログアウトさせない
+// DB への書き込みとハッシュは、運行管理システムと同じもの（PrismaUsers・BcryptPasswords）を使う
 
 /// <reference types="node" />
-import { PrismaClient } from '@prisma/client';
-import bcrypt from 'bcryptjs';
-import { askLine } from './askLine';
+import { Prisma, PrismaClient } from '@prisma/client';
+import { askLine, refuse } from './commandIo';
+import { PrismaUsers } from '../src/auth/outbound/prismaUsers';
+import { BcryptPasswords } from '../src/auth/outbound/bcryptPasswords';
 import { readResetPasswordArgs, USER_COMMAND_REFUSALS, userCommandPasswordError } from '../src/auth/inbound/userCommand';
 
 const prisma = new PrismaClient();
-
-/** 文を出して止まる */
-function refuse(message: string): never {
-  console.error(message);
-  process.exit(1);
-}
 
 async function main() {
   const args = readResetPasswordArgs(process.argv.slice(2));
   if (args.kind === 'error') refuse(args.message);
   const { username } = args;
+  const users = new PrismaUsers(prisma);
 
   // パスワードを聞く前に断る（AUTH-045）
-  const user = await prisma.user.findUnique({ where: { username } });
+  const user = await users.findCredentialsByUsername(username);
   if (!user) refuse(USER_COMMAND_REFUSALS.notFound);
 
   const password = await askLine(`${username} の新しいパスワード（8〜72文字）: `);
   const passwordError = userCommandPasswordError(password);
   if (passwordError) refuse(passwordError);
 
-  await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await bcrypt.hash(password, 10) } });
+  try {
+    await users.setPasswordHash(user.id, await new BcryptPasswords().hash(password));
+  } catch (e) {
+    // パスワードを入力している間に、その利用者が削除された
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025') refuse(USER_COMMAND_REFUSALS.notFound);
+    throw e;
+  }
   console.log(`✅ ${username} のパスワードを設定し直しました（ロール: ${user.role}）`);
 }
 

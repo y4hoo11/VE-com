@@ -5,6 +5,7 @@ import {
   readUserCommandArgs,
   RESET_PASSWORD_USAGE,
   USER_COMMAND_USAGE,
+  userCommandDuplicateMessage,
   userCommandEmail,
   userCommandPasswordError,
 } from './userCommand';
@@ -46,6 +47,11 @@ describe('利用者を作るコマンドの引数', () => {
 
   test('メールアドレスは「ユーザー名@ve-con.local」', () => {
     expect(userCommandEmail('suzuki')).toBe('suzuki@ve-con.local');
+  });
+
+  test('ほかの人と同じだったとき、ユーザー名ならユーザー名の文を、メールアドレスならその文にメールアドレスを添えて出す', () => {
+    expect(userCommandDuplicateMessage('username', 'suzuki@ve-con.local')).toBe('そのユーザー名はすでに使われています');
+    expect(userCommandDuplicateMessage('email', 'suzuki@ve-con.local')).toBe('そのメールアドレスはすでに使われています（suzuki@ve-con.local）');
   });
 });
 

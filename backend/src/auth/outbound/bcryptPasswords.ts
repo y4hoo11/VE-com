@@ -2,7 +2,9 @@
 // パスワードのハッシュ（Passwords の実装。bcrypt）
 import bcrypt from 'bcryptjs';
 import type { Passwords } from '../application/ports';
-import { BCRYPT_ROUNDS } from './authConfig';
+
+// パスワードハッシュの強さ（大きいほど安全だが遅い。10〜12が一般的）。利用者のコマンド（prisma/）も、このクラスでハッシュする
+const BCRYPT_ROUNDS = 10;
 
 export class BcryptPasswords implements Passwords {
   // 存在しないユーザー名でも照合処理の時間を揃えるためのダミーハッシュ（作るときに1回だけ作る）
