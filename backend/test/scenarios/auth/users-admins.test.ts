@@ -1,5 +1,5 @@
 // spec/auth/users.feature のうち、管理者を残すこと・もういない利用者・利用者を作るコマンド・パスワードを設定し直すコマンドのシナリオのテスト。
-// 外の窓口（HTTP の API・DB・利用者を作るコマンド）だけを通す（docs/architecture.md の 16.1）
+// 外の窓口（HTTP の API・DB・利用者を作るコマンド・パスワードを設定し直すコマンド）だけを通す（docs/architecture.md の 16.1）
 //
 // AUTH-029 の「ほぼ同時」は、テストが管理者の行をロックして2つの削除をそこで待たせ、ロックを放して起こす（test/support/locks.ts）。
 // backend は、管理者を減らす操作の前に、管理者の行を SELECT … FOR UPDATE でロックする（src/auth/outbound/prismaUsers.ts の withAdminsLocked）。
@@ -168,12 +168,13 @@ test(
 );
 
 test.each([
-  { target: '「tanaka」のパスワードを設定し直そうとする', args: ['tanaka'], password: 'newpass12', message: 'ユーザーが見つかりません' },
-  { target: '「suzuki」のパスワードを7文字の「pass123」にする', args: ['suzuki'], password: 'pass123', message: 'パスワードは 8〜72 文字にしてください' },
-  { target: '「suzuki」のパスワードを73文字にする', args: ['suzuki'], password: 'p'.repeat(73), message: 'パスワードは 8〜72 文字にしてください' },
+  // いない利用者は、パスワードを聞く前に断る（asksPassword: false）
+  { target: '「tanaka」のパスワードを設定し直そうとする', args: ['tanaka'], password: 'newpass12', message: 'ユーザーが見つかりません', asksPassword: false },
+  { target: '「suzuki」のパスワードを7文字の「pass123」にする', args: ['suzuki'], password: 'pass123', message: 'パスワードは 8〜72 文字にしてください', asksPassword: true },
+  { target: '「suzuki」のパスワードを73文字にする', args: ['suzuki'], password: 'p'.repeat(73), message: 'パスワードは 8〜72 文字にしてください', asksPassword: true },
 ])(
   'AUTH-045 パスワードを設定し直すコマンドで、いない利用者・決まりに合わないパスワード（7文字・73文字）を指定したら、断り、利用者は何も変わらない（$target）',
-  async ({ args, password, message }) => {
+  async ({ args, password, message, asksPassword }) => {
     await givenAdmin();
     await givenUserWithPassword('suzuki', 'OPERATOR', 'password1');
     const before = await userNames();
@@ -183,6 +184,7 @@ test.each([
 
     expect(result.code).toBe(1);
     expect(result.stderr).toContain(message);
+    expect(result.stdout.includes('新しいパスワード')).toBe(asksPassword);
     expect(await userNames()).toEqual(before);
     expect(await tryLogin('suzuki', 'password1')).toBe('ok');
   },

@@ -13,7 +13,7 @@
 
 /// <reference types="node" />
 import { PrismaClient } from '@prisma/client';
-import { askLine, refuse } from './commandIo';
+import { askLine, refuse, runCommand } from './commandIo';
 import { PrismaUsers } from '../src/auth/outbound/prismaUsers';
 import { BcryptPasswords } from '../src/auth/outbound/bcryptPasswords';
 import {
@@ -46,11 +46,4 @@ async function main() {
   console.log(`✅ ${username} を作成しました（ロール: ${role}）`);
 }
 
-main()
-  .catch((e) => {
-    console.error(e);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+runCommand(main, () => prisma.$disconnect());

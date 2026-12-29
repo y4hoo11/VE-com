@@ -10,7 +10,7 @@
 
 /// <reference types="node" />
 import { Prisma, PrismaClient } from '@prisma/client';
-import { askLine, refuse } from './commandIo';
+import { askLine, refuse, runCommand } from './commandIo';
 import { PrismaUsers } from '../src/auth/outbound/prismaUsers';
 import { BcryptPasswords } from '../src/auth/outbound/bcryptPasswords';
 import { readResetPasswordArgs, USER_COMMAND_REFUSALS, userCommandPasswordError } from '../src/auth/inbound/userCommand';
@@ -41,11 +41,4 @@ async function main() {
   console.log(`✅ ${username} のパスワードを設定し直しました（ロール: ${user.role}）`);
 }
 
-main()
-  .catch((e) => {
-    console.error(e);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+runCommand(main, () => prisma.$disconnect());
