@@ -1,5 +1,5 @@
 // auth/outbound/authConfig.ts
-// 認証の設定（前は auth/config/auth.ts）。トークンの署名とパスワードのハッシュの出口が使う
+// 認証の設定（前は auth/config/auth.ts）。トークンの署名の出口が使う
 import dotenv from 'dotenv';
 import { log } from '../log';
 
@@ -14,6 +14,3 @@ if (!secret) {
 }
 
 export const JWT_SECRET: string = secret;
-
-// パスワードハッシュの強さ（大きいほど安全だが遅い。10〜12が一般的）
-export const BCRYPT_ROUNDS = 10;

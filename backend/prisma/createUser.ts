@@ -1,5 +1,6 @@
 // prisma/createUser.ts
-// チームメンバーのアカウントを作成（または既存ユーザーのパスワードを変更）するスクリプト
+// チームメンバーのアカウントを作成するスクリプト。もういる利用者は断る（AUTH-043）
+// もういる利用者のパスワードを設定し直すときは、prisma/resetPassword.ts（npm run user:reset-password）を使う
 //
 // 使い方（ルートフォルダで実行）:
 //   npm run user:create -w backend -- <ユーザー名> [ロール]
@@ -8,67 +9,41 @@
 // パスワードは実行後に入力を求められます（コマンド履歴に残さないため）
 // ロール: ADMIN / OPERATOR / VIEWER（省略時は OPERATOR）
 // ユーザー名とパスワードは、運行管理システムで追加するときと同じ決まりで断る（src/auth/inbound/userCommand.ts。AUTH-024）
+// DB への書き込みとハッシュは、運行管理システムと同じもの（PrismaUsers・BcryptPasswords）を使う
 
 /// <reference types="node" />
 import { PrismaClient } from '@prisma/client';
-import bcrypt from 'bcryptjs';
-import readline from 'readline';
-import { readUserCommandArgs, userCommandEmail, userCommandPasswordError } from '../src/auth/inbound/userCommand';
+import { askLine, refuse, runCommand } from './commandIo';
+import { PrismaUsers } from '../src/auth/outbound/prismaUsers';
+import { BcryptPasswords } from '../src/auth/outbound/bcryptPasswords';
+import {
+  readUserCommandArgs,
+  USER_COMMAND_REFUSALS,
+  userCommandDuplicateMessage,
+  userCommandEmail,
+  userCommandPasswordError,
+} from '../src/auth/inbound/userCommand';
 
 const prisma = new PrismaClient();
 
-const ask = (question: string): Promise<string> => {
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  return new Promise((resolve) => {
-    rl.question(question, (answer) => {
-      rl.close();
-      resolve(answer);
-    });
-  });
-};
-
 async function main() {
   const args = readUserCommandArgs(process.argv.slice(2));
-  if (args.kind === 'error') {
-    console.error(args.message);
-    process.exit(1);
-  }
-  const { username, role, roleGiven } = args;
+  if (args.kind === 'error') refuse(args.message);
+  const { username, role } = args;
+  const users = new PrismaUsers(prisma);
 
-  const password = await ask(`${username} のパスワード（8〜72文字）: `);
+  // パスワードを聞く前に断る（AUTH-043）
+  if (await users.findCredentialsByUsername(username)) refuse(USER_COMMAND_REFUSALS.exists);
+
+  const password = await askLine(`${username} のパスワード（8〜72文字）: `);
   const passwordError = userCommandPasswordError(password);
-  if (passwordError) {
-    console.error(passwordError);
-    process.exit(1);
-  }
+  if (passwordError) refuse(passwordError);
 
-  const passwordHash = await bcrypt.hash(password, 10);
-  const existing = await prisma.user.findUnique({ where: { username } });
-
-  if (existing) {
-    await prisma.user.update({
-      where: { id: existing.id },
-      data: { passwordHash, ...(roleGiven ? { role } : {}) },
-    });
-    console.log(`✅ ${username} のパスワードを更新しました（ロール: ${roleGiven ? role : existing.role}）`);
-  } else {
-    await prisma.user.create({
-      data: {
-        username,
-        email: userCommandEmail(username), // メールは現状ログインに使わないため仮の値
-        passwordHash,
-        role,
-      },
-    });
-    console.log(`✅ ${username} を作成しました（ロール: ${role}）`);
-  }
+  const email = userCommandEmail(username); // メールは現状ログインに使わないため仮の値
+  const result = await users.create({ username, email, role, passwordHash: await new BcryptPasswords().hash(password) });
+  // パスワードを入力している間に同じ名前の利用者が作られた、または、ほかの人がこのメールアドレスを使っている
+  if (result.kind === 'duplicate') refuse(userCommandDuplicateMessage(result.field, email));
+  console.log(`✅ ${username} を作成しました（ロール: ${role}）`);
 }
 
-main()
-  .catch((e) => {
-    console.error(e);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+runCommand(main, () => prisma.$disconnect());

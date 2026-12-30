@@ -1,9 +1,10 @@
-// spec/auth/users.feature のうち、管理者を残すこと・もういない利用者・利用者を作るコマンドのシナリオのテスト。
-// 外の窓口（HTTP の API・DB・利用者を作るコマンド）だけを通す（docs/architecture.md の 16.1）
+// spec/auth/users.feature のうち、管理者を残すこと・もういない利用者・利用者を作るコマンド・パスワードを設定し直すコマンドのシナリオのテスト。
+// 外の窓口（HTTP の API・DB・利用者を作るコマンド・パスワードを設定し直すコマンド）だけを通す（docs/architecture.md の 16.1）
 //
 // AUTH-029 の「ほぼ同時」は、テストが管理者の行をロックして2つの削除をそこで待たせ、ロックを放して起こす（test/support/locks.ts）。
 // backend は、管理者を減らす操作の前に、管理者の行を SELECT … FOR UPDATE でロックする（src/auth/outbound/prismaUsers.ts の withAdminsLocked）。
-// AUTH-024 は、利用者を作るコマンド（backend/prisma/createUser.ts）を、テストの DB につないで実際に動かす。
+// AUTH-024・043 は利用者を作るコマンド（backend/prisma/createUser.ts）を、AUTH-044・045 はパスワードを設定し直すコマンド（backend/prisma/resetPassword.ts）を、
+// テストの DB につないで実際に動かす。
 // 書いていないもの：users.feature のほかのシナリオ（このファイルの受け持ちではない。別のファイルで書く）
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -70,11 +71,15 @@ test('AUTH-029 管理者2人がほぼ同時に互いを削除しようとして�
   expect(admins).toEqual([{ username: byAdmin.status === 200 ? 'admin' : 'admin2' }]);
 });
 
-/** 利用者を作るコマンドを、テストの DB につないで動かす。password を聞かれたら答える */
-function runCreateUserCommand(args: string[], password?: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+/** 利用者のコマンド（prisma/ の createUser.ts・resetPassword.ts）を、テストの DB につないで動かす。password を聞かれたら答える */
+function runUserCommand(
+  script: 'createUser' | 'resetPassword',
+  args: string[],
+  password?: string,
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const tsxCli = createRequire(import.meta.url).resolve('tsx/cli');
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [tsxCli, 'prisma/createUser.ts', ...args], {
+    const child = spawn(process.execPath, [tsxCli, `prisma/${script}.ts`, ...args], {
       cwd: BACKEND_DIR,
       env: { ...process.env, DATABASE_URL: process.env.DATABASE_URL },
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -101,12 +106,87 @@ test.each([
     const before = await userNames();
     expect(before).not.toContain('suzuki');
 
-    const result = await runCreateUserCommand(args, password);
+    const result = await runUserCommand('createUser', args, password);
 
     // コマンドは文を出して止まる
     expect(result.code).toBe(1);
     expect(result.stderr).toContain(message);
     expect(await userNames()).toEqual(before);
+  },
+  30000,
+);
+
+/** 利用者を、指定のパスワードで DB に作る */
+const givenUserWithPassword = (username: string, role: Role, password: string) =>
+  testDb().user.create({ data: { username, email: `${username}@example.com`, role, passwordHash: bcrypt.hashSync(password, 4) } });
+
+/** そのユーザー名とパスワードでログインしてみる（200 か、断られた文） */
+async function tryLogin(username: string, password: string) {
+  const res = await world.api.anonymous().post<{ message?: string }>('/login', { username, password });
+  return res.status === 200 ? 'ok' : res.body.message;
+}
+
+const roleOf = async (username: string) => (await testDb().user.findUniqueOrThrow({ where: { username } })).role;
+
+test(
+  'AUTH-043 利用者を作るコマンドで、もういる利用者の名前を指定したら、パスワードを聞く前に断り、その人のパスワードと役割は変わらない',
+  async () => {
+    await givenAdmin();
+    await givenUserWithPassword('suzuki', 'OPERATOR', 'password1');
+    const before = await userNames();
+
+    // パスワードは聞かれないはずなので、入力は渡さない
+    const result = await runUserCommand('createUser', ['suzuki', 'ADMIN']);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('そのユーザー名はすでに使われています');
+    expect(result.stdout).not.toContain('パスワード');
+    expect(await userNames()).toEqual(before);
+    expect(await tryLogin('suzuki', 'password1')).toBe('ok');
+    expect(await roleOf('suzuki')).toBe('OPERATOR');
+  },
+  30000,
+);
+
+test(
+  'AUTH-044 パスワードを設定し直すコマンドで、もういる利用者のパスワードを設定し直したら、次から新しいパスワードでだけログインでき、役割は変わらない',
+  async () => {
+    await givenAdmin();
+    await givenUserWithPassword('suzuki', 'OPERATOR', 'password1');
+    const before = await userNames();
+
+    const result = await runUserCommand('resetPassword', ['suzuki'], 'newpass12');
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('suzuki のパスワードを設定し直しました');
+    expect(await tryLogin('suzuki', 'newpass12')).toBe('ok');
+    expect(await tryLogin('suzuki', 'password1')).toBe('ユーザー名またはパスワードが違います');
+    expect(await roleOf('suzuki')).toBe('OPERATOR');
+    expect(await userNames()).toEqual(before);
+  },
+  30000,
+);
+
+test.each([
+  // いない利用者は、パスワードを聞く前に断る（asksPassword: false）
+  { target: '「tanaka」のパスワードを設定し直そうとする', args: ['tanaka'], password: 'newpass12', message: 'ユーザーが見つかりません', asksPassword: false },
+  { target: '「suzuki」のパスワードを7文字の「pass123」にする', args: ['suzuki'], password: 'pass123', message: 'パスワードは 8〜72 文字にしてください', asksPassword: true },
+  { target: '「suzuki」のパスワードを73文字にする', args: ['suzuki'], password: 'p'.repeat(73), message: 'パスワードは 8〜72 文字にしてください', asksPassword: true },
+])(
+  'AUTH-045 パスワードを設定し直すコマンドで、いない利用者・決まりに合わないパスワード（7文字・73文字）を指定したら、断り、利用者は何も変わらない（$target）',
+  async ({ args, password, message, asksPassword }) => {
+    await givenAdmin();
+    await givenUserWithPassword('suzuki', 'OPERATOR', 'password1');
+    const before = await userNames();
+    expect(before).not.toContain('tanaka');
+
+    const result = await runUserCommand('resetPassword', args, password);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(result.stdout.includes('新しいパスワード')).toBe(asksPassword);
+    expect(await userNames()).toEqual(before);
+    expect(await tryLogin('suzuki', 'password1')).toBe('ok');
   },
   30000,
 );

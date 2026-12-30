@@ -6,6 +6,7 @@
     "build": "tsc",
     "start": "node dist/main/app.js",
     "user:create": "tsx prisma/createUser.ts",
+    "user:reset-password": "tsx prisma/resetPassword.ts",
     "fake-pc1": "tsx scripts/fake-pc1.ts",
     "lint": "eslint src scripts prisma test && tsc -p test/tsconfig.json",
     "test": "vitest run",
